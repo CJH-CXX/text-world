@@ -5,6 +5,7 @@ from . import cognition as cog
 from . import world
 from . import memory, social
 from . import civilization as civ
+from . import practice
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 
@@ -61,6 +62,8 @@ class Kernel:
                     if r['status']=='accepted' and r['action']['kind']=='say':
                         for target in r['action']['targets']:
                             obs={'id':r['id'],'text':r['action']['text'],'speaker':a}; s['inbox'][target].append(obs); memory.observe(s['memory'][target],obs,e['time'])
+        from domain_ledger import seed_at,replay
+        if seed_at(root) is not None or any(e.get('kind')=='domain_tx' for e in rows):s['domain']=replay(rows)
         return s
     def schedule(self, time, actor, text):
         with self.db:
@@ -95,9 +98,11 @@ class Kernel:
             if batch_decide is not None and autonomous:
                 next_times=list(wakes.values())+[p['time'] for p in s['pending']]
                 if s['world'] is not None:next_times += [b['until'] for b in s['world']['busy'].values()]
+                next_times += practice.due_times(s.get('civilization',{}))
                 wakes[force_actor]=min(next_times)
             else:wakes[force_actor]=s['time']
-        t=min([p['time'] for p in s['pending']]+list(wakes.values())+[b['until'] for b in s['world']['busy'].values()] if s['world'] is not None else [p['time'] for p in s['pending']]+list(wakes.values())); s['time']=t
+        completions=practice.due_times(s.get('civilization',{}))
+        t=min(([p['time'] for p in s['pending']]+list(wakes.values())+[b['until'] for b in s['world']['busy'].values()] if s['world'] is not None else [p['time'] for p in s['pending']]+list(wakes.values()))+completions); s['time']=t
         if s['world'] is not None: world.complete(s['world'],t)
         if 'civilization' in s:civ.advance(s['civilization'],t)
         due=[p for p in s['pending'] if p['time']==t]; actors=sorted({p['actor'] for p in due}|{a for a,w in wakes.items() if w==t})
@@ -114,6 +119,7 @@ class Kernel:
         for a,r in zip(actors,replies):
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
             check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS),'invalid action')
+            if kind in civ.PRACTICE_FIELDS:check('progression' in s.get('civilization',{}),'practice unavailable in legacy world')
             if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS,'legacy economic action unavailable in M8 world')
             check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'}})[kind],'invalid action fields')
             known={x['id'] for x in s['inbox'][a]}; check(isinstance(r['beliefs'],list),'invalid beliefs')
@@ -123,7 +129,9 @@ class Kernel:
             if kind=='say': check(isinstance(action['text'],str) and isinstance(action['targets'],list) and set(action['targets'])<=set(s['actors']) and a not in action['targets'],'invalid recipients')
             if kind=='goal': check(any(g['id']==action['goal'] and not g.get('done') for g in s['cognition'][a]['goals']),'unknown or completed goal')
             if kind=='eat': check(action['resource']=='food:'+a,'not actor food')
-            if 'civilization' in s and kind in civ.FIELDS:
+            if practice.active(s.get('civilization',{}),a) and kind not in ('wait','civ_practice_cancel'):
+                status='conflict';reason='ongoing practice occupies this actor'
+            elif 'civilization' in s and kind in civ.FIELDS:
                 candidate_civ=deepcopy(s['civilization'])
                 try:
                     civ.apply(deepcopy(frozen_civ),a,action,t,frozen_world)

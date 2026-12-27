@@ -2,13 +2,13 @@ from pathlib import Path
 from zipfile import ZipFile
 import io,tempfile,re,hashlib,json,subprocess,sys,os
 p=Path(__file__).resolve().parents[1]
-with ZipFile(p/'dist/TextWorld_M9_0.2.7.apk') as apk:
+with ZipFile(p/'dist/TextWorld_M9_0.2.9.apk') as apk:
  assert apk.testzip() is None
  dex=apk.read('classes.dex')
- for k in ('UpdateDownloadService','GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape','ThemePalette','ThemeFlow','ChoiceSheet','PythonBridge','ShelfFlow','WorldDetailCard','CardRenderer','CardHistory','CardGallery'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
+ for k in ('RuntimeBundle','RewriteReceipt','ImportFlow','ArchiveReader','ImportedSceneUi','ReadingPolicy','ReadingActionSheet','UpdateDownloadService','GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape','ThemePalette','ThemeFlow','ChoiceSheet','PythonBridge','ShelfFlow','WorldDetailCard','CardRenderer','CardHistory','CardGallery'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
  assert not [k for k in apk.namelist() if re.search(r'\.(db|sqlite|p12|jks|pem|keystore)$',k,re.I)]
  with ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
-  for required in ('mobile_episode.py','ane_engine/longform.py','ane_engine/streaming.py','genesis_system/genre_templates.py','world_delete.py','world_backup.py','performance.py','world_advisor.py','billing.py','engine/acwk.py','engine/narrative.py','lite.py','mobile.py','genesis_system/catalog.json','ane_engine/schema.sql','ane_engine/skills/perspective_control.md','notices/CPython-LICENSE.txt'):assert required in game.namelist(),required
+  for required in ('save_publish.py','portable_runtime.py','portable_projection.py','portable_engine/portable.py','portable_engine/archive.py','portable_engine/natural_import.py','domain_ledger.py','domain_rules_v2.py','engine/practice.py','ane_engine/portable_history.py','ane_engine/skills/v4/release.json','genesis_system/shop_catalog.py','presentation_units.py','ane_engine/skills/v3/release.json','auto_advance.py','ane_engine/style_presets.py','ane_engine/style_quality.py','ane_engine/episode_span.py','ane_engine/chapter_cards.py','mobile_episode.py','ane_engine/longform.py','ane_engine/streaming.py','genesis_system/genre_templates.py','world_delete.py','world_backup.py','performance.py','world_advisor.py','billing.py','engine/acwk.py','engine/narrative.py','lite.py','mobile.py','genesis_system/catalog.json','ane_engine/schema.sql','ane_engine/skills/perspective_control.md','notices/CPython-LICENSE.txt'):assert required in game.namelist(),required
   for abi in ('arm64-v8a','x86_64'):
    assert apk.read('lib/'+abi+'/libtwbridge.so')[:4]==b'\x7fELF'
    assert apk.read('lib/'+abi+'/libpython3.14.so')[:4]==b'\x7fELF'
@@ -18,6 +18,6 @@ with ZipFile(p/'dist/TextWorld_M9_0.2.7.apk') as apk:
    tests=(p/'tests/test_mobile.py').read_text().replace("sys.path[:0]=[str(base/'assets'),str(base.parent),str(base.parent/'lite_engine')]","sys.path.insert(0,"+repr(str(t))+")")
    (t/'test_packaged.py').write_text(tests,encoding='utf8')
    subprocess.run([sys.executable,'-B',str(t/'test_packaged.py')],check=True)
-   for case in ('test_card_bridge','test_stream_recovery','test_stream_bridge','test_advisor_stream','test_world_delete','test_world_shelf','test_world_editor','test_world_backup_compat','test_v025_end_to_end','test_v025_editor_e2e','test_episode_bridge','test_new_paths','test_budget_bridge','test_billing','test_world_advisor','test_save_bridge','test_world_backup'):
+   for case in ('test_save_publish','test_publication_bridge','test_v029_mobile_portable','test_portable_runtime','test_v028_bridge','test_v028_multiverse','test_v028_rich_chapters','test_card_bridge','test_stream_recovery','test_stream_bridge','test_advisor_stream','test_world_delete','test_world_shelf','test_world_editor','test_world_backup_compat','test_v025_end_to_end','test_v025_editor_e2e','test_episode_bridge','test_new_paths','test_budget_bridge','test_billing','test_world_advisor','test_save_bridge','test_world_backup'):
     subprocess.run([sys.executable,'-B',str(p/'tests'/(case+'.py'))],env=dict(os.environ,TW_TEST_PACKAGE_ROOT=str(t)),check=True)
 print("Verified the actual APK's assets, ABI libraries, independent archived M9/WGS/ANE game data on host Python. Does not replace device install/launch.")

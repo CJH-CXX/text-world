@@ -58,7 +58,7 @@ final class SettingsFlow {
         a.add("外观与配色 · "+a.palette.label, () -> a.screen("theme"));
         a.section("阅读");
         a.add("字号与行距", a::readStyle);
-        a.add("叙事篇幅与节奏", this::narrativeSettings);
+        a.add("叙事风格与篇幅", this::narrativeSettings);
         a.section("应用更新");
         LinearLayout updates = a.col();
         a.body.addView(updates);
@@ -67,23 +67,78 @@ final class SettingsFlow {
 
     void narrativeSettings() {
         a.req(obj("op","episode_settings"), r -> {
-            LinearLayout box=a.col();a.pad(box,15,10);
-            CheckBox enabled=option(box,"联网时自动将有价值回合写成小说",r.optBoolean("enabled",true));
-            String[] lengths={"自动","短","中","长","超长"},paces={"慢节奏","均衡","快节奏"},suggestions={"按需","展开"};
-            android.widget.Spinner length=select(box,"篇幅",lengths,r.optString("length","自动"));
-            android.widget.Spinner pace=select(box,"叙事节奏（只影响表达，不自动推进时间）",paces,r.optString("pace","均衡"));
-            android.widget.Spinner choice=select(box,"可执行建议",suggestions,r.optString("suggestions","按需"));
-            android.widget.Spinner review=select(box,"小说校对",new String[]{"按需","严格","关闭"},r.optString("review_mode","按需"));
-            hint(box,"自动：开篇与重要情节约 1000–2000 字。默认一次正文请求，严格校对最多两次。素材不足或截断时不强行注水，保留有依据的段落。设置仅影响未来生成。");
-            ScrollViewForDialog wrap=new ScrollViewForDialog(a,box);
-            new AlertDialog.Builder(a).setTitle("叙事篇幅与节奏").setView(wrap)
-              .setNegativeButton("取消",null).setPositiveButton("保存",(d,i)->a.req(obj("op","set_episode_settings","settings",
-                    obj("enabled",enabled.isChecked(),"length",String.valueOf(length.getSelectedItem()),"pace",String.valueOf(pace.getSelectedItem()),"suggestions",String.valueOf(choice.getSelectedItem()),"review_mode",String.valueOf(review.getSelectedItem()))),saved->{
+            android.app.Dialog dialog=new android.app.Dialog(a);
+            dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            dialog.setCancelable(true);dialog.setCanceledOnTouchOutside(true);
+            LinearLayout panel=a.col();a.pad(panel,18,13);panel.setBackground(a.bg(a.BAR,22));
+            LinearLayout head=a.row();a.flex(head,a.label("叙事个性化",21,a.TEXT));
+            head.addView(a.btn("取消",dialog::cancel),a.dp(62),a.dp(48));panel.addView(head);
+            android.widget.ScrollView scroll=new android.widget.ScrollView(a);
+            scroll.setFillViewport(false);LinearLayout box=a.col();scroll.addView(box,-1,-2);
+            panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            hint(box,"偏好只影响后续小说表达，不会修改任何已结算事件。已保存的正文仍然保留。");
+            CheckBox enabled=option(box,"联网时自动小说化",r.optBoolean("enabled",true));
+            String[] styles={"现代白话","轻松日常","细腻情感","热血爽文","写实沉浸","悬疑压抑","古典仙侠","自定义"};
+            String[] lengths={"自动","短","中","长","超长"},paces={"慢节奏","均衡","快节奏"};
+            String[] details={"极简","简洁","适中","丰富"},psych={"关闭","少量","适中","丰富"};
+            String[] dialogues={"少量","均衡","丰富"},suggestions={"按需","展开"};
+            JSONObject draft=new JSONObject(r.toString());
+            preferenceRow(box,draft,"style","小说文风",styles,"现代白话");
+            EditText custom=field(box,"自定义文风（可选，至多240字）",draft.optString("custom_style",""),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            custom.setSingleLine(false);custom.setMinLines(2);custom.setMaxLines(4);
+            custom.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});
+            hint(box,"选择自定义时需要填写。例：平实、少铺陈、台词简短，保留人物差异。");
+            preferenceRow(box,draft,"length","正文篇幅",lengths,"自动");
+            hint(box,"自动篇幅：普通有意义场景约 400–800 字，重要场景约 800–1500 字；素材少时不强行注水。");
+            preferenceRow(box,draft,"dialogue","人物对话比例",dialogues,"均衡");
+            preferenceRow(box,draft,"detail","环境与描写密度",details,"适中");
+            preferenceRow(box,draft,"psychology","内心描写",psych,"适中");
+            preferenceRow(box,draft,"pace","叙事节奏",paces,"均衡");
+            // Only the bound player-visible perspectives are offered here; a
+            // previously saved advanced setting is retained, not silently escalated.
+            String lens=draft.optString("perspective","第三人称限知");
+            String[] views=("多人物视角".equals(lens)||"上帝视角".equals(lens))
+                ?new String[]{"第一人称","第二人称","第三人称限知",lens}
+                :new String[]{"第一人称","第二人称","第三人称限知"};
+            preferenceRow(box,draft,"perspective","叙事人称",views,"第三人称限知");
+            preferenceRow(box,draft,"suggestions","行动建议",suggestions,"按需");
+            preferenceRow(box,draft,"review_mode","小说校对",new String[]{"按需","严格","关闭"},"按需");
+            hint(box,"按需通常仅一个正文请求；严格校对最多两个。行动自动推进到合理停点，文字设置本身不会额外推进世界。");
+            Button save=a.primary("保存叙事偏好",()->{
+                try{
+                    String customStyle=custom.getText().toString().trim();
+                    if("自定义".equals(draft.optString("style"))&&customStyle.isEmpty()){a.toast("请填写自定义文风");return;}
+                    JSONObject data=obj("enabled",enabled.isChecked(),"length",draft.optString("length"),"pace",draft.optString("pace"),
+                      "suggestions",draft.optString("suggestions"),"review_mode",draft.optString("review_mode"),"style",draft.optString("style"),
+                      "detail",draft.optString("detail"),"dialogue",draft.optString("dialogue"),"psychology",draft.optString("psychology"),
+                      "perspective",draft.optString("perspective"),"custom_style",customStyle);
+                    a.req(obj("op","set_episode_settings","settings",data),saved->{
                         if(a.view!=null)a.view.put("episode_options",saved);
-                        if("reader".equals(a.page))a.screen("reader");
-                        a.toast("叙事设置已保存");
-              })).show();
+                        dialog.dismiss();a.toast("后续叙事偏好已保存");
+                    });
+                }catch(Exception e){a.toast("未能保存叙事偏好，请检查输入。");}
+            });
+            LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(-1,a.dp(52));footer.topMargin=a.dp(10);panel.addView(save,footer);
+            dialog.setContentView(panel,new android.view.ViewGroup.LayoutParams(-1,-1));
+            android.view.Window window=dialog.getWindow();
+            if(window!=null){window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+            dialog.show();if(window!=null){
+                int height=Math.min(a.getResources().getDisplayMetrics().heightPixels-a.dp(36),a.dp(760));
+                window.setGravity(android.view.Gravity.BOTTOM);window.setLayout(-1,height);
+            }
+            ThemeFlow.styleTree(panel,a.palette);
         });
+    }
+    private void preferenceRow(LinearLayout host,JSONObject draft,String key,String title,String[] options,String fallback){
+        String current=draft.optString(key,fallback);
+        try {draft.put(key,current);} catch(Exception impossible){return;}
+        LinearLayout row=a.row();a.pad(row,13,5);row.setMinimumHeight(a.dp(53));
+        row.setBackground(a.ripple(a.CARD,12));a.flex(row,a.text(title,14,a.TEXT));
+        android.widget.TextView choice=a.text(current+"  ›",14,a.ACCENT);row.addView(choice,-2,-2);
+        a.click(row,()->ChoiceSheet.show(a,title,options,draft.optString(key,fallback),value->{
+            try{draft.put(key,value);choice.setText(value+"  ›");}catch(Exception ignored){}
+        }));
+        row.setContentDescription(title+"选择");a.margin(host,row,4,5);
     }
     private static final class ScrollViewForDialog extends android.widget.ScrollView {
         ScrollViewForDialog(Context c,android.view.View content){super(c);addView(content);}

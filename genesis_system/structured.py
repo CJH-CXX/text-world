@@ -68,7 +68,7 @@ def arr(x, lo=0, hi=20, label='列表'):
 
 
 def ident(x):
-    need(isinstance(x,str) and IDENTIFIER.fullmatch(x) and x!=MERIT,'无效标识符或系统保留字段')
+    need(isinstance(x,str) and IDENTIFIER.fullmatch(x) and x!=MERIT and not x.startswith('tw1_'),'无效标识符或系统保留字段')
     return x
 
 

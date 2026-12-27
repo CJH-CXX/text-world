@@ -177,4 +177,33 @@ class EditorTests(unittest.TestCase):
               rewriter=lambda *a:{'literary_status':'reviewed','text':'伪造','source_hash':'wrong','through':rev})
         self.assertIsNone(editor.rewrite_override(self.root,self.id,rev,source))
 
+    def test_actual_old_chapter_undo_blocked_and_current_receipt_prefix_exact(self):
+        from genesis_system import system_command
+        w=LiteWorld(self.root/('c'*32+'.sqlite'),offline=True);self.addCleanup(w.close);wid='c'*32
+        initialize(w,propose('合成宗门。',{'family':'东方仙侠','subgenre':'宗门收徒','system':True,'character':{'name':'林舟','identity':'宗门创立者'}}),confirmed=True)
+        w.player_turn('a',{'kind':'wait'},self.rev(w));target=self.rev(w);fingerprint=editor._fingerprint(w,target)
+        def writer(world,seq,instruction,context):
+            # Local test protocol response for the actual immutable chapter.
+            return {'literary_status':'verified','through':seq,'source_hash':editor._fingerprint(world,seq),'text':'已结算的等待结束。'}
+        p=editor.preview(self.root,wid,w,{'kind':'rewrite','text':'整理已结算的这一章。'})
+        c=editor.confirm(self.root,wid,w,p['token'],p['revision'],rewriter=writer)
+        self.assertEqual((c['target_revision'],c['target_source']),(target,fingerprint))
+        # Actual system receipt moves the world revision, but not the chapter.
+        system_command(w,'a','synthetic-editor-receipt',self.rev(w),'claim','starter')
+        self.assertGreater(self.rev(w),target);ledger=w.kernel.records()
+        u=editor.undo(self.root,wid,w,c['id'],self.rev(w))
+        self.assertEqual((u['target_revision'],u['target_source']),(target,fingerprint))
+        self.assertIsNone(editor.rewrite_override(self.root,wid,target,fingerprint))
+        self.assertEqual(w.kernel.records(),ledger)
+        p2=editor.preview(self.root,wid,w,{'kind':'rewrite','text':'保留事实，重新整理。'})
+        c2=editor.confirm(self.root,wid,w,p2['token'],p2['revision'],rewriter=writer)
+        original=editor.rewrite_override(self.root,wid,target,fingerprint)
+        w.player_turn('a',{'kind':'wait'},self.rev(w))
+        afterwards=w.kernel.records()
+        with self.assertRaisesRegex(ValueError,'旧章节'):
+            editor.undo(self.root,wid,w,c2['id'],self.rev(w))
+        self.assertEqual(editor.rewrite_override(self.root,wid,target,fingerprint),original)
+        self.assertEqual(w.kernel.records(),afterwards)
+        found=next(x for x in editor.status(self.root,wid)['edits'] if x['id']==c2['id'])
+        self.assertEqual(found['status'],'confirmed')
 if __name__=='__main__':unittest.main(verbosity=2)

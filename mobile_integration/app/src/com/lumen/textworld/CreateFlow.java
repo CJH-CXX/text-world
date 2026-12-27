@@ -10,9 +10,11 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -22,6 +24,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import static com.lumen.textworld.MainActivity.obj;
@@ -43,6 +47,7 @@ final class CreateFlow {
     private int step;
     private JSONObject candidate;
     private boolean expanded;
+    private LoadingCard loading;
 
     CreateFlow(MainActivity activity) {
         a = activity;
@@ -392,8 +397,63 @@ final class CreateFlow {
         }catch(Exception ex){a.toast("请先核对年龄或当前草稿格式");}
     }
 
+    /** Native, indeterminate progress strip. It reflects request/engine
+     * phases only. No fabricated percentages, timers, token counts or ETA. */
+    private final class LoadingCard {
+        final LinearLayout strip;
+        final TextView heading,detail;
+        final ProgressBar spinner;
+        final LinkedHashMap<View,Boolean> locked=new LinkedHashMap<>();
+        boolean closed;
+        LoadingCard(String stage,String context){
+            a.hideKeyboard();
+            // Existing draft views stay mounted and visible, but cannot be
+            // modified or re-submitted while their request is in flight.
+            lock(a.body);lock(a.dock);
+            strip=a.col();a.pad(strip,14,11);strip.setBackground(a.bg(a.BAR,13));
+            LinearLayout row=a.row();row.setGravity(Gravity.CENTER_VERTICAL);
+            spinner=new ProgressBar(a,null,android.R.attr.progressBarStyleSmall);
+            spinner.setIndeterminate(true);a.styleControl(spinner);
+            spinner.setContentDescription("正在进行，进度不确定");
+            LinearLayout.LayoutParams spin=new LinearLayout.LayoutParams(a.dp(26),a.dp(26));
+            spin.rightMargin=a.dp(12);row.addView(spinner,spin);
+            LinearLayout words=a.col();heading=a.label(stage,15,a.TEXT);
+            heading.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            words.addView(heading);detail=a.text(context,12,a.MUTED);a.margin(words,detail,4,0);
+            row.addView(words,new LinearLayout.LayoutParams(0,-2,1));strip.addView(row,-1,-2);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+            params.setMargins(a.dp(14),a.dp(6),a.dp(14),a.dp(8));
+            a.dock.addView(strip,0,params);
+        }
+        private void lock(View view){
+            if(view==null)return;
+            if(view instanceof EditText||view instanceof Button||view instanceof android.widget.CompoundButton||view.isClickable()){
+                locked.put(view,view.isEnabled());view.setEnabled(false);
+            }
+            if(view instanceof ViewGroup){
+                ViewGroup group=(ViewGroup)view;
+                for(int i=0;i<group.getChildCount();i++)lock(group.getChildAt(i));
+            }
+        }
+        void phase(String stage,String context){
+            if(closed||!strip.isAttachedToWindow())return;
+            heading.setText(stage);detail.setText(context);
+        }
+        void finish(){
+            if(closed)return;closed=true;
+            spinner.setVisibility(View.GONE);
+            if(strip.getParent() instanceof ViewGroup)((ViewGroup)strip.getParent()).removeView(strip);
+            for(Map.Entry<View,Boolean> row:locked.entrySet())row.getKey().setEnabled(row.getValue());
+            locked.clear();if(loading==this)loading=null;
+        }
+    }
+    private LoadingCard beginLoading(String phase,String context){
+        if(a.busy||loading!=null){a.toast("当前世界正在处理，请稍候。");return null;}
+        loading=new LoadingCard(phase,context);return loading;
+    }
+
     private void preview(boolean ai) {
-        if (!validPlayer()) return;
+        if (a.busy||loading!=null||!validPlayer()) return;
         if (!ai) {
             submit(false);
             return;
@@ -412,25 +472,32 @@ final class CreateFlow {
     }
 
     private void submit(boolean ai) {
+        if(a.busy||loading!=null)return;
+        LoadingCard pending=null;
         try {
-            JSONObject query = request(ai);
-            String snapshot = query.toString();
-            if (ai && !a.online(query)) return;
-            a.req(query, result -> {
-                // Never attach a stale candidate to a draft edited during an asynchronous preview.
-                if (!validPlayer() || !snapshot.equals(request(ai).toString())) {
-                    a.toast("你修改了设定，请重新预览");
-                    return;
+            JSONObject query=request(ai);String snapshot=query.toString();
+            if(ai&&!a.online(query))return;
+            pending=beginLoading("正在准备开篇",ai?
+                    "等待 DeepSeek 返回结构化世界设定；此时尚未创建存档。":
+                    "本机正在核对设定与世界规则；此时尚未创建存档。");
+            if(pending==null)return;
+            final LoadingCard wait=pending;
+            a.runJob("正在准备开篇…",()->PythonBridge.invoke(a.getApplicationContext(),query),result->{
+                wait.finish();
+                // Never attach a stale candidate to a different draft.
+                if(!validPlayer()||!snapshot.equals(request(ai).toString())){
+                    a.toast("设定已变动，请重新预览");return;
                 }
-                if (result.optString("token").isEmpty() || result.optString("opening").isEmpty()) {
-                    a.toast("没有收到完整开篇，请重新预览");
-                    return;
+                if(result.optString("token").isEmpty()||result.optString("opening").isEmpty()){
+                    a.problem("没有收到完整开篇；原草稿仍保留，请重新预览。");return;
                 }
-                candidate = result;
-                go(2);
+                candidate=result;go(2);
+            },reason->{
+                wait.finish();
+                a.problem("开篇未生成，原草稿仍保留。"+(reason==null?"":"\n"+reason));
             });
-        } catch (Exception e) {
-            a.toast("请检查输入的设定");
+        }catch(Exception|LinkageError e){
+            if(pending!=null)pending.finish();a.toast("请检查输入的设定");
         }
     }
 
@@ -469,45 +536,87 @@ final class CreateFlow {
         android.widget.CheckBox openNarrative=new android.widget.CheckBox(a);
         openNarrative.setText("联网小说化开篇（最多 2 次请求）");openNarrative.setTextColor(a.TEXT);
         openNarrative.setChecked(a.useApi);openNarrative.setVisibility(a.useApi?View.VISIBLE:View.GONE);a.margin(a.body,openNarrative,2,4);
-        actions("修改", "确认进入", () -> {
-            String mode = draft.getInt("mode") == 0 ? "ultra" : "multi";
-            JSONObject createRequest=obj("op","create","token",candidate.optString("token"),"mode",mode,"write_opening",openNarrative.isChecked());
-            if(openNarrative.isChecked()&&!a.online(createRequest))return;
-            MainActivity.Done created = result -> {
-                String id = result.getString("id");
-                draft = new Bundle();
-                preset("东方仙侠", "凡人修仙");
-                // If loading fails after creation, retry opening this save, never resubmit the token.
-                a.dock.removeAllViews();
-                a.margin(a.dock, a.primary("打开已创建的世界", () -> a.open(id)), 0, 0);
-                a.open(id);
-            };
-            if(!createRequest.optBoolean("online")){a.req(createRequest,created);return;}
-            LinearLayout card=a.col();a.pad(card,12,10);card.setBackground(a.bg(a.CARD,15));
-            TextView stage=a.label("等待真实开篇…",14,a.ACCENT);card.addView(stage);
-            TextView prose=a.text("",a.readSize,a.TEXT);prose.setTextIsSelectable(true);prose.setLineSpacing(a.dp(a.leading),1);
-            a.margin(card,prose,7,5);a.margin(a.body,card,15,8);
-            final int[] seen={0};
-            PythonBridge.StreamSession stream=new PythonBridge.StreamSession(e->{
-                String kind=e.optString("type");
-                if("phase".equals(kind)&&"world_created".equals(e.optString("stage"))){
-                    String id=e.optString("world");
-                    if(id.matches("[0-9a-f]{32}"))a.getPreferences(0).edit().putString("last_world",id).apply();
+        actions("修改","确认进入",()->createWorld(openNarrative.isChecked()));
+    }
+
+    private void createWorld(boolean narrative){
+        if(a.busy||loading!=null||candidate==null||candidate.optString("token").isEmpty())return;
+        String mode=draft.getInt("mode")==0?"ultra":"multi";
+        JSONObject createRequest=obj("op","create","token",candidate.optString("token"),"mode",mode,"write_opening",narrative);
+        if(narrative&&!a.online(createRequest))return;
+        LoadingCard wait=beginLoading("正在建立世界","正在保存经过确认的世界、人物和初始资源。请勿重复提交。");
+        if(wait==null)return;
+        // Only the actual world-created event or create receipt can provide
+        // an ID. Keep that binding even if literary rendering later fails.
+        final String[] createdId={""};
+        MainActivity.Done created=result->{
+            String id=result.optString("id");
+            if(!id.matches("[0-9a-f]{32}")){
+                wait.finish();candidate=null;go(1);
+                a.problem("未收到有效创建回执。请先查看本机书架是否已存在存档，再重新预览。");return;
+            }
+            createdId[0]=id;
+            JSONArray publicationWarnings=result.optJSONArray("publication_warnings");
+            if(publicationWarnings!=null&&publicationWarnings.length()>0)a.toast("世界已保存；"+publicationWarnings.optString(0));
+            wait.phase("世界已建立","正在打开已保存的真实世界。");
+            wait.finish();
+            draft=new Bundle();preset("东方仙侠","凡人修仙");
+            // A failed first read must not re-submit the creation token.
+            retryOpen(id);
+            a.open(id);
+        };
+        Consumer<String> failed=reason->{
+            wait.finish();candidate=null;
+            if(!createdId[0].isEmpty()){
+                // Save exists. Keep draft fields but disable old confirmation.
+                // Opening is safe to retry; world creation is not repeated.
+                retryOpen(createdId[0]);
+                a.problem("世界已真实建立，但开篇响应未完整结束。可直接打开已创建的世界。"+(reason==null?"":"\n"+reason));
+            }else{
+                go(1);
+                a.problem("未取得完整创建回执，已保留原草稿。请先核对书架，再决定是否重新预览。"+(reason==null?"":"\n"+reason));
+            }
+        };
+        if(!createRequest.optBoolean("online")){
+            a.runJob("正在建立世界…",()->PythonBridge.invoke(a.getApplicationContext(),createRequest),created,failed);
+            return;
+        }
+        LinearLayout card=a.col();a.pad(card,12,10);card.setBackground(a.bg(a.CARD,15));
+        TextView stage=a.label("等待真实开篇…",14,a.ACCENT);card.addView(stage);
+        TextView prose=a.text("",a.readSize,a.TEXT);prose.setTextIsSelectable(true);prose.setLineSpacing(a.dp(a.leading),1);
+        a.margin(card,prose,7,5);a.margin(a.body,card,15,8);
+        final int[] seen={0};
+        PythonBridge.StreamSession stream=new PythonBridge.StreamSession(e->{
+            if(a.isDestroyed()||a.isFinishing()||wait.closed)return;
+            String kind=e.optString("type"),phase=e.optString("stage");
+            if("phase".equals(kind)&&"creating".equals(phase)){
+                wait.phase("正在建立世界","正在初始化经确认的世界与人物。");
+            }else if("phase".equals(kind)&&"world_created".equals(phase)){
+                String id=e.optString("world");
+                if(id.matches("[0-9a-f]{32}")){
+                    createdId[0]=id;a.getPreferences(0).edit().putString("last_world",id).apply();
+                    wait.phase("世界已建立","存档已保存，正在准备联网小说开篇。");
                     stage.setText("世界已真实建立 · 正在准备开篇");a.streamPhase("世界已保存 · 准备开篇");
-                }else if("start".equals(kind)){
-                    stage.setText("小说开篇 · 接收真实模型段落（暂稿）");prose.setText("");seen[0]=0;a.streamPhase("正在生成小说开篇…");
-                }else if("paragraph".equals(kind)&&e.optInt("index",-1)>=seen[0]){
-                    boolean follow=a.scroll.getChildAt(0).getHeight()-a.scroll.getScrollY()-a.scroll.getHeight()<a.dp(100);
-                    if(prose.length()>0)prose.append("\n\n");prose.append(e.optString("text"));seen[0]=e.optInt("index")+1;
-                    if(follow)a.scroll.post(()->a.scroll.fullScroll(android.view.View.FOCUS_DOWN));
-                }else if("final".equals(kind)){stage.setText("正在核对开篇 · 将用最终正文替换暂稿");a.streamPhase("正在保存最终开篇…");}
-            });
-            a.runStreamJob("正在建立世界…",stream,()->PythonBridge.invoke(a.getApplicationContext(),createRequest,stream),created,reason->{
-                // A creation may already have committed. Never silently
-                // resubmit its old token; offer the saved world through shelf.
-                stage.setText("开篇响应未完整结束 · 请从书架核对已创建存档。");a.problem(reason);
-            });
-            a.scroll.post(()->a.scroll.fullScroll(android.view.View.FOCUS_DOWN));
+                }
+            }else if("start".equals(kind)){
+                wait.phase("正在生成开篇","接收真实模型段落，完成后将核对最终正文。");
+                stage.setText("小说开篇 · 接收真实模型段落（暂稿）");prose.setText("");seen[0]=0;
+                a.streamPhase("正在生成小说开篇…");
+            }else if("paragraph".equals(kind)&&e.optInt("index",-1)>=seen[0]){
+                boolean follow=a.scroll.getChildCount()>0&&a.scroll.getChildAt(0).getHeight()-a.scroll.getScrollY()-a.scroll.getHeight()<a.dp(100);
+                if(prose.length()>0)prose.append("\n\n");prose.append(e.optString("text"));seen[0]=e.optInt("index")+1;
+                if(follow)a.scroll.post(()->a.scroll.fullScroll(View.FOCUS_DOWN));
+            }else if("final".equals(kind)){
+                wait.phase("正在核对最终正文","只在实际请求完成后使用保存的正式开篇。");
+                stage.setText("正在核对开篇 · 将用最终正文替换暂稿");a.streamPhase("正在保存最终开篇…");
+            }
         });
+        a.runStreamJob("正在建立世界…",stream,()->PythonBridge.invoke(a.getApplicationContext(),createRequest,stream),created,failed);
+        a.scroll.post(()->a.scroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void retryOpen(String id){
+        a.dock.removeAllViews();
+        a.margin(a.dock,a.primary("打开已创建的世界",()->a.open(id)),0,0);
+        a.margin(a.dock,a.btn("去书架核对",()->a.screen("saves")),4,4);
     }
 }

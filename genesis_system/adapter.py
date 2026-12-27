@@ -170,6 +170,8 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     from .system_quests import configure_offline_sect,configure_system
     configure_offline_sect(m)
     configure_system(m)
+    from .progression import configure as configure_progression
+    configure_progression(m)
     return m
 
 
@@ -251,7 +253,7 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
     """One immutable civ_upgrade event. The HTTP/UI caller binds actor from its session."""
     need(isinstance(request_id,str) and SHORT_ID.fullmatch(request_id),'invalid request ID')
     need(type(expected_revision) is int and expected_revision>=1,'invalid revision')
-    need(operation in ('buy','claim') and isinstance(item,str),'invalid operation')
+    need(operation in ('buy','claim','use') and isinstance(item,str),'invalid operation')
     need(type(quantity) is int and 1<=quantity<=30,'invalid quantity')
     cmd=dict(operation=operation,item=item,quantity=quantity);k=w.kernel
     with k.db:
@@ -266,8 +268,9 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
         need(expected_revision==len(rows),'stale revision; refresh')
         s=k.state();c=s['civilization'];before= civilization.conservation(c)
         need(before['ok'],'previous ledger invalid')
-        place=sy['station'];need(s['world']['positions'][actor]==place and actor not in s['world']['busy'],'必须到达补给站')
-        vault=c['reserves'][place];inv=c['inventories'][actor];evidence=None
+        place=sy['station']
+        if operation!='use':need(s['world']['positions'][actor]==place and actor not in s['world']['busy'],'必须到达补给站')
+        vault=c['reserves'][place];inv=c['inventories'][actor];evidence=None;effect=None
         if operation=='claim':
             need(quantity==1,'unknown quest')
             from .system_quests import root_of,quest_snapshot
@@ -278,26 +281,41 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
             for resource,amount in delta.items():
                 civilization.add(vault,resource,-amount);civilization.add(inv,resource,amount)
         else:
-            need(item in GOODS,'unknown offer')
-            _,resource,price=GOODS[item];cost=quantity*price
-            need(inv.get(MERIT,0)>=cost,'insufficient merit');need(vault.get(resource,0)>=quantity,'out of stock')
-            civilization.add(inv,MERIT,-cost);civilization.add(vault,MERIT,cost)
-            civilization.add(vault,resource,-quantity);civilization.add(inv,resource,quantity)
-            delta={MERIT:-cost,resource:quantity}
+            from .shop_catalog import products,lock_reason,use_item,apply_effect
+            from .system_quests import root_of
+            catalog=products(root_of(k),meta['textworld'])
+            need(item in catalog,'未知商城商品')
+            product=catalog[item]
+            if operation=='buy':
+                reason=lock_reason(product,c,actor);need(not reason,reason)
+                resource,price=product.resource,product.price;cost=quantity*price
+                need(inv.get(MERIT,0)>=cost,'贡献点不足')
+                if product.service:need(quantity==1,'系统指导按次购买')
+                else:need(vault.get(resource,0)>=quantity,'库存不足')
+                civilization.add(inv,MERIT,-cost);civilization.add(vault,MERIT,cost)
+                if product.service:
+                    effect=apply_effect(product,s,actor);delta={MERIT:-cost}
+                else:
+                    civilization.add(vault,resource,-quantity);civilization.add(inv,resource,quantity)
+                    delta={MERIT:-cost,resource:quantity}
+            else:
+                delta,effect=use_item(product,s,actor,quantity)
         receipt={'schema':'tw.receipt/1','actor':actor,'request_id':request_id,'command':cmd,
                  'evidence':evidence,'station':place,'time':s['time'],'revision':len(rows)+1,
-                 'player_delta':delta,'reserve_delta':{key:-v for key,v in delta.items()}}
-        civilization.event(c,s['time'],actor,'tw_'+operation,resource=item,transfer=delta,evidence=evidence)
+                 'player_delta':delta,'reserve_delta':({} if operation=='use' else {key:-v for key,v in delta.items()})}
+        if effect is not None:receipt['effect']=effect
+        civilization.event(c,s['time'],actor,'tw_'+operation,resource=item,transfer=delta,evidence=evidence,**({'effect':effect} if effect is not None else {}))
         after=civilization.conservation(c)
         need(after['ok'] and after['currency']==before['currency'] and
-             all(after['material'].get(key,0)==before['material'].get(key,0) for key in set(after['material'])|set(before['material'])),
+             all(after['material'].get(key,0)==before['material'].get(key,0)+(delta.get(key,0) if operation=='use' else 0) for key in set(after['material'])|set(before['material'])),
              'transfer is not conserved')
         k.append({'kind':'civ_upgrade','time':s['time'],'extension':VERSION,'textworld_receipt':receipt,'civilization':c})
         k.verify()
         return receipt
 
 
-LABELS={'food':'食物','water':'清水','herbs':'药草','materials':'材料','parts':'零件',MERIT:'贡献点'}
+from .shop_catalog import RESOURCE_LABELS as SHOP_LABELS
+LABELS={**SHOP_LABELS,'food':'食物','water':'清水','herbs':'药草','materials':'材料','parts':'零件',MERIT:'贡献点'}
 COMPONENTS=('stats','inventory','relations','organization','tasks','shop','progress','profile')
 def _panel(i,c,title,rows,scope='world'):
     assert c in COMPONENTS
@@ -339,19 +357,17 @@ def panels(w, actor):
             for jid,job in v['jobs'].items()]))
         if cfg['family']=='东方仙侠':
             ps.append(_panel('learning','stats','已掌握的技艺',[
-                _line(topic,k['understanding']) for topic,k in v['knowledge'].items()]))
+                _line(LABELS.get(topic,topic),k['understanding']) for topic,k in v['knowledge'].items()]))
         if show_system:
             from .system_quests import quest_snapshot,root_of
             here=loc==sy['station']
             tasks=[{**card,'label':card['title'],'reward':card['rewards'].get(MERIT,0),'evidence':card['progress'].get('evidence'),'action':'claim'}
                    for card in quest_snapshot(root_of(k),meta,s,rows,actor) if card['kind']!='binding']
-            stock=s['civilization']['reserves'][sy['station']]
+            from .shop_catalog import rows as shop_rows
             ps.extend([_panel('system.account','stats','专属系统',[_line('绑定人物',p['profile'].get('name',actor)),
                       _line('贡献点',v['inventory'].get(MERIT,0)),_line('补给站',placenames[sy['station']])],'system'),
                     _panel('system.tasks','tasks','系统任务',tasks,'system'),
-                    _panel('system.shop','shop','补给兑换',[{'item':sku,'label':label,'price':price,'currency':'贡献点',
-                       'stock':stock.get(res,0),'action':'buy','available':here and stock.get(res,0)>0 and v['inventory'].get(MERIT,0)>=price}
-                       for sku,(label,res,price) in GOODS.items()],'system')])
+                    _panel('system.shop','shop','系统商城',shop_rows(root_of(k),cfg,s,actor),'system')])
         return {'schema':'tw.panels/1','revision':len(rows),'system_enabled':show_system,'panels':ps,
                 'pending_rules':list(dict.fromkeys([cfg['genre_pending']]+[r['text'] for r in meta.get('constraints',{}).get('hard_rules',[])
                      if r.get('status')=='pending'])),'safety':'text-data-only'}

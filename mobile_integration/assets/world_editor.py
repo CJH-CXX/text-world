@@ -148,7 +148,7 @@ def _dto(row):
     out={'id':row['token'],'token':row['token'],'kind':row['kind'],'revision':row['revision'],
          'status':row['state'],'status_label':_STATUS_LABEL[row['state']],
          'display':_display(row['kind'],p),'undoable':row['state']=='confirmed' and row['kind']!='act'}
-    for k in ('text','target_revision','action'):
+    for k in ('text','target_revision','target_source','action'):
         if k in p:out[k]=p[k]
     if r:out['result']=r
     if row['completed_revision'] is not None:out['completed_revision']=row['completed_revision']
@@ -200,6 +200,10 @@ def preview(root,world_id,w,proposal,expected_revision=None):
         if kind=='rewrite':
             seq=_target(w)
             need(seq>=1,'当前没有可改写正文')
+            from ane_engine.portable_history import continuation_revision,is_portable_root
+            from performance import record
+            anchor=continuation_revision(w.kernel) if is_portable_root(record(w.kernel,1)) else None
+            need(anchor is None or seq>anchor,'原始导入档案不可改写。完成真实后续行动后才能重写新的小说段落。')
             payload.update(target_revision=seq,target_source=_fingerprint(w,seq))
     need(_revision(w)==rev,'世界已变化，请重新预览')
     token=uuid.uuid4().hex
@@ -296,8 +300,17 @@ def undo(root,world_id,w,edit_id,revision):
         need(row is not None,'找不到该世界的编辑记录')
         need(type(revision)is int and _revision(w)==revision,'世界已变化，请刷新后撤销')
         need(row['kind']!='act','真实结算的世界行动不能由正文编辑器撤销')
-        if row['state']=='undone':return {'id':tok,'status':'undone','revision':revision,'message':'已撤销'}
+        target={}
+        if row['kind']=='rewrite':
+            p=json.loads(row['payload']);seq=p.get('target_revision');source=p.get('target_source')
+            # The current-view endpoint cannot faithfully render an older
+            # chapter. Reject before changing editor state, never substitute
+            # present prose into a previous chapter's native history row.
+            need(type(seq)is int and seq==_target(w) and source==_fingerprint(w,seq),
+                 '旧章节改写暂不支持在当前页撤销；原历史正文和编辑记录均未修改。')
+            target={'target_revision':seq,'target_source':source}
+        if row['state']=='undone':return {'id':tok,'kind':row['kind'],'status':'undone','revision':revision,**target,'message':'已撤销'}
         need(row['state']=='confirmed','该编辑尚未确认或已失效')
         with db:db.execute("UPDATE edits SET state='undone' WHERE token=?",(tok,))
-        return {'id':tok,'kind':row['kind'],'status':'undone','revision':revision,
+        return {'id':tok,'kind':row['kind'],'status':'undone','revision':revision,**target,
                 'message':'已撤销编辑；此前真实世界事件不受影响'}

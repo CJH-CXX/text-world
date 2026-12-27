@@ -16,7 +16,7 @@ FENCE=re.compile(r'^\s*```(json|markdown|md|text)?[ \t]*\r?\n',re.I)
 ROOT_ARRAY=re.compile(r'^\s*\{\s*"paragraphs"\s*:\s*\[')
 ROOT_LIST=re.compile(r'^\s*\[\s*\{')
 BREAK=re.compile(r'\r?\n[ \t]*\r?\n')
-REF_LINE=re.compile(r'^\s*\[[EBIS]\d+(?:\.\d+)*\s*\]')
+REF_LINE=re.compile(r'^\s*\[[EBISRP]\d+(?:\.\d+)*\s*\]')
 CLOSED_THINK=re.compile(r'^\s*<(think|analysis|reasoning)>.*?</\1>\s*',re.I|re.S)
 
 def cancelled(cancel):
@@ -70,8 +70,8 @@ def complete_rows(raw):
     return [p for p in BREAK.split(t[:ends[-1].end()]) if p.strip()][:40],'plaintext_prefix'
 
 class NarrativeStream:
-    def __init__(self,emit,source,current,target,notes=()):
-        self.emit=emit;self.source=source;self.current=current;self.target=target;self.notes=notes
+    def __init__(self,emit,source,current,target,notes=(),*,player_name=None,psychology=None,portable_context=False):
+        self.emit=emit;self.source=source;self.current=current;self.target=target;self.notes=notes;self.player_name=player_name;self.psychology=psychology;self.portable_context=portable_context
         self.content='';self.delta_count=0;self.emitted=[];self.delivered_count=0;self.accepted=[];self.rows=[];self.format='pending'
         self.over_limit=False;self.callback_failed=False;self.started=time.monotonic()
     def event(self,typ,**values):
@@ -101,7 +101,7 @@ class NarrativeStream:
         self.rows=rows;self.format=fmt
         try:
             normalized,flags=normalize_response(rows)
-            accepted,_,_,_=screen_paragraphs(normalized,self.source,self.current,flags,self.target,self.notes)
+            accepted,_,_,_=screen_paragraphs(normalized,self.source,self.current,flags,self.target,self.notes,player_name=self.player_name,psychology=self.psychology,portable_context=self.portable_context)
         except PresentationError:return
         self.accepted=accepted
         # Prefix parsing is append-only. Should a malformed provider change

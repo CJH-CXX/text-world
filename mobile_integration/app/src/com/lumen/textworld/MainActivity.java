@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     SettingsFlow settings;
     ThemeFlow themeFlow;
     StoryFlow story;
+    ImportFlow imports;
     WorldPanels panels;
     final ShelfFlow shelfFlow=new ShelfFlow(this);
     Dialog drawer;
@@ -76,6 +77,7 @@ public final class MainActivity extends Activity {
         ThemeFlow.systemBars(getWindow(),palette);
         legacy=new WorldDb(this);
         story=new StoryFlow(this);
+        imports=new ImportFlow(this);
         panels=new WorldPanels(this);
         create=new CreateFlow(this);
         settings=new SettingsFlow(this);
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(settings!=null)settings.resumeUpdates();}
     @Override public void onDestroy() {
         if(settings!=null)settings.pauseUpdates();
+        if(imports!=null)imports.dispose();
         if(activeStream!=null)activeStream.cancel();
         if(drawer!=null) drawer.dismiss();
         worker.execute(()->{legacy.close();story.log.close();});
@@ -223,6 +226,7 @@ public final class MainActivity extends Activity {
         if(root!=null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
     }
 
+    float readingScale(){return ReadingPolicy.lineScale(getPreferences(0).getInt("leading_percent",ReadingPolicy.DEFAULT_LINE_PERCENT));}
     // Controls shared by the four surfaces. Sizes are dp, text sizes sp.
     int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
     void pad(View v,int h,int y){ v.setPadding(dp(h),dp(y),dp(h),dp(y)); }
@@ -316,7 +320,8 @@ public final class MainActivity extends Activity {
         progress.setVisibility(busy&&story.chatPending()?View.VISIBLE:View.GONE);if(busy&&story.chatPending())progress.setText(story.pendingStatus());root.addView(progress,-1,-2);
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         scroll.setClipToPadding(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        body=col();body.setPadding(dp(20),dp(6),dp(20),dp(20));scroll.addView(body,-1,-2);
+        body=col();boolean reading="reader".equals(page)||"advisor".equals(page);
+        body.setPadding(dp(reading?18:20),dp(reading?7:6),dp(reading?18:20),dp(reading?10:20));scroll.addView(body,-1,-2);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         streamControls=col();root.addView(streamControls,-1,-2);refreshStreamControls();
         dock=col();root.addView(dock,-1,-2);
@@ -345,10 +350,10 @@ public final class MainActivity extends Activity {
         ThemeFlow.styleTree(root,palette);
     }
     boolean game(String s){return "reader".equals(s)||"system".equals(s)||"advisor".equals(s);}
-    boolean systemEnabled(){return view!=null&&view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled");}
+    boolean systemEnabled(){return view!=null&&(view.optBoolean("portable_system_enabled")||(view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled")));}
     void toolbar(){
         boolean child="panel".equals(page)||"history".equals(page);
-        LinearLayout t=row();pad(t,6,5);
+        LinearLayout t=row();pad(t,5,"reader".equals(page)?1:4);
         t.addView("theme".equals(page)?icon("back","返回设置",TEXT,()->screen("settings")):
                 child?icon("back","返回剧情",TEXT,()->screen("reader")):icon("menu","打开侧边栏",TEXT,this::drawer));
         LinearLayout center=col();flex(t,center);
@@ -366,19 +371,26 @@ public final class MainActivity extends Activity {
         TextView name=label(title,17,TEXT);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
         center.addView(name);
         if(game(page)){
-            TextView info=text("",12,MUTED);clock=info;updateClock();
-            info.setSingleLine(true);info.setEllipsize(TextUtils.TruncateAt.END);margin(center,info,2,0);
+            boolean reading="reader".equals(page);
+            if(!reading){
+                TextView info=text("",12,MUTED);clock=info;updateClock();
+                info.setSingleLine(true);info.setEllipsize(TextUtils.TruncateAt.END);margin(center,info,2,0);
+            }else clock=null;
             click(center,()->screen("panel"));
-            if("reader".equals(page)){
+            if(reading){
+                TextView end=text("末尾",12,MUTED);end.setGravity(Gravity.CENTER);end.setMinHeight(dp(44));
+                end.setContentDescription("回到阅读末尾");end.setBackground(ripple(Color.TRANSPARENT,12));click(end,story::latest);
+                t.addView(end,dp(42),-2);
                 Button aa=btn("Aa",this::readStyle);aa.setContentDescription("字号与行距");
-                aa.setTextSize(17);aa.setBackground(ripple(Color.TRANSPARENT,24));pad(aa,4,2);
-                t.addView(aa,dp(48),-2);
+                aa.setTextSize(16);aa.setBackground(ripple(Color.TRANSPARENT,24));pad(aa,2,1);
+                t.addView(aa,dp(44),-2);
             }
             t.addView(icon("details","状态、关系与背包",TEXT,()->screen("panel")));
         }else if(!child&&view!=null)t.addView(icon("story","返回剧情",ACCENT,()->screen("reader")));
         root.addView(t,-1,-2);line(root);
     }
     void updateClock(){
+        if(clock==null||view==null)return;
         String place=panels.location();
         clock.setText(clockTime(view.optInt("worldtime"))+(place.isEmpty()?"":"  ·  "+place)+(useApi?"  ·  在线":""));
     }
@@ -438,9 +450,9 @@ public final class MainActivity extends Activity {
         boolean active=page.equals(target);
         int color=active?ACCENT:MUTED;
         TextView tab=text(title,12,color);
-        tab.setCompoundDrawablesWithIntrinsicBounds(null,new Marks(mark,color,dp(23)),null,null);
-        tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);
-        tab.setSelected(active);tab.setBackground(ripple(active?TINT:Color.TRANSPARENT,12));pad(tab,3,9);
+        tab.setCompoundDrawablesWithIntrinsicBounds(new Marks(mark,color,dp(17)),null,null,null);
+        tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);tab.setMinHeight(dp(44));
+        tab.setSelected(active);tab.setBackground(ripple(active?TINT:Color.TRANSPARENT,12));pad(tab,4,4);
         if(active)tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setOnClickListener(v->{if(busy&&!story.chatPending())return;if(!active)screen(target);else if("reader".equals(page))story.latest();});
         flex(nav,tab);
@@ -523,16 +535,22 @@ public final class MainActivity extends Activity {
     void recycle(JSONArray archived){shelfFlow.recycle(archived);}
     void shelf(){shelfFlow.render();}
  void startImport(){
-  new AlertDialog.Builder(this).setTitle("从备份新建存档？").setMessage("请选择你自己导出的文字世界 JSON。原有世界不会被覆盖，导入不调用 AI。")
-   .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,v)->{try{startActivityForResult(GameBackup.source(),GameBackup.OPEN);}catch(Exception e){toast("此设备没有可用的系统文件选择器。");}}).show();
+  if(busy||story.chatPending()||imports==null)return;
+  imports.show();
  }
  void startExport(){startExportFor(current);}
- void startExportFor(final String id){if(id==null||!id.matches("[0-9a-f]{32}")||busy||story.chatPending())return;
-  new AlertDialog.Builder(this).setTitle("导出完整世界备份？").setMessage("文件含所有人物的私密信息与隐藏剧情，请保存在你信任的位置，不要随意分享。不包含密钥、账单、偏好或助手聊天。")
-   .setNegativeButton("取消",null).setPositiveButton("选择位置",(d,v)->{try{pendingBackupWorld=id;startActivityForResult(GameBackup.destination(id),GameBackup.SAVE);}catch(Exception e){pendingBackupWorld="";toast("此设备没有可用的系统文件选择器。");}}).show();
+ void startExportFor(final String id){
+  startExportFor(id,id!=null&&id.equals(current)&&view!=null?view.optString("title"):"");
+ }
+ void startExportFor(final String id,final String title){
+  if(id==null||!id.matches("[0-9a-f]{32}")||busy||story.chatPending())return;
+  shelfFlow.confirmExport(id,title,()->{try{pendingBackupWorld=id;startActivityForResult(GameBackup.destination(id),GameBackup.SAVE);}catch(Exception e){pendingBackupWorld="";toast("此设备没有可用的系统文件选择器。");}});
  }
  @Override protected void onActivityResult(int request,int result,android.content.Intent data){
-  super.onActivityResult(request,result,data);if(request!=GameBackup.OPEN&&request!=GameBackup.SAVE)return;
+  super.onActivityResult(request,result,data);
+  if(imports!=null&&imports.onActivityResult(request,result,data))return;
+  if(request==GameBackup.OPEN){if(result==RESULT_OK)toast("请通过导入入口先预览和确认存档。");return;}
+  if(request!=GameBackup.SAVE)return;
   final String original=pendingBackupWorld;pendingBackupWorld="";if(result!=RESULT_OK||data==null||data.getData()==null)return;
   final android.net.Uri u=data.getData();if(request==GameBackup.SAVE&&!original.matches("[0-9a-f]{32}")){toast("导出未开始，请重新选择当前世界。");return;}
   busy=true;toast(request==GameBackup.OPEN?"正在核对并重放存档…":"正在导出世界…");

@@ -1,7 +1,9 @@
 """M8 optional deterministic civilization layer; independently implemented, no third-party code."""
 from copy import deepcopy
+from . import practice
 import math,re
-FIELDS={
+PRACTICE_FIELDS={'civ_practice':{'kind','topic'},'civ_practice_cancel':{'kind'}}
+FIELDS={**PRACTICE_FIELDS,
  'civ_work':{'kind','job'},'civ_harvest':{'kind','resource','amount'},'civ_produce':{'kind','recipe'},'civ_consume':{'kind','resource','amount'},
  'civ_offer':{'kind','resource','amount','price'},'civ_buy':{'kind','seller','resource','amount'},
  'civ_loan_offer':{'kind','target','amount','repayment'},'civ_borrow':{'kind','lender'},'civ_repay':{'kind','lender','amount'},
@@ -91,6 +93,7 @@ def initialize(spec,actors,world_state):
         need(identifier(j) and isinstance(r,dict) and r.get('place') in places and r.get('employer') in people and integer(r.get('wage'),1) and integer(r.get('capacity'),1),'invalid job')
         topic=r.get('topic');need(topic is None or identifier(topic),'invalid job knowledge prerequisite')
         s['jobs'][j]={'place':r['place'],'employer':r['employer'],'wage':r['wage'],'capacity':r['capacity'],'topic':topic,'label':str(r.get('label',j))[:120],'period':-1,'used':0}
+    if 'progression' in spec:s['progression']=practice.initialize(spec['progression'],actors,world_state)
     s['initial_total']=total_material(s);return s
 def advance(s,t):
     need(integer(t) and t>=s['at'],'civilization time reversal');dt=t-s['at']
@@ -115,7 +118,7 @@ def advance(s,t):
             if periods>0:
                 old=k['confidence'];k['confidence']=max(0,old-periods*12);k['understanding']=max(0,k['understanding']-periods*6);k['last_decay']=begin+periods*10080
                 event(s,t,a,'knowledge_decay',topic=topic,old_confidence=old,new_confidence=k['confidence'])
-    s['at']=t;return s
+    s['at']=t;practice.complete(s,t,event);return s
 def shock(s,place,resource,amount,t):
     need(resource!=SYSTEM_MERIT and place in s['stocks'] and identifier(resource) and integer(amount,1) and t==s['at'],'invalid crisis')
     need(s['stocks'][place].get(resource,0)>=amount,'crisis exceeds stock')
@@ -134,10 +137,11 @@ def view(s,a,world_projection):
     for k,g in s['groups'].items():
         if a in g['members']:groups[k]=g
         elif place is not None and g['place']==place:groups[k]={x:g[x] for x in ('type','place','founder','status','formed','goal','rule')};groups[k]['members']={b:role for b,role in g['members'].items() if b in near}
-    return deepcopy({'actor':a,'place':place,'nearby':sorted(near),'at':s['at'],'drives':p['drives'],'traits':p['traits'],'traits_history':p['traits_history'][-8:],'drive_history':p['drive_history'][-8:],'goals':[p['goal']] if p['goal'] else [],'goal':p['goal'],'values':p['values'],'aspirations':p['aspirations'],'fears':p['fears'],'relations':p['relations'],'teaching':p['teaching'],'experiments_tried':p.get('experiments_tried',{}),'preferences':p.get('preferences',{}),'inventory':s['inventories'][a],'cash':s['cash'][a],'stocks':s['stocks'].get(place,{}),'jobs':{j:{**r,'remaining':r['capacity']-(r['used'] if r['period']==s['at']//1440 else 0)} for j,r in s.get('jobs',{}).items() if r['place']==place and r['employer']!=a},'recipes':{k:r for k,r in s['recipes'].items() if know_ok(s,a,r.get('requires',[]))},'experiments':{k:r for k,r in s['experiments'].items() if know_ok(s,a,r.get('requires',[]))},'knowledge':s['knowledge'][a],'offers':{k:o for k,o in s['offers'].items() if o['seller']==a or o['seller'] in near},'loan_offers':{k:o for k,o in s['loan_offers'].items() if o['target']==a or o['lender']==a},'debts':{k:d for k,d in s['debts'].items() if a in (d['lender'],d['borrower'])},'groups':groups,'recent_events':[e for e in s['events'] if e['actor']==a or e.get('target')==a][-20:]})
+    return deepcopy({**practice.projection(s,a,place),'actor':a,'place':place,'nearby':sorted(near),'at':s['at'],'drives':p['drives'],'traits':p['traits'],'traits_history':p['traits_history'][-8:],'drive_history':p['drive_history'][-8:],'goals':[p['goal']] if p['goal'] else [],'goal':p['goal'],'values':p['values'],'aspirations':p['aspirations'],'fears':p['fears'],'relations':p['relations'],'teaching':p['teaching'],'experiments_tried':p.get('experiments_tried',{}),'preferences':p.get('preferences',{}),'inventory':s['inventories'][a],'cash':s['cash'][a],'known_trades':[e for e in s['price_history'] if a in (e.get('buyer'),e.get('seller'))][-20:],'stocks':s['stocks'].get(place,{}),'jobs':{j:{**r,'remaining':r['capacity']-(r['used'] if r['period']==s['at']//1440 else 0)} for j,r in s.get('jobs',{}).items() if r['place']==place and r['employer']!=a},'recipes':{k:r for k,r in s['recipes'].items() if know_ok(s,a,r.get('requires',[]))},'experiments':{k:r for k,r in s['experiments'].items() if know_ok(s,a,r.get('requires',[]))},'knowledge':s['knowledge'][a],'offers':{k:o for k,o in s['offers'].items() if o['seller']==a or o['seller'] in near},'loan_offers':{k:o for k,o in s['loan_offers'].items() if o['target']==a or o['lender']==a},'debts':{k:d for k,d in s['debts'].items() if a in (d['lender'],d['borrower'])},'groups':groups,'recent_events':[e for e in s['events'] if e['actor']==a or e.get('target')==a][-20:]})
 def apply(s,a,x,t,world_state):
     k=x['kind'];need(k in FIELDS and set(x)==FIELDS[k],'invalid civilization action');need(a in s['people'] and t==s['at'],'invalid actor/time')
     need(x.get('resource')!=SYSTEM_MERIT,'system merit only reward/shop')
+    need(not practice.active(s,a) or k=='civ_practice_cancel','ongoing practice occupies this actor')
     if k=='civ_produce':
         recipe=s['recipes'].get(x['recipe']) or {}
         need(ordinary_materials(recipe.get('input',{})) and ordinary_materials(recipe.get('output',{})),'system merit only reward/shop')
@@ -162,7 +166,11 @@ def apply(s,a,x,t,world_state):
             p['traits_history'].append({'time':t,**p['traits']});p['traits_history']=p['traits_history'][-100:]
             p['drive_history'].append({'time':t,**d});p['drive_history']=p['drive_history'][-100:]
         s['counts'][k]=s['counts'].get(k,0)+1;event(s,t,a,k,action=deepcopy(x),target=x.get('target'))
-    if k=='civ_work':
+    if k=='civ_practice':
+        practice.start(s,a,x['topic'],t,place,input_material);finish('practice known technique')
+    elif k=='civ_practice_cancel':
+        practice.cancel(s,a,t,event);finish('interrupt private practice')
+    elif k=='civ_work':
         job=s.get('jobs',{}).get(x['job']);need(job is not None and job['place']==place and job['employer']!=a,'job not locally available')
         period=t//1440;used=job['used'] if job['period']==period else 0
         need(used<job['capacity'] and (job['topic'] is None or know_ok(s,a,[job['topic']])),'job capacity or skill required')
@@ -243,6 +251,7 @@ def decide(packet,trace=None):
     if not v:return None
     d=v['drives'];p=v['traits'];a=v['actor'];inv=v['inventory'];stock=v['stocks'];choices=[(.01,{'kind':'wait'})]
     if not v['place']:return {'action':{'kind':'wait'},'beliefs':[]}
+    if v.get('practice_session'):return {'action':{'kind':'wait'},'beliefs':[]}
     def addc(score,kind,**params):
         preferences=v.get('preferences',{})
         dimension= 'security' if kind in ('civ_harvest','civ_consume','move') else 'care' if kind in ('civ_socialize','civ_teach','civ_form','civ_join','civ_deposit') else 'curiosity' if kind=='civ_experiment' else 'wealth' if kind in ('civ_work','civ_offer','civ_buy','civ_borrow','civ_repay') else 'purpose'
@@ -252,6 +261,11 @@ def decide(packet,trace=None):
         if stock.get(r,0)>0 and inv.get(r,0)<3:addc(d[drive]*.68+d['safety']*.40,'civ_harvest',resource=r,amount=min(2,stock[r]))
         for o in v['offers'].values():
             if o['seller']!=a and o['resource']==r and o['amount'] and v['cash']>=o['unit_price']:addc(d[drive]*(.95 if inv.get(r,0)==0 else .35)+min(.12,v['cash']/100)-.025*o['unit_price'],'civ_buy',seller=o['seller'],resource=r,amount=1)
+    for topic,course in v.get('practice_courses',{}).items():
+        if course['status']=='ready':
+            goals=' '.join(str(g)[:100] for g in v.get('aspirations',[]) if isinstance(g,str))[:500]
+            focus=.13 if course['label'] in goals or any(w in goals for w in ('学习','习得','修习','研究','技艺')) else 0
+            addc(d['purpose']*.72+p['curiosity']*.35+focus,'civ_practice',topic=topic)
     for j,r in v.get('jobs',{}).items():
         if r['remaining']>0 and (r['topic'] is None or v['knowledge'].get(r['topic'],{}).get('understanding',0)>=400):
             addc(d['wealth']*.72+d['purpose']*.32+(0.12 if v['cash']<5 else 0)+min(.10,r['wage']*.02),'civ_work',job=j)

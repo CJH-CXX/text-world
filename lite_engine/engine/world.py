@@ -24,10 +24,30 @@ def complete(w,t):
         if b['until']<=t:
             w['positions'][a]=b['destination']; del w['busy'][a]
 
+def visible_items(w,a,nearby):
+    result={}
+    for k,rec in w['items'].items():
+        owner=rec.get('owner');holder=rec.get('holder')
+        if a in (owner,holder):
+            result[k]=deepcopy(rec);continue
+        if holder not in nearby:continue
+        offer=rec.get('offer') if isinstance(rec.get('offer'),dict) else {}
+        targeted=offer.get('buyer')==a
+        # Being near a person is not permission to read their bag. Only an
+        # explicit public display or the offer actually addressed to the actor
+        # reveals limited item facts; never copy arbitrary private metadata.
+        if rec.get('public') is not True and not targeted:continue
+        result[k]={f:deepcopy(rec[f]) for f in ('owner','holder','label','kind','type','public') if f in rec}
+        if targeted:result[k]['offer']={f:deepcopy(offer[f]) for f in ('buyer','price') if f in offer}
+        grade=rec.get('public_grade')
+        if isinstance(grade,dict) and grade.get('public') is True:
+            result[k]['public_grade']={f:deepcopy(grade[f]) for f in ('public','label','source_ref') if f in grade}
+    return result
+
 def view(w,a):
     p=w['positions'][a]; busy=w['busy'].get(a)
     nearby=[] if busy else [b for b,q in w['positions'].items() if q==p and b not in w['busy']]
-    return deepcopy(dict(place=None if busy else p, busy=busy, routes=[] if busy else [e for e in w['edges'] if e['from']==p], nearby=nearby, balance=w['accounts'][a], items={k:v for k,v in w['items'].items() if v['holder'] in nearby or v['owner']==a or v['holder']==a}, invitations={k:o.get('invites',{}).get(a) for k,o in w['organizations'].items() if a in o.get('invites',{})}, memberships={k:o['members'][a] for k,o in w['organizations'].items() if a in o['members']}))
+    return deepcopy(dict(place=None if busy else p, busy=busy, routes=[] if busy else [e for e in w['edges'] if e['from']==p], nearby=nearby, balance=w['accounts'][a], items=visible_items(w,a,nearby), invitations={k:o.get('invites',{}).get(a) for k,o in w['organizations'].items() if a in o.get('invites',{})}, memberships={k:o['members'][a] for k,o in w['organizations'].items() if a in o['members']}))
 
 FIELDS={'org_create':{'kind','organization'},'org_invite':{'kind','organization','target'},'org_join':{'kind','organization','sponsor'},'org_leave':{'kind','organization'},'org_role':{'kind','organization','target','role'},'move':{'kind','destination'},'give':{'kind','item','target'},'buy':{'kind','item','seller','price'},'offer':{'kind','item','buyer','price'},'pay':{'kind','target','amount'},'org_pay':{'kind','organization','target','amount'}}
 def apply(w,a,x,t):

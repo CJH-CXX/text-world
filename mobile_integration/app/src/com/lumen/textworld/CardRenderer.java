@@ -129,6 +129,45 @@ public final class CardRenderer {
         return Group.DETAIL;
     }
 
+    static String displayName(String value){
+        if(value==null)return "";
+        switch(value){
+            case "opening_sect":return "初建宗门";
+            case "religious":return "宗教组织";
+            case "proposed":return "筹备中";
+            case "active":return "已成立";
+            case "founder":return "创立者";
+            case "member":return "成员";
+            case "informal":return "互助群体";
+            case "commercial":return "经营组织";
+            case "family":return "家庭";
+            case "friend":return "朋友群体";
+            case "interest":return "兴趣小组";
+            case "political":return "社团组织";
+            case "academic":return "学术团体";
+            case "tw_merit":return "贡献点";
+            case "herbal_knowledge":return "药草知识";
+            case "repair_knowledge":return "修理知识";
+            case "service_knowledge":return "服务知识";
+            case "herbal_knowledge_refined":return "改进药草处理法";
+            case "repair_knowledge_refined":return "改进修理法";
+            case "service_knowledge_refined":return "改进加工法";
+            case "herbal_bundle":return "药草束";
+            case "repair_kit":return "修理工具";
+            case "prepared_goods":return "加工品";
+            default:return value;
+        }
+    }
+    static boolean privateNpcAsset(WorldDetailCard data,WorldDetailCard.Row row){
+        if(data.kind!=WorldDetailCard.Kind.CHARACTER||data.status==WorldDetailCard.Status.SELF)return false;
+        String key=row.key.toLowerCase(java.util.Locale.ROOT),label=row.label;
+        return key.equals("cash")||key.equals("balance")||key.equals("assets")||key.equals("wealth")||key.equals("wallet")
+                ||key.startsWith("inventory:")||key.startsWith("asset:")||key.startsWith("wallet:")
+                ||label.contains("私财")||label.contains("资产")||label.contains("钱包")||label.contains("余额");
+    }
+    static boolean showGrade(WorldDetailCard data){
+        return data.gradeSource!=null&&data.gradeLabel!=null;
+    }
     private int dp(float x){return Math.round(x*context.getResources().getDisplayMetrics().density);}
 
     private LinearLayout vertical(){
@@ -185,7 +224,7 @@ public final class CardRenderer {
     }
 
     private void row(LinearLayout target,WorldDetailCard.Row row){
-        String value=row.display();
+        String value=row.type==WorldDetailCard.ValueType.TEXT?displayName(row.display()):row.display();
         // An empty field is shown with a neutral dash, not an assertion that a
         // resource, number, or capability exists.
         if(value.isEmpty())value="—";
@@ -206,7 +245,7 @@ public final class CardRenderer {
 
     private void renderRows(LinearLayout parent,List<WorldDetailCard.Row> rows,String heading){
         if(rows.isEmpty())return;
-        divider(parent);section(parent,heading);
+        divider(parent);if(heading!=null&&!heading.isEmpty())section(parent,heading);
         for(WorldDetailCard.Row row:rows)row(parent,row);
     }
 
@@ -243,18 +282,10 @@ public final class CardRenderer {
         divider(card);
         LinearLayout inset=vertical();pad(inset,11,9);
         inset.setBackground(shape(theme.bar,10,theme.edge));
-        add(inset,label("模型解说 · 未核验",12,theme.warning,true),0,4);
+        add(inset,label("参考解说（非事实）",12,theme.warning,true),0,4);
         if(!data.modelStyle.trim().isEmpty())add(inset,label(data.modelStyle,14,theme.text,false),0,3);
         if(!data.modelExplanation.trim().isEmpty())add(inset,label(data.modelExplanation,14,theme.text,false),0,3);
-        StringBuilder basis=new StringBuilder();
-        for(int i=0;i<Math.min(4,data.modelBasis.size());i++){
-            WorldDetailCard.Row row=data.row(data.modelBasis.get(i));
-            if(i>0)basis.append("、");
-            basis.append(row.label);
-        }
-        if(data.modelBasis.size()>4)basis.append("等 ").append(data.modelBasis.size()).append(" 项");
-        add(inset,label("模型声明参考："+basis,12,theme.muted,false),4,3);
-        add(inset,label("以以上世界记录字段为准；解说不证明等级、能力、资产或任务结果。",12,theme.muted,false),0,0);
+        add(inset,label("以世界记录为准。",12,theme.muted,false),3,0);
         add(card,inset,0,0);
     }
 
@@ -280,10 +311,13 @@ public final class CardRenderer {
     public LinearLayout render(WorldDetailCard data){return render(data,null);}
 
     /** A card is always inline; the caller decides where to place it in its page. */
-    public LinearLayout render(WorldDetailCard data,ActionBinding action){
+    public LinearLayout render(WorldDetailCard data,ActionBinding action){return renderInternal(data,action,false);}
+    /** Only meaningful story events use the shorter presentation; full detail remains elsewhere. */
+    public LinearLayout renderCompact(WorldDetailCard data,ActionBinding action){return renderInternal(data,action,true);}
+    private LinearLayout renderInternal(WorldDetailCard data,ActionBinding action,boolean compact){
         if(data==null)throw new IllegalArgumentException("缺少卡片数据");
-        final int rarity=rarityColor(theme,data.tier),chipSurface=rarityChip(theme,data.tier);
-        LinearLayout outer=vertical();pad(outer,14,13);
+        final int rarity=data.tier==WorldDetailCard.Tier.UNKNOWN?theme.text:rarityColor(theme,data.tier),chipSurface=rarityChip(theme,data.tier);
+        LinearLayout outer=vertical();pad(outer,compact?12:14,compact?10:13);
         outer.setBackground(shape(theme.card,14,theme.edge));
         LinearLayout header=horizontal();
         TextView kind=label(data.kind.label,12,theme.muted,true);
@@ -298,18 +332,19 @@ public final class CardRenderer {
         LinearLayout nameRow=horizontal();
         View mark=new View(context);mark.setBackground(shape(rarity,2,Color.TRANSPARENT));
         nameRow.addView(mark,dp(3),dp(23));nameRow.addView(gap(9));
-        TextView name=label(data.title,20,rarity,true);
+        TextView name=label(displayName(data.title),compact?17:20,rarity,true);
         nameRow.addView(name,new LinearLayout.LayoutParams(0,-2,1));add(outer,nameRow,0,7);
-        LinearLayout grade=horizontal();
-        grade.addView(chip(data.tier.label,rarity,chipSurface,rarity),new LinearLayout.LayoutParams(-2,-2));
-        if(data.gradeLabel!=null&&!data.gradeLabel.equals(data.tier.label)){
-            grade.addView(gap(7));
-            TextView detail=label(data.gradeLabel,14,theme.text,true);
-            grade.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+        // Unranked people, ordinary supplies, receipts and rule tasks are
+        // not artificially decorated with "未评定". Only evidenced ranks appear.
+        if(showGrade(data)){
+            LinearLayout grade=horizontal();
+            if(data.tier!=WorldDetailCard.Tier.UNKNOWN){
+                grade.addView(chip(data.tier.label,rarity,chipSurface,rarity),new LinearLayout.LayoutParams(-2,-2));
+                if(!data.gradeLabel.equals(data.tier.label)){grade.addView(gap(7));grade.addView(label(data.gradeLabel,14,theme.text,true));}
+            }else grade.addView(label(data.gradeLabel,14,theme.text,true));
+            add(outer,grade,1,2);
+            if(!compact)add(outer,label("依据："+data.gradeSource.label(),12,theme.muted,false),2,3);
         }
-        add(outer,grade,1,2);
-        if(data.gradeSource!=null)
-            add(outer,label("等级依据："+data.gradeSource.label(),12,theme.muted,false),2,3);
         if(data.status==WorldDetailCard.Status.SETTING_ONLY)
             add(outer,label("仅设定记录，不代表已实现或可执行的能力。",13,theme.warning,false),4,3);
 
@@ -317,6 +352,10 @@ public final class CardRenderer {
                 progressRows=new ArrayList<>(),commerce=new ArrayList<>(),stock=new ArrayList<>(),vault=new ArrayList<>(),
                 materials=new ArrayList<>(),rewards=new ArrayList<>(),delta=new ArrayList<>();
         for(WorldDetailCard.Row row:data.rows){
+            // Internal sequence and other residents' private wallets remain
+            // in validated data if present, but never in ordinary card UI.
+            if("receipt".equals(row.key)||privateNpcAsset(data,row))continue;
+            if(compact&&(row.key.equals("available")||row.key.equals("claimed")||row.key.equals("task_state")||row.key.equals("event")))continue;
             switch(group(row,data.kind)){
                 case DESCRIPTION:desc.add(row);break;
                 case TAG:tags.add(row);break;
@@ -346,16 +385,16 @@ public final class CardRenderer {
                 add(outer,tag,2,3);
             }
         }
-        renderRows(outer,details,data.status==WorldDetailCard.Status.SETTING_ONLY?"已记录设定":"已记录属性");
+        if(compact&&data.kind!=WorldDetailCard.Kind.TASK&&details.size()>4)details=new ArrayList<>(details.subList(0,4));
+        if(!compact||data.kind!=WorldDetailCard.Kind.REWARD)renderRows(outer,details,data.status==WorldDetailCard.Status.SETTING_ONLY?"设定":"");
         renderProgress(outer,data,progressRows,rarity);
-        renderRows(outer,commerce,"登记数量与价格");
-        renderRows(outer,stock,"可见库存");
-        renderRows(outer,vault,"本人所属组织的可见库房");
-        renderRows(outer,materials,"配方/实验材料 · 不代表已生产");
-        renderRows(outer,rewards,"规则奖励 · 以结算回执为准");
-        renderRows(outer,delta,"已结算资产变动");
+        renderRows(outer,commerce,"数量与价格");
+        if(!compact){renderRows(outer,stock,"可见库存");renderRows(outer,vault,"公共库房");}
+        if(!compact||data.kind==WorldDetailCard.Kind.SKILL)renderRows(outer,materials,"所需材料（配方）");
+        renderRows(outer,rewards,"奖励（领取后入库）");
+        renderRows(outer,delta,"本次变化");
         if(data.rows.isEmpty())add(outer,label("当前没有可公开的属性记录。",13,theme.muted,false),8,4);
-        modelExplanation(outer,data);
+        if(!compact)modelExplanation(outer,data);
         addAction(outer,action);
         return outer;
     }

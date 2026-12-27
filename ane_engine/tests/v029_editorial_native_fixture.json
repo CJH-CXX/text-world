@@ -1,0 +1,20 @@
+{
+  "note": "Original native auxiliary-author drafts written against the three captured synthetic, actually settled packets. Not DeepSeek outputs, training corpus or benchmark score.",
+  "cases": {
+    "urban": [
+      {"refs":["E3.1"],"text":"车费是这段谈话的起头。陆原提起昨天那笔钱：{{Q:E3.1}}"},
+      {"refs":["E4.1"],"text":"许宁说的却不止车费，还有她自己的晚班。{{Q:E4.1}}"},
+      {"refs":["E5.1"],"text":"关于店里的事，陆原答应不去。{{Q:E5.1}}"}
+    ],
+    "cultivation": [
+      {"refs":["E3.1","E3.2"],"text":"这轮试验所需的材料已经用掉了，结果还没达到验证门槛。一次尝试有了结果，但离验证是两回事。"},
+      {"refs":["E4.1"],"text":"药田那边也有事。许清提起了还没做完的活：{{Q:E4.1}}"},
+      {"refs":["E5.1"],"text":"陆原没说试验成功。他回答：{{Q:E5.1}}"}
+    ],
+    "sect": [
+      {"refs":["E3.1"],"text":"陆原把入门的事留给来人决定：{{Q:E3.1}}"},
+      {"refs":["E4.1"],"text":"许清自己还有山下的账，入门就不是现在能答应的事。{{Q:E4.1}}"},
+      {"refs":["E5.1"],"text":"陆原没再催来人当场定下来，只答了一句：{{Q:E5.1}}"}
+    ]
+  }
+}

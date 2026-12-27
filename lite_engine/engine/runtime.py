@@ -14,7 +14,7 @@ class RuleAgent:
     def __init__(self):self.basis={}
     def __call__(self,p):
         c=p['cognition']; a=p['actor']; w=p['world'] or {}
-        if w.get('busy'): x={'kind':'wait'}
+        if w.get('busy') or p.get('civilization',{}).get('practice_session'): x={'kind':'wait'}
         elif c['sleeping']: x={'kind':'wake'} if c['fatigue']<=.16 else {'kind':'wait'}
         elif 'civilization' in p:
             if c['fatigue']>=.7:x={'kind':'rest'}

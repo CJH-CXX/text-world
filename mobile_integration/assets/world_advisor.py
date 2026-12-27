@@ -110,7 +110,11 @@ def _snapshot(world):
     revision = len(rows)
     player = 'a'  # the mobile session is bound to this player
     view = world.view(player)
-    panel = panels(world, player)
+    from presentation_units import currency_for_metadata, label_panel
+    currency = currency_for_metadata(rows[0])
+    from portable_projection import imported,panel_scope
+    portable=imported(world)
+    panel=panel_scope(label_panel(panels(world, player), currency),portable)
     _require(panel['revision'] == revision, '世界已经变化，请刷新后再提问')
     visible = view['world'] or {}
     civ = view.get('civilization') or {}
@@ -120,6 +124,21 @@ def _snapshot(world):
         if ident in _PANEL_IDS:
             _source(sources, 'P.' + ident,
                     _clip(p['title'], 100) + '：' + _data(p['rows']))
+    if portable:
+        # The original story's assets reside in the verified domain ledger,
+        # never the empty generic simulation cash/food pool.
+        from domain_ledger import view as domain_view
+        from ane_engine.portable_history import portable_history_facts
+        d=domain_view(world.kernel,player)
+        if d:
+            for key,label in (('attributes','当前本人原档属性'),('balances','当前本人领域货币（未知不等于零）'),('inventory','当前本人领域库存（未知不等于零）')):
+                rows_own=[{'label':v['label'],'value':v.get('value') if key=='attributes' else v.get('amount')} for v in d[key].values()][:32]
+                if rows_own:_source(sources,'D.'+key,label+'：'+_data(rows_own,2200))
+            if d['rules']:_source(sources,'D.rules','已登记的领域规则（不是自动执行结果）：'+_data(d['rules'][:12],1000))
+        known=portable_history_facts(rows[0],player)
+        for i,f in enumerate(known[-6:]):
+            text=f.get('text') or f.get('quote')
+            if isinstance(text,str):_source(sources,'D.past'+str(i),'原档玩家已知的先前事实（不重复执行）：'+_clip(text,700))
     if panel.get('pending_rules'):
         _source(sources, 'S.pending', '以下规则尚待确认/未实现，不能据此行动：' +
                 _data(panel['pending_rules'], 1200))
@@ -154,7 +173,7 @@ def _snapshot(world):
               for o in civ.get('offers', {}).values()
               if o.get('resource') != SYSTEM_MERIT]
     if quotes:
-        _source(sources, 'S.offers', '已有可见报价（非成交）：' + _data(quotes))
+        _source(sources, 'S.offers', '已有可见报价（非成交，单价单位：'+currency+'）：' + _data(quotes))
     # An actual action catalogue from the player packet is conservative and
     # keeps impossible/remote interventions out. It is text advice only here.
     options = action_catalogue(view)
@@ -170,7 +189,12 @@ def _snapshot(world):
     # raw result arrays, other actors' belief lists, or global historical archive.
     bundle = narrative.collect(world.kernel, mode='actor', actor=player,
                                after=max(0, revision-16), through=revision)
-    for fact in bundle['facts'][-20:]:
+    if portable:
+        from ane_engine.portable_history import continuation_revision,is_initial_import_observation
+        anchor=continuation_revision(world.kernel,rows)
+        facts=[f for f in bundle['facts'] if f.get('seq',0)>anchor and not is_initial_import_observation(f,rows,player,anchor)]
+    else:facts=bundle['facts']
+    for fact in facts[-20:]:
         text = f"世界时间{fact['time']}分 · {fact['sentence']}"
         if 'quote' in fact:
             text += '「' + _clip(fact['quote'], 700) + '」'
@@ -178,7 +202,7 @@ def _snapshot(world):
     _require(len(world.kernel.records()) == revision,
              '世界已经变化，请刷新后再提问')
     return {'scope': SCOPE, 'revision': revision,
-            'worldtime': view['time'], 'sources': sources,
+            'worldtime': view['time'], 'currency_name': currency, 'sources': sources,
             'visible_candidates': options[:80]}
 
 

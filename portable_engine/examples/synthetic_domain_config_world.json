@@ -1,0 +1,256 @@
+{
+  "schema_version": "1.0",
+  "title": "合成书院领域兑换示例",
+  "save": {
+    "chapter": 3,
+    "chapter_title": "清谈厅",
+    "date": "创历三年六月初五",
+    "location": "清谈厅",
+    "mode": "动态互动小说",
+    "note": "这是独立合成示例，不是实际用户档案。"
+  },
+  "world": {
+    "name": "晨雾地区",
+    "geography": "河谷",
+    "sect_location": "书院山门",
+    "realms": [
+      "入门",
+      "进阶"
+    ],
+    "currency": {
+      "银两折合铜钱": 100
+    }
+  },
+  "narrative_rules": [
+    "人物可以自主拒绝，不自动替玩家决定。"
+  ],
+  "system": {
+    "name": "示例计分板",
+    "contribution_points": 10,
+    "constraints": [
+      "重复赠礼不能重复获得奖励。"
+    ],
+    "main_quest": {
+      "name": "整理书房",
+      "claimed": false
+    }
+  },
+  "player": {
+    "name": "林试",
+    "role": "晨雾书院第七任主管",
+    "age": 21,
+    "gender": "男",
+    "realm": "进阶",
+    "goal": "整理已有书册"
+  },
+  "sect": {
+    "name": "晨雾书院",
+    "disciples": {
+      "total": 4,
+      "direct": 1,
+      "inner": 1,
+      "outer": 2
+    },
+    "facilities": [
+      {
+        "name": "藏书阁",
+        "status": "可用"
+      }
+    ]
+  },
+  "characters": [
+    {
+      "name": "周样",
+      "role": "亲传弟子",
+      "age": 19,
+      "realm": "入门",
+      "current_location": "清谈厅",
+      "current_dialogue": "你准备怎样整理这些书？",
+      "history": "曾经在书院帮忙整理藏书。",
+      "goal": "研习书册"
+    },
+    {
+      "name": "顾例",
+      "role": "内务总管",
+      "realm": "入门",
+      "history": "负责日常整理；当前位置未知。"
+    }
+  ],
+  "inventory": {
+    "upper_spirit_stones_last_reported": 8,
+    "lower_spirit_stones_exact": null,
+    "items": [
+      {
+        "id": "guide",
+        "name": "示例手册",
+        "quantity": 0
+      },
+      {
+        "id": "gem",
+        "name": "示例晶石",
+        "quantity": 0
+      },
+      {
+        "id": "rare",
+        "name": "示例矿石",
+        "quantity": 0
+      }
+    ]
+  },
+  "history": [
+    {
+      "date": "六月初一",
+      "event": "已完成第一次整理记录。"
+    }
+  ],
+  "contribution_ledger_recent": [
+    {
+      "event": "已报告初始余额",
+      "balance": 8
+    },
+    {
+      "event": "示例结算",
+      "delta": 2,
+      "balance": 10
+    }
+  ],
+  "open_threads": [
+    "尚待核实手稿数量。"
+  ],
+  "pending_actions": [
+    {
+      "id": "A",
+      "text": "询问周样的意见。"
+    }
+  ],
+  "continuation_instruction": "在清谈厅周样询问林试如何整理书册的场景继续，等待选择。",
+  "data_limitations": [
+    "没有提供未登记人物的姓名和确切位置。"
+  ],
+  "future_extension_demo": {
+    "arbitrary_note": "所有未知原始字段仍保留。"
+  },
+  "domain_config": {
+    "schema": "TW-domain-2",
+    "reserves": {
+      "balances:contribution": {
+        "label": "示例虚拟点数回收",
+        "amount": 0
+      },
+      "inventory:guide": {
+        "label": "手册有限库存",
+        "amount": 2
+      },
+      "inventory:gem": {
+        "label": "示例晶石奖池",
+        "amount": 2
+      },
+      "inventory:rare": {
+        "label": "示例矿石奖池",
+        "amount": 1
+      }
+    },
+    "rules": [
+      {
+        "id": "shop",
+        "title": "兑换一份示例手册",
+        "source": "合成作者明确配置：有限储备规则",
+        "once": false,
+        "trigger": {
+          "kind": "exchange"
+        },
+        "conditions": [],
+        "effects": [
+          {
+            "target": "balances",
+            "key": "contribution",
+            "amount": -2,
+            "cap": null
+          },
+          {
+            "target": "reserves",
+            "key": "balances:contribution",
+            "amount": 2,
+            "cap": null
+          },
+          {
+            "target": "inventory",
+            "key": "guide",
+            "amount": 1,
+            "cap": null
+          },
+          {
+            "target": "reserves",
+            "key": "inventory:guide",
+            "amount": -1,
+            "cap": null
+          }
+        ]
+      },
+      {
+        "id": "draw",
+        "title": "虚拟点数示例抽取",
+        "source": "合成作者明确配置：有限储备规则",
+        "once": false,
+        "trigger": {
+          "kind": "draw",
+          "prizes": [
+            {
+              "id": "gem",
+              "title": "晶石",
+              "weight": 2,
+              "effects": [
+                {
+                  "target": "inventory",
+                  "key": "gem",
+                  "amount": 1,
+                  "cap": null
+                },
+                {
+                  "target": "reserves",
+                  "key": "inventory:gem",
+                  "amount": -1,
+                  "cap": null
+                }
+              ]
+            },
+            {
+              "id": "rare",
+              "title": "矿石",
+              "weight": 1,
+              "effects": [
+                {
+                  "target": "inventory",
+                  "key": "rare",
+                  "amount": 1,
+                  "cap": null
+                },
+                {
+                  "target": "reserves",
+                  "key": "inventory:rare",
+                  "amount": -1,
+                  "cap": null
+                }
+              ]
+            }
+          ]
+        },
+        "conditions": [],
+        "effects": [
+          {
+            "target": "balances",
+            "key": "contribution",
+            "amount": -1,
+            "cap": null
+          },
+          {
+            "target": "reserves",
+            "key": "balances:contribution",
+            "amount": 1,
+            "cap": null
+          }
+        ]
+      }
+    ]
+  }
+}

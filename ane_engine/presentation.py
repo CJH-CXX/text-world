@@ -3,11 +3,12 @@ Unrestricted creative prose is NOT mechanically proven true. The caller must
 label it editorial and retain the actual world facts separately.
 """
 import json,re,socket
+from decimal import Decimal,InvalidOperation
 from urllib.error import HTTPError,URLError
 from copy import deepcopy
 
 MAX_RAW=40000
-ID=re.compile(r'(?:[EBIS][0-9]+(?:\.[0-9]+){0,3})\Z')
+ID=re.compile(r'(?:[EBISRP][0-9]+(?:\.[0-9]+){0,3})\Z')
 Q=re.compile(r'\{\{Q:([A-Z][A-Za-z0-9.]+)\}\}')
 QUOTED=re.compile(r'「([^「」]*)」|“([^“”]*)”|『([^『』]*)』|(?<![A-Za-z0-9])"([^"\n]*)"')
 NUM=re.compile(r'(?<![A-Za-z0-9])\d+(?:\.\d+)?')
@@ -19,8 +20,8 @@ FENCED=re.compile(r'^\s*```(?:json|markdown|md|text)?\s*\n?(.*?)\n?\s*```\s*$' ,
 RISKY=('淅沥','雨滴','雨声','雨幕','下起雨','下起雪','雪花','阳光','夕阳','月光','风吹','微笑','笑了','皱眉','皱起眉','红了脸','脸颊发红','点点头','摇了摇头','叹了口气','握住','拍了拍','转身离开','递给','掏出','抽出','心跳加快','扑进','拥抱','泪水','眼泪','嘴角')
 TRANSITIONS=[
  (r'(?:正式(?:拜入|加入)|拜.{0,6}为师|(?:已|正式|从此)成为.{0,12}弟子|正式收徒)',{'civ_join','org_join','org_create','organization'}),
- (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'progression'}),
- (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer'}),
+ (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'progression','domain_receipt'}),
+ (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer','domain_receipt'}),
  (r'(?:结为道侣|正式成婚|正式订婚|正式确立恋爱关系|突然爱上|忽然爱上|立刻爱上|从此再无戒备|无条件服从|全都归顺)',{'relationship_change','organization','goal'}),
 ]
 NPC_PRIVATE=re.compile(r'(?:他|她|对方|那人)(?:[^。！？；，\n]{0,7})(?:心想|暗自想到|心中决定|心里想着|内心其实|默默决定)')
@@ -34,6 +35,79 @@ def _unsupported_transition(text,cited_facts,cited):
     for m in NPC_PRIVATE.finditer(text):
         if m.group() not in cited:return True
     return False
+# On a migrated save, the source archive may contain old resource
+# awards, breakthroughs or promotions. Exact history is not a current
+# receipt. This is a conservative pattern guard, not general entailment.
+_PORTABLE_RESULT=re.compile(r'(?:(?:成功(?:突破|晋升)|修为(?:暴涨|大进)|正式晋升|突破到|晋升至)|(?:获得(?:了)?|领取(?:了)?|增加(?:了)?|提升(?:了|至|到)?|新增|拿到(?:了)?|扣除(?:了)?|消耗(?:了)?|花费(?:了)?|支出(?:了)?|兑换成功|账上多了)[^。！？；，\n]{0,24}(?:贡献点|修为|境界|灵石|功法|法宝|丹药|奖励|资源)|(?:贡献点|修为|境界|灵石|功法|法宝|丹药|奖励|资源)[^。！？；，\n]{0,18}(?:到账|已到账|增加了|新增了|提升了|提升至|扣除了|减少了|暴涨|突破了|翻倍))')
+_PAST_CUES=re.compile(r'此前|过去|从前|曾经|曾|当时|旧档|原档|旧章|第[0-9一二三四五六七八九十百]+章|之前|原先')
+_NOW_CUES=re.compile(r'这(?:次|回|一轮|一刻)|今日|今天|刚才|此刻|现在|眼下|如今')
+_INTENT_CUES=re.compile(r'(?:打算|计划|准备|希望|想要|想|能够|能否|是否|可能|可以|若要|如果|需要)[^。！？；，\n]{0,8}$')
+_RECEIPT_KINDS={'domain_receipt','practice_result','progression','civ_harvest','civ_buy','civ_produce','civ_work','give','system_claim','system_purchase','resource_transfer','goal'}
+_DOMAIN_LINE=re.compile(r'([^：:；\n「」]+)[：:]\s*(-?\d+(?:\.\d+)?)\s*→\s*(-?\d+(?:\.\d+)?)')
+_CN_NUM=re.compile(r'[零〇一二两三四五六七八九十百千万亿]+')
+_DIGIT={'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9}
+def _cn_amount(t):
+    if t=='一':return Decimal(1)
+    if all(x in _DIGIT for x in t):return Decimal(''.join(str(_DIGIT[x]) for x in t))
+    total=section=num=0
+    for x in t:
+        if x in _DIGIT:num=_DIGIT[x]
+        elif x in '十百千':
+            unit={'十':10,'百':100,'千':1000}[x];section+=(num or 1)*unit;num=0
+        elif x=='万':total+=(section+num or 1)*10000;section=num=0
+        elif x=='亿':total=(total+section+num or 1)*100000000;section=num=0
+        else:return None
+    return Decimal(total+section+num)
+def _domain_changes(facts):
+    rows=[]
+    for f in facts:
+        if f.get('phase')!='current' or f.get('kind')!='domain_receipt':continue
+        for m in _DOMAIN_LINE.finditer(str(f.get('text',''))):
+            try:
+                before,after=Decimal(m[2]),Decimal(m[3])
+                rows.append((m[1].strip(),before,after,after-before))
+            except InvalidOperation:continue
+    return rows
+def _amounts(value):
+    nums=[Decimal(x) for x in NUM.findall(value)]
+    nums.extend(v for x in _CN_NUM.findall(value) if (v:=_cn_amount(x)) is not None)
+    return nums
+def _unsupported_portable_result(text,facts):
+    changes=_domain_changes(facts)
+    for m in _PORTABLE_RESULT.finditer(text):
+        prefix=text[max(0,m.start()-24):m.start()]
+        if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
+        # Require an explicit, currently committed source. An old amount,
+        # a setting label, or a snapshot may not become a new gain.
+        valid=[f for f in facts if f.get('phase')=='current' and f.get('kind') in _RECEIPT_KINDS and not any(t in str(f.get('text','')) for t in ('未完成','没有达到','未达到','未确认','没有成功','验证失败','没有通过'))]
+        match=m.group()
+        field=next((x for x in ('贡献点','修为','境界','灵石','功法','法宝','丹药','奖励','资源') if x in match),'')
+        if not field and any(x in match for x in ('突破','晋升')):field='境界'
+        candidates=[x for x in changes if field and (field in x[0] or field=='境界' and '修为' in x[0])]
+        sentence=re.split(r'[。！？；\n]',text[:m.start()])[-1]
+        # Permit exact past expressions only with a real past cue and no
+        # contradictory present cue. This remains a pattern-level check.
+        if _PAST_CUES.search(sentence) and not _NOW_CUES.search(sentence):
+            if any(f.get('phase')=='past' and match in str(f.get('text','')) for f in facts):continue
+        if candidates:
+            # A typed receipt has an observed before/after, so "earned N"
+            # must refer to its actual delta rather than the previous balance
+            # or current total. Chinese numerals cannot bypass this check.
+            tail=re.split(r'[。！？；，\n]',text[m.end():],maxsplit=1)[0][:18]
+            claim=match+tail
+            loss=any(x in claim for x in ('扣除','消耗','花费','支出','减少'))
+            nums=_amounts(claim)
+            if any((delta<0 if loss else delta>0) and (not nums or all(v==abs(delta) for v in nums)) for _,before,after,delta in candidates):continue
+            return True
+        # Unrelated domain receipts, experiments and prior balances do not
+        # establish a realm gain or a contribution transaction.
+        non_domain=[f for f in valid if f.get('kind')!='domain_receipt']
+        if field in ('境界','修为'):
+            if any(f.get('kind')=='progression' and (field in str(f.get('text','')) or match in str(f.get('text',''))) for f in non_domain):continue
+        elif field and any(field in str(f.get('text','')) for f in non_domain):continue
+        return True
+    return False
+
 class PresentationError(ValueError):pass
 
 def safe_error(exc):
@@ -67,7 +141,7 @@ def _plain_refs(text):
         ids=_ids(m.group(1))
         if ids is None or not ids:return m.group(0)
         refs.extend(ids);return ''
-    text=re.sub(r'[〔\[]\s*((?:[EBIS]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBIS]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
+    text=re.sub(r'[〔\[]\s*((?:[EBISRP]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBISRP]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
     return text.strip(),list(dict.fromkeys(refs))
 
 def _plain(text,truncated):
@@ -135,7 +209,7 @@ def normalize_response(raw):
         elif x.startswith('```'):
             x=re.sub(r'^```(?:json|markdown|md|text)?\s*','',x,count=1,flags=re.I)
             x=re.sub(r'\s*```$','',x,count=1);flags['format']='markdown'
-        if re.match(r'^\[[EBIS]\d+(?:\.\d+)*\]',x):
+        if re.match(r'^\[[EBISRP]\d+(?:\.\d+)*\]',x):
             flags['format']='plaintext';return _plain(x,flags['truncated'])
         if x.startswith(('{','[','"')) or ('"paragraphs"' in x and '{' in x[:100]):
             # Allow a harmless heading before a JSON object; no trailing content accepted.
@@ -198,9 +272,17 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
+    player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
+    player_prefix='(?:'+'|'.join(dict.fromkeys(player_names))+')'
+    player_stance=re.compile(player_prefix+r'(?:自己|心里|已经|终于|从此|突然|当即|毫不犹豫地|不由得|默默|暗自){0,3}(爱上|喜欢上|彻底原谅|原谅了|认定.{0,8}(?:道侣|恋人)|决定.{0,5}(?:表白|答应婚事|结为道侣)|发誓.{0,8}(?:永远|一生)|下定决心.{0,8}(?:爱|娶|嫁))')
+    player_inner=re.compile(player_prefix+r'(?:自己|不由得|暗自|默默|忽然){0,2}(?:心想|心里想着|心中想道|内心其实|心里其实|暗自想到|心中决定)')
+    npc_names={f.get('actor') for f in source if isinstance(f.get('actor'),str) and f.get('actor') not in ('我','你',player_name)}
+    npc_named=re.compile('(?:'+'|'.join(re.escape(n) for n in sorted(npc_names,key=len,reverse=True))+r')(?:暗自|默默|忽然){0,2}(?:心想|心里想着|心中决定|内心其实)') if npc_names else None
+    npc_prefix='(?:他|她|对方|那人'+('|'+'|'.join(re.escape(n) for n in sorted(npc_names,key=len,reverse=True)) if npc_names else '')+')'
+    npc_asset=re.compile(npc_prefix+r'[^。！？；，\n]{0,9}(?:账上|账户|资产|财产|存款|余额|积蓄|全部身家|现金|手头还有|拥有|持有)[^。！？；，\n]{0,10}(?:\d|[零一二两三四五六七八九十百千万亿]+)(?:[^。！？；，\n]{0,5})(?:灵石|元|银两|铜钱|金币|信用点|货币|交易券|游戏币|积分|钱)')
     used_quote=set();used_current=set();accepted=[];bad=[];last=-1;texts=set();total=0
     for ix,p in enumerate(rows):
         try:
@@ -221,9 +303,32 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
             if len(qs)!=len(set(qs)) or any(q in used_quote for q in qs):raise PresentationError('duplicate_quote')
             cited=' '.join(str(known[i].get('text',''))+' '+str(known[i].get('quote','')) for i in refs)
             allowed_nums=set(NUM.findall(cited))
+            if portable_context:
+                # A real typed domain amount delta is arithmetic on the
+                # verified receipt, not a model's inferred gain.
+                for _,_before,_after,delta in _domain_changes([known[i] for i in refs]):
+                    number=format(abs(delta),'f')
+                    if '.' in number:number=number.rstrip('0').rstrip('.')
+                    allowed_nums.add(number)
+
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
-            if _unsupported_transition(bare,[known[i] for i in refs],cited):raise PresentationError('unsupported_transition')
+            cited_facts=[known[i] for i in refs]
+            if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
+            if portable_context and _unsupported_portable_result(bare,cited_facts):raise PresentationError('portable_unsettled_result')
+            for match in player_stance.finditer(bare):
+                if NEGATION.search(bare[max(0,match.start()-18):match.start()]):continue
+                # A narration editor cannot invent a player stance. Explicit
+                # current own belief may be rendered only if psychology allows
+                # and the actual stance phrase exists there. Original spoken
+                # commitments are inserted unchanged through quote placeholders.
+                if psychology=='关闭' or not any(f.get('kind')=='private_belief' and f.get('actor')==player_name and match.group(1) in str(f.get('text','')) for f in cited_facts):raise PresentationError('unsupported_player_stance')
+            if psychology=='关闭' and player_inner.search(bare):raise PresentationError('psychology_disabled')
+            if npc_named and any(m.group() not in cited for m in npc_named.finditer(bare)):raise PresentationError('unsupported_npc_inner')
+            # An actor's private wealth is not a relation/status fact. Exact
+            # received quotes remain unchanged; cannot take the viewer's own
+            # balance or a public price and re-attribute it to another actor.
+            if any(m.group() not in cited for m in npc_asset.finditer(bare)):raise PresentationError('unverified_npc_assets')
             if _echoes_unconfirmed_notes(bare,cited,protected_notes):raise PresentationError('author_note_not_evidence')
             pos=sorted({cur[i] for i in refs if i in cur})
             if pos and pos[0]<last:raise PresentationError('source_order')

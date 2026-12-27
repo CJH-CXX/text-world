@@ -49,7 +49,7 @@ class CardTests(unittest.TestCase):
         self.assertIn('玄木凝息功',rows(settings)['setting']);self.assertIsNone(settings['rarity_tier'])
         self.assertTrue(any(c['status']=='known' and rows(c)['understanding']==720 for c in by_kind(cat,'skill')))
         self.assertTrue(any(c['status']=='known_recipe' for c in by_kind(cat,'skill')))
-        self.assertTrue(any(c['status']=='member' and rows(c)['role']=='founder' for c in by_kind(cat,'organization')))
+        self.assertTrue(any(c['status']=='member' and rows(c)['role']=='创立者' for c in by_kind(cat,'organization')))
         self.assertTrue(any(c['status']=='reachable' and 'travel' in rows(c) for c in by_kind(cat,'facility')))
         trade=by_kind(cat,'trade')[0];self.assertEqual(rows(trade)['unit_price'],2)
         self.assertEqual(rows(trade)['amount'],1)

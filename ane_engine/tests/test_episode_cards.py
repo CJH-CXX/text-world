@@ -7,6 +7,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'lite_engine'),str(ROOT)]
 from lite import LiteWorld,genesis,StreamFailure
 from card_protocol import build_card_catalogue,validate_catalogue
+from genesis_system import propose,initialize,panels,system_cards,system_command
 from ane_engine import Studio,Settings
 from ane_engine.longform import GEN,render_episode
 from ane_engine.repository import js
@@ -15,13 +16,14 @@ class EpisodeCardTest(unittest.TestCase):
  def setUp(self):
   t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);p=Path(t.name)
   self.w=LiteWorld(p/'world.db',offline=True);self.addCleanup(self.w.close)
-  self.w.initialize(genesis.build('都市日常测试',genre='urban'),True);self.k=self.w.kernel
+  initialize(self.w,propose('宗门卡片合成测试',{'family':'东方仙侠','subgenre':'宗门收徒','system':True,'character':{'name':'沈舟','identity':'宗主'},'seed':11}),confirmed=True);self.k=self.w.kernel
+  system_command(self.w,'a','synthetic-card-claim',len(self.k.records()),'claim','starter')
   self.k.schedule(0,'b','NPC_PRIVATE_CARD_ONLY')
   self.k.step(lambda p:{'action':{'kind':'say','targets':['a'],'text':'这件事还没有答应。'} if p['actor']=='b' else {'kind':'wait'},'beliefs':[]},force_actor='b')
   self.k.step(lambda p:{'action':{'kind':'civ_harvest','resource':'water','amount':1} if p['actor']=='a' else {'kind':'wait'},'beliefs':[]},force_actor='a')
   self.s=Studio(p/'reader.db');self.addCleanup(self.s.close)
   root=self.k.records()[0];view=self.w.view('a');rev=len(self.k.records())
-  self.cat=build_card_catalogue(view,rev,people={a:v.get('name',a) for a,v in root['actors'].items()},places={p:x.get('label',p) for p,x in root['world']['places'].items()})
+  self.cat=build_card_catalogue(view,rev,people={a:v.get('name',a) for a,v in root['actors'].items()},places={p:x.get('label',p) for p,x in root['world']['places'].items()},panel=panels(self.w,'a'),system_cards=system_cards(self.w,'a'))
   self.settings=Settings(perspective='第二人称',psychology='关闭')
   self.calls=[]
  def paragraph(self,p):
@@ -29,8 +31,8 @@ class EpisodeCardTest(unittest.TestCase):
   say=next(f for f in p['facts'] if f['kind']=='say');water=next(f for f in p['facts'] if f['kind']=='civ_harvest')
   return [{'refs':[say['id']],'text':'对方说道：{{Q:'+say['id']+'}}。'}, {'refs':[water['id']],'text':'你取得了一份水。'}]
  def good_card(self,p):
-  c=next(x for x in p['card_context']['cards'] if x['status']=='self')
-  return {'ref':c['ref'],'basis':['identity'],'explanation':'身份介绍以档案中的记录为准。'}
+  c=next(x for x in p['card_context']['cards'] if x['kind']=='reward' and x['status']=='committed')
+  return {'ref':c['ref'],'basis':['event'],'explanation':'以实际结算回执中的记录为准。'}
  def run_ep(self,provider,**kwargs):
   prior=self.k.records();extra={'provider':provider,'settings':self.settings,'card_catalogue':self.cat}|kwargs
   r=render_episode(self.s,self.k,'world','reader','a',**extra)
@@ -50,10 +52,10 @@ class EpisodeCardTest(unittest.TestCase):
   self.assertEqual(len(self.calls),1);self.assertEqual(r['provider_calls'],1);self.assertEqual(r['provider_usage']['total_tokens'],33)
   self.assertIn(r['literary_status'],('editorial','verified'));self.assertEqual(r['cards_status'],'enriched',r)
   unverified=next(c for c in r['display_cards']['cards'] if c['model_text_status']=='unverified_explanation')
-  self.assertEqual(unverified['model_text']['explanation'],'身份介绍以档案中的记录为准。')
+  self.assertEqual(unverified['model_text']['explanation'],'以实际结算回执中的记录为准。')
   self.assertEqual(validate_catalogue(r['display_cards'],self.cat),r['display_cards'])
-  self.assertEqual(self.cat['cards'][0]['model_text'],{})
-  self.assertNotIn('身份介绍以档案',str(ev));self.assertNotIn('display_cards',str(ev));self.assertIn('「这件事还没有答应。」',r['text'])
+  self.assertEqual(self.cat['cards'][0]['model_text'],{});self.assertEqual(len(r['chapter_card_refs']),1);self.assertEqual(r['chapter_card_refs'],[unverified['ref']]);self.assertLess(len(self.calls[0]['card_context']['cards']),len(self.cat['cards']))
+  self.assertNotIn('以实际结算回执',str(ev));self.assertNotIn('display_cards',str(ev));self.assertIn('「这件事还没有答应。」',r['text'])
   self.assertEqual(r['streamed_paragraph_count'],2)
  def test_malformed_or_illegal_card_does_not_discard_good_prose(self):
   for bad in ('wrong_ref','extra_state','quantity','unknown_basis','wrong_envelope'):
@@ -147,7 +149,7 @@ class EpisodeCardTest(unittest.TestCase):
    r=self.run_ep(DeepSeek('SYNTHETIC_TEST_ONLY',timeout=5),on_stream=sink)
   self.assertEqual(len(requests),1);self.assertEqual(gate,[True]);self.assertTrue(requests[0]['stream'])
   self.assertEqual(r['cards_status'],'enriched',r);self.assertEqual(r['provider_usage']['total_tokens'],31)
-  self.assertNotIn('身份介绍以档案',str(events));self.assertEqual(r['streamed_paragraph_count'],2)
+  self.assertNotIn('以实际结算回执',str(events));self.assertEqual(r['streamed_paragraph_count'],2)
 
 if __name__=='__main__':unittest.main()
 

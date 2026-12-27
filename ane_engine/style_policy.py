@@ -10,7 +10,7 @@ BASE=('perspective_control','world_causality','narrative_style')
 TEMPLATES={'东方仙侠','传统玄幻','玄幻脑洞','都市日常','都市脑洞','都市高武','现代言情','古代言情','历史古代','历史脑洞','悬疑灵异','西方奇幻','末世','游戏竞技','无限流','自定义','科幻'}
 URBAN={'都市日常','都市脑洞','都市高武','现代言情'}
 DIALOGUE={'say','known_history_quote'}
-ACTION={'goal','move','arrival','civ_work','civ_experiment','innovation_result','resource_shock','civ_buy','civ_sell','give','civ_trade','civ_borrow','civ_produce','civ_join','civ_leave','civ_form','civ_vote','civ_rule_vote','civ_rule_propose','organization','system','relationship_change','progression'}
+ACTION={'goal','move','arrival','civ_work','civ_experiment','innovation_result','resource_shock','civ_buy','civ_sell','give','civ_trade','civ_borrow','civ_produce','civ_join','civ_leave','civ_form','civ_vote','civ_rule_vote','civ_rule_propose','organization','system','relationship_change','progression','domain_receipt','practice_result'}
 RELATION={'say','civ_socialize','civ_join','civ_leave','relationship_change','organization','known_history_quote'}
 REL_SCENES=('初见','初次交谈','收徒','邀请','拒绝','道歉','误会','争执','冲突','合作','拜师','重逢','分别','见面','约定','亲密','关系','告白','议事')
 RESEARCH=('研究','试验','探索','闭关','修炼','瓶颈')
@@ -62,7 +62,7 @@ def actor_guidance(packet):
     nearby=world.get('nearby') or []
     if not any(i!=packet.get('actor') for i in nearby):return ''
     return ('只有你真正想开口、且该行为在本轮允许时才使用say。按自己的目的、阅历、称呼习惯和实际掌握的信息说话；'
-            '不用代作者总结、解释所有情绪或安慰玩家。可拒绝、问具体事、话说一半、误解、改口，正式场合仍可完整严谨。'
+            '默认自然白话；保留符合自身身份的称谓，不因修仙强行文言。别代作者总结、解释所有情绪或安慰玩家。可拒绝、问具体事、话说一半、误解、改口，正式场合仍可完整严谨。'
             '过去的伤害不会因一次帮助消失，合作不是爱慕，保留自己的任务和利益。'
             '不要替另一人做决定，不猜隐藏信息，不说未发生的结果；严格遵守合法动作JSON和证据权限。')
 
