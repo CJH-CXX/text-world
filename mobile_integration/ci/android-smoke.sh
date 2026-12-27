@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# CI only: clean, ephemeral test key. Never reads project release secrets or uses cloud models.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD; : "${ANDROID_HOME:?Set ANDROID_HOME}"; : "${RUNNER_TEMP:=$PWD/ci-temp}"
+SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"; AVMAN="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+"$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-30;default;x86_64'
+export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+export ECJ_JAR="$RUNNER_TEMP/textworld-ecj.jar"; curl --fail --location --proto '=https' https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$ECJ_JAR"
+printf '%s  %s\n' 01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948 "$ECJ_JAR" | sha256sum -c -
+export TW_KEYSTORE="$RUNNER_TEMP/smoke-only.p12"; TW_KS_PASS="$(openssl rand -hex 24)"; export TW_KS_PASS
+trap 'unset TW_KS_PASS; test ! -f "$TW_KEYSTORE" || shred -u "$TW_KEYSTORE"' EXIT
+keytool -genkeypair -alias unsigned-demo -keystore "$TW_KEYSTORE" -storetype PKCS12 -storepass:env TW_KS_PASS -keypass:env TW_KS_PASS -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral Android CI"
+python scripts/fetch_runtime.py; ./build.sh; python -B scripts/verify_apk.py
+if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
+test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
+export ANDROID_AVD_HOME="$RUNNER_TEMP/tw-avd"; mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n'|"$AVMAN" create avd --force --name tw-smoke --package 'system-images;android-30;default;x86_64'
+printf '\nhw.lcd.width=480\nhw.lcd.height=800\nhw.lcd.density=160\nhw.keyboard=yes\n' >>"$ANDROID_AVD_HOME/tw-smoke.avd/config.ini"
+export ADB="$ANDROID_HOME/platform-tools/adb" ANDROID_SERIAL=emulator-5554 ANDROID_ADB_SERVER_PORT=5037
+"$ADB" start-server
+"$ANDROID_HOME/emulator/emulator" -avd tw-smoke -no-snapshot -no-window -no-audio -no-boot-anim -accel on -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/tw-emulator.log" 2>&1 &
+E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTORE" || shred -u "$TW_KEYSTORE"' EXIT
+timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
+for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
+"$ADB" shell getprop sys.boot_completed|grep 1
+"$ADB" install -r dist/TextWorld_M9_0.2.1.apk
+"$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld/.MainActivity | tee evidence/ci-start.txt
+python -B tests/device_flow.py

@@ -158,7 +158,16 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
 
 
 def validate(m):
-    report=genesis.validate(m);cfg=m.get('textworld',{}) if isinstance(m,dict) else {}
+    if isinstance(m,dict) and 'model_initialization' in m:
+        try:
+            from .structured import confirmed_projection
+            candidate=confirmed_projection(m)
+            report=genesis.validate(candidate)
+            report['warnings'].append('模型生成的背景、历史和初始条件都是候选；仅在明确确认后写入。')
+        except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):
+            return {'ok':False,'errors':['模型创世提案字段或来源无效'],'warnings':[]}
+    else:report=genesis.validate(m)
+    cfg=m.get('textworld',{}) if isinstance(m,dict) else {}
     try:
         sc=m['scenario'];a=cfg['actor'];sy=cfg['system'];p=sc['world_state']['positions'][a]
         need(cfg['schema']==VERSION and cfg['source_sha256']==m['source']['sha256'],'invalid TextWorld source or schema')
@@ -183,10 +192,14 @@ class _RootPort:
 def initialize(world, manifest, *, confirmed=False):
     result=validate(manifest)
     need(result['ok'],'；'.join(result['errors']))
+    need(confirmed is True,'必须明确确认世界初始条件')
+    from .structured import confirmed_projection
+    manifest=confirmed_projection(manifest)
     sc,queue=genesis.compile_manifest(manifest,confirmed)
     # Store author sources outside profile packets. Existing M9 replay ignores unknown root keys.
     meta={k:copy.deepcopy(manifest[k]) for k in ('textworld','title','source','constraints','pending','assumptions','opening',
-                                                'historical_archive','time_origin','scenario_origin')}
+                                                'historical_archive','time_origin','scenario_origin','world_context',
+                                                'relation_evidence','model_initialization') if k in manifest}
     Kernel.init(_RootPort(world.kernel,meta,queue),**sc)
     world.kernel.verify()
     return {'actor':manifest['textworld']['actor'],'revision':len(world.kernel.records()),'warnings':result['warnings']}
@@ -318,4 +331,5 @@ def panels(w, actor):
                        'stock':stock.get(res,0),'action':'buy','available':here and stock.get(res,0)>0 and v['inventory'].get(MERIT,0)>=price}
                        for sku,(label,res,price) in GOODS.items()],'system')])
         return {'schema':'tw.panels/1','revision':len(rows),'system_enabled':show_system,'panels':ps,
-                'pending_rules':[cfg['genre_pending']],'safety':'text-data-only'}
+                'pending_rules':list(dict.fromkeys([cfg['genre_pending']]+[r['text'] for r in meta.get('constraints',{}).get('hard_rules',[])
+                     if r.get('status')=='pending'])),'safety':'text-data-only'}

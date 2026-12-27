@@ -6,7 +6,7 @@ from genesis_system import catalogue,propose,validate,initialize,panels,system_c
 from genesis_system.adapter import metadata
 from ane_engine import Studio
 from engine.narrative import RESOURCE_LABELS
-PENDING={}; PLAYER='device-reader'
+PENDING={}; INTENTS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):
@@ -35,6 +35,20 @@ def offer_actions(w):
   add('歇一会儿','rest')
  add('暂且不动，看看接下来会发生什么','wait')
  return aa,[{'id':i,'name':names[i]} for i in v['nearby']]
+def action_preview(w,opt):
+ a=opt['action'];kind=a['kind'];rid=a.get('resource','');name=RESOURCE_LABELS.get(rid,rid)
+ if kind=='civ_harvest':return f"就地取{name} ×{a['amount']}"
+ if kind=='civ_consume':return f"用掉{name} ×{a['amount']}"
+ if kind=='civ_offer':return f"为{name}报价：数量 {a['amount']}，单价 {a['price']}"
+ aa,nearby=offer_actions(w)
+ if kind=='say':
+  person={i['id']:i['name'] for i in nearby}
+  return '对'+('、'.join(person.get(k,k) for k in a.get('targets',[])) or '眼前的人')+'说：「'+a.get('text','')+'」'
+ for row in aa:
+  current=row['action']
+  if current==a:return row['label']
+ # All values shown are from the strict parser's already-validated, actor-visible option.
+ return opt['label']+(' · '+' / '.join(map(str,opt['args'].values())) if opt.get('args') else '')
 def accounting(root):
  con=sqlite3.connect(root/'usage.db',timeout=5)
  con.execute('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY,day TEXT,status TEXT,input INTEGER,output INTEGER)');con.commit();return con
@@ -44,7 +58,9 @@ def totals(root):
   return dict(calls=r[0],input=r[1],output=r[2],unconfirmed=r[3] or 0)
 from contextlib import closing
 class Meter:
- def __init__(self,root,key,maxcalls):self.root=root;self.real=DeepSeek(key);self.cap=maxcalls
+ def __init__(self,root,key,maxcalls,model='deepseek-flash'):
+  require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-chat'),'未验证的模型 ID')
+  self.root=root;self.real=DeepSeek(key,model=model);self.cap=maxcalls
  def __call__(self,inst,pk,limit):
   # Reserve before sending, including failed requests, separately across NPC threads.
   with closing(accounting(self.root)) as c:
@@ -52,7 +68,9 @@ class Meter:
    if n>=self.cap:raise ValueError('今日请求已达上限，世界未结算')
    ref=c.execute("INSERT INTO usage(day,status) VALUES(date('now','localtime'),'unknown')").lastrowid;c.commit()
    result,usage=self.real(inst,pk,limit)
-   c.execute('UPDATE usage SET status=?,input=?,output=? WHERE id=?',('ok',usage.get('prompt_tokens'),usage.get('completion_tokens'),ref));c.commit();return result,usage
+   usage=usage if isinstance(usage,dict) else {};a=usage.get('prompt_tokens');b=usage.get('completion_tokens')
+   a=a if type(a) is int and a>=0 else None;b=b if type(b) is int and b>=0 else None
+   c.execute('UPDATE usage SET status=?,input=?,output=? WHERE id=?',('ok' if a is not None and b is not None else 'partial',a,b,ref));c.commit();return result,usage
 def read(w,id,root):
  m=metadata(w); panel=panels(w,'a'); aa,people=offer_actions(w);rows=w.kernel.records();after=len(rows)-1 if rows[-1]['kind']=='batch' else len(rows);output={'text':'','status':'insufficient'}
  if after<len(rows):
@@ -69,15 +87,35 @@ def read(w,id,root):
   text=fallback if fallback else m['opening']['text']
  else:text=output['text']
  return {**book(w,id),'revision':len(rows),'text':text,'source':('当前回合 · 限知事实' if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')),'passage':output.get('passage_id',''),'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
+def brief(m):
+ """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
+ from genesis_system import review_summary
+ raw=review_summary(m)
+ def one(v):
+  if isinstance(v,str):return v[:140]
+  if isinstance(v,dict):return str(next((v[k] for k in ('name','label','summary','text','description','title','id') if isinstance(v.get(k),str)),''))[:140]
+  return ''
+ def names(src):
+  seq=list(src.values()) if isinstance(src,dict) else (src if isinstance(src,list) else [])
+  return [v for it in seq if (v:=one(it))][:12]
+ return {'places':names(raw.get('places')),'people':names(raw.get('people')),'organizations':names(raw.get('organizations')),'history':names(raw.get('history')),'rules':names(raw.get('constraints')),'warnings':names(raw.get('warnings'))}
 def handle(q):
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
  if op=='catalog':return catalogue()
  if op=='usage':return totals(root)
  if op=='preview':
   source=q['source'];require(isinstance(source,str) and 0<len(source)<=4000,'请输入 1–4000 字设定')
-  m=propose(source,q['config']);v=validate(m);require(v['ok'],'；'.join(v['errors']))
+  use_model=q.get('engine','rules')=='model'
+  if use_model:
+   require(q.get('online') is True,'请先在设置验证 DeepSeek；未生成世界，也没有切换为模板。')
+   from genesis_system import propose_with_model,review_summary
+   cap=q.get('daily_limit',20);require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
+   m=propose_with_model(source,q['config'],Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')))
+  else:m=propose(source,q['config'])
+  v=validate(m);require(v['ok'],'；'.join(v['errors']))
+  from genesis_system import review_summary
   PENDING.clear();token=uuid.uuid4().hex;PENDING[token]=m
-  return {'title':m['title'],'opening':m['opening']['text'],'warnings':v['warnings'],'token':token}
+  return {'title':m['title'],'opening':m['opening']['text'],'warnings':v['warnings'],'token':token,'generator':'DeepSeek · 已请求并收到结构化结果' if use_model else '本机规则候选 · 无模型请求','details':brief(m)}
  if op=='create':
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
   id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
@@ -92,13 +130,39 @@ def handle(q):
  id=q['id'];p=wpath(root,id)
  offline=not q.get('online',False);cap=q.get('daily_limit',20)
  require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
- client=Meter(root,q.get('key',''),cap) if not offline else None
+ client=Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')) if not offline else None
  with closing(LiteWorld(p,model_client=client,offline=offline)) as w:
+  if op=='propose_action':
+   require(not offline and client is not None,'AI 行动解析需先验证 DeepSeek；还没有执行行动。')
+   from intent import IntentParser
+   rev=len(w.kernel.records());require(type(q.get('revision')) is int and q['revision']==rev,'世界已变化，请刷新后再解析')
+   text=q.get('intent');require(isinstance(text,str) and 0<len(text.strip())<=500,'请写 1–500 字当前意图')
+   prop=IntentParser(client).propose(w.view('a'),text.strip(),rev)
+   token='';opts=prop.get('options',[])
+   if opts:
+    # Single-user process memory only. Bound to selected save and revision, never accept edited actions from GUI.
+    token=uuid.uuid4().hex;INTENTS.clear();INTENTS[token]=(id,prop)
+   return {'status':prop['status'],'clarification':prop.get('clarification',''),'token':token,'options':[dict(o,display=action_preview(w,o)) for o in opts],'revision':rev}
+  if op=='literary':
+   require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
+   from ane_engine.literary import render_literary
+   rows=w.kernel.records();require(q.get('revision')==len(rows),'世界已变化，请刷新')
+   last=max((i for i,r in enumerate(rows) if r.get('kind')=='batch'),default=-1)
+   require(last>=0,'还没有已结算的行动，请先在世界里行动一次')
+   with closing(Studio(root/'reader.db')) as st:
+    r=render_literary(st,w.kernel,id,PLAYER,'a',after=last,provider=client,max_output_tokens=512)
+   return {k:r.get(k,'') for k in ('text','status','literary_status','passage_id','literary_reason','through')}
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
    rev=q['revision'];require(type(rev) is int and rev==len(w.kernel.records()),'世界已变化，请刷新后再行动')
    aa,people=offer_actions(w)
-   if 'choice' in q:
+   if 'proposal_token' in q:
+    from intent import validate_selected
+    ref=q['proposal_token'];selected=INTENTS.get(ref)
+    require(selected and selected[0]==id,'候选已失效或属于另一个存档')
+    a=validate_selected(w.view('a'),selected[1],q.get('index'),rev)
+    INTENTS.pop(ref,None)
+   elif 'choice' in q:
     idx=q['choice'];require(type(idx) is int and 0<=idx<len(aa),'当前不可执行该选项');a=aa[idx]['action']
    elif 'intent' in q:
     t=q['intent'].strip().rstrip('。？！!');require(0<len(t)<=500,'请输入 1–500 字当下行动')

@@ -1,8 +1,9 @@
 from pathlib import Path
 import zipfile,io,json,hashlib
 from public_files import GAME,SOURCE,EXTRA
-base=Path(__file__).resolve().parents[1];dist=base/'dist';name=dist/'TextWorld_M9_0.2.0_src.zip'
-with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED) as out,zipfile.ZipFile(dist/'TextWorld_M9_0.2.0.apk') as apk:
+base=Path(__file__).resolve().parents[1];dist=base/'dist';name=dist/'TextWorld_M9_0.2.1_src.zip'
+with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED) as out,zipfile.ZipFile(dist/'TextWorld_M9_0.2.1.apk') as apk:
+ out.write(base/'ci/android-smoke.workflow.yml','.github/workflows/android-smoke.yml')
  for n in SOURCE:out.write(base/n,'mobile_integration/'+n)
  for n in EXTRA:
   t=(base.parent/n).read_text('utf8').replace('陈长生','林岫').replace('青玄宗','溪原学堂')

@@ -9,6 +9,10 @@ FIELDS={
  'civ_form':{'kind','group','group_type'},'civ_join':{'kind','group'},'civ_leave':{'kind','group'},
  'civ_deposit':{'kind','group','resource','amount'},'civ_withdraw':{'kind','group','resource','amount'},
  'civ_vote_close':{'kind','group'},'civ_dissolve':{'kind','group'},'civ_rule_propose':{'kind','group','policy'},'civ_rule_vote':{'kind','group','accept'}}
+# TextWorld reserves this exact identifier for private system reward/shop.
+# All ordinary resources (including cash, credits and other coins) are unchanged.
+SYSTEM_MERIT='tw_merit'
+def ordinary_materials(mapping):return SYSTEM_MERIT not in mapping
 GROUP_TYPES={'family','friend','interest','commercial','religious','political','academic','informal'}
 def need(ok,why):
     if not ok:raise ValueError(why)
@@ -40,13 +44,13 @@ def initialize(spec,actors,world_state):
     recipes=deepcopy(spec.get('recipes',{}));experiments=deepcopy(spec.get('experiments',{}))
     for k,r in recipes.items():
         need(identifier(k) and isinstance(r,dict) and isinstance(r.get('output'),dict) and bool(r['output']),'recipe')
-        money_map(r.get('input',{}));money_map(r['output']);need(bool(r.get('input')) and sum(r['input'].values())>0,'recipe requires material inputs');need(sum(r['output'].values())>0,'recipe output');need(isinstance(r.get('requires',[]),list) and all(identifier(x) for x in r.get('requires',[])),'recipe prerequisites')
+        money_map(r.get('input',{}));money_map(r['output']);need(ordinary_materials(r.get('input',{})) and ordinary_materials(r['output']),'system merit is not a recipe material');need(bool(r.get('input')) and sum(r['input'].values())>0,'recipe requires material inputs');need(sum(r['output'].values())>0,'recipe output');need(isinstance(r.get('requires',[]),list) and all(identifier(x) for x in r.get('requires',[])),'recipe prerequisites')
     for k,r in experiments.items():
-        need(identifier(k) and isinstance(r,dict) and bool(r.get('input')) and sum(money_map(r['input']).values())>0,'experiment requires material cost');need(isinstance(r.get('requires',[]),list) and all(identifier(x) for x in r.get('requires',[])),'experiment prerequisites');need(integer(r.get('threshold',500),0,1000),'experiment threshold')
+        need(identifier(k) and isinstance(r,dict) and bool(r.get('input')) and sum(money_map(r['input']).values())>0,'experiment requires material cost');need(isinstance(r.get('requires',[]),list) and all(identifier(x) for x in r.get('requires',[])),'experiment prerequisites');need(integer(r.get('threshold',500),0,1000),'experiment threshold');need(ordinary_materials(r['input']),'system merit is not an experimental input')
     regen=deepcopy(spec.get('regeneration',{}))
     for p,rr in regen.items():
         need(p in places,'regeneration place')
-        for res,r in rr.items():need(identifier(res) and isinstance(r,dict) and integer(r.get('period'),1) and integer(r.get('amount'),1),'regeneration bounded rate')
+        for res,r in rr.items():need(res!=SYSTEM_MERIT and identifier(res) and isinstance(r,dict) and integer(r.get('period'),1) and integer(r.get('amount'),1),'regeneration bounded rate')
     people={};know={};known=spec.get('knowledge',{})
     need(set(known)<=set(ids),'knowledge actors')
     for a,p in actors.items():
@@ -60,6 +64,9 @@ def initialize(spec,actors,world_state):
         for topic,level in known.get(a,{}).items():
             need(identifier(topic) and integer(level,0,1000),'knowledge level');know[a][topic]={'confidence':level,'understanding':level,'last_used':0,'last_decay':0,'sources':[{'kind':'initial','actor':a,'time':0}]}
     s={'at':0,'stocks':local_map('stocks',places),'reserves':local_map('reserves',places),'inventories':local_map('inventories',ids),'cash':{a:cash.get(a,0) for a in ids},'recipes':recipes,'experiments':experiments,'regeneration':regen,'people':people,'knowledge':know,'offers':{},'loan_offers':{},'debts':{},'groups':{},'organization_history':[],'price_history':[],'innovation_history':[],'knowledge_history':[],'events':[],'event_count':0,'created':{},'destroyed':{},'initial_cash':sum(cash.values()),'counts':{}}
+    # Genesis may fund merit in a protected reserve; only the system adapter
+    # may move it to the bound player's inventory through a validated reward.
+    need(all(ordinary_materials(m) for m in s['stocks'].values()) and all(ordinary_materials(m) for m in s['inventories'].values()),'system merit may only be funded in genesis reserves')
     rel=spec.get('relations',{})
     need(isinstance(rel,dict) and set(rel)<=set(people),'initial relation map')
     for a,targets in rel.items():
@@ -74,6 +81,7 @@ def initialize(spec,actors,world_state):
         need(identifier(gid) and isinstance(g,dict) and g.get('type') in GROUP_TYPES and g.get('place') in places,'invalid initial organization')
         members=g.get('members',{});founder=g.get('founder');policy=g.get('rule','founder_withdrawal')
         need(isinstance(members,dict) and founder in members and set(members)<=set(people) and all(v in ('founder','member') for v in members.values()) and members[founder]=='founder' and sum(v=='founder' for v in members.values())==1 and policy in ('founder_withdrawal','member_withdrawal','treasury_lock'),'invalid organization membership')
+        need(ordinary_materials(g.get('vault',{})),'system merit cannot fund a group treasury')
         s['groups'][gid]={'type':g['type'],'place':g['place'],'founder':founder,'members':deepcopy(members),'vault':money_map(g.get('vault',{})),'votes':[],'formed':0,'status':'active' if len(members)>=2 else 'proposed','goal':str(g.get('goal',g['type']))[:500],'rule':policy,'rule_proposal':None}
         s['organization_history'].append({'time':0,'group':gid,'event':'initial_import','actor':founder})
     jobs=spec.get('jobs',{})
@@ -89,6 +97,7 @@ def advance(s,t):
     if not dt:return s
     for p,rr in s['regeneration'].items():
         for res,r in rr.items():
+            need(res!=SYSTEM_MERIT,'system merit regeneration forbidden')
             periods=t//r['period']-s['at']//r['period'];n=min(s['reserves'][p].get(res,0),periods*r['amount'])
             if n:
                 add(s['reserves'][p],res,-n);add(s['stocks'][p],res,n);event(s,t,None,'environment_transfer',place=p,resource=res,amount=n)
@@ -108,7 +117,7 @@ def advance(s,t):
                 event(s,t,a,'knowledge_decay',topic=topic,old_confidence=old,new_confidence=k['confidence'])
     s['at']=t;return s
 def shock(s,place,resource,amount,t):
-    need(place in s['stocks'] and identifier(resource) and integer(amount,1) and t==s['at'],'invalid crisis')
+    need(resource!=SYSTEM_MERIT and place in s['stocks'] and identifier(resource) and integer(amount,1) and t==s['at'],'invalid crisis')
     need(s['stocks'][place].get(resource,0)>=amount,'crisis exceeds stock')
     add(s['stocks'][place],resource,-amount);add(s['destroyed'],resource,amount)
     event(s,t,None,'resource_shock',place=place,resource=resource,amount=amount);need(conservation(s)['ok'],'conservation')
@@ -128,6 +137,13 @@ def view(s,a,world_projection):
     return deepcopy({'actor':a,'place':place,'nearby':sorted(near),'at':s['at'],'drives':p['drives'],'traits':p['traits'],'traits_history':p['traits_history'][-8:],'drive_history':p['drive_history'][-8:],'goals':[p['goal']] if p['goal'] else [],'goal':p['goal'],'values':p['values'],'aspirations':p['aspirations'],'fears':p['fears'],'relations':p['relations'],'teaching':p['teaching'],'experiments_tried':p.get('experiments_tried',{}),'preferences':p.get('preferences',{}),'inventory':s['inventories'][a],'cash':s['cash'][a],'stocks':s['stocks'].get(place,{}),'jobs':{j:{**r,'remaining':r['capacity']-(r['used'] if r['period']==s['at']//1440 else 0)} for j,r in s.get('jobs',{}).items() if r['place']==place and r['employer']!=a},'recipes':{k:r for k,r in s['recipes'].items() if know_ok(s,a,r.get('requires',[]))},'experiments':{k:r for k,r in s['experiments'].items() if know_ok(s,a,r.get('requires',[]))},'knowledge':s['knowledge'][a],'offers':{k:o for k,o in s['offers'].items() if o['seller']==a or o['seller'] in near},'loan_offers':{k:o for k,o in s['loan_offers'].items() if o['target']==a or o['lender']==a},'debts':{k:d for k,d in s['debts'].items() if a in (d['lender'],d['borrower'])},'groups':groups,'recent_events':[e for e in s['events'] if e['actor']==a or e.get('target')==a][-20:]})
 def apply(s,a,x,t,world_state):
     k=x['kind'];need(k in FIELDS and set(x)==FIELDS[k],'invalid civilization action');need(a in s['people'] and t==s['at'],'invalid actor/time')
+    need(x.get('resource')!=SYSTEM_MERIT,'system merit only reward/shop')
+    if k=='civ_produce':
+        recipe=s['recipes'].get(x['recipe']) or {}
+        need(ordinary_materials(recipe.get('input',{})) and ordinary_materials(recipe.get('output',{})),'system merit only reward/shop')
+    if k=='civ_experiment':
+        experiment=s['experiments'].get(x['topic']) or {}
+        need(ordinary_materials(experiment.get('input',{})),'system merit only reward/shop')
     w=world_state;need(a not in w['busy'],'in transit');place=w['positions'][a];inv=s['inventories'][a];p=s['people'][a];d=p['drives']
     def near(b):return isinstance(b,str) and b!=a and b in w['positions'] and b not in w['busy'] and w['positions'][b]==place
     def amount(n):need(integer(n,1),'invalid amount');return n
@@ -240,6 +256,7 @@ def decide(packet,trace=None):
         if r['remaining']>0 and (r['topic'] is None or v['knowledge'].get(r['topic'],{}).get('understanding',0)>=400):
             addc(d['wealth']*.72+d['purpose']*.32+(0.12 if v['cash']<5 else 0)+min(.10,r['wage']*.02),'civ_work',job=j)
     for key,r in v['recipes'].items():
+        if not ordinary_materials(r['input']) or not ordinary_materials(r['output']):continue
         if all(inv.get(i,0)>=n for i,n in r['input'].items()):addc(d['purpose']*.60+d['esteem']*.18,'civ_produce',recipe=key)
         else:
             for i,n in r['input'].items():
@@ -248,6 +265,7 @@ def decide(packet,trace=None):
                     for o in v['offers'].values():
                         if o['seller']!=a and o['resource']==i and o['amount'] and v['cash']>=o['unit_price']:addc(d['purpose']*.5+p['curiosity']*.22-.025*o['unit_price'],'civ_buy',seller=o['seller'],resource=i,amount=1)
     for topic,r in v['experiments'].items():
+        if not ordinary_materials(r['input']):continue
         if topic not in v['knowledge'] and all(inv.get(i,0)>=n for i,n in r['input'].items()):
             attempts=v.get('experiments_tried',{}).get(topic,{}).get('attempts',0)
             addc(d['purpose']*.42+p['curiosity']*.35-attempts*.24,'civ_experiment',topic=topic)
@@ -259,6 +277,7 @@ def decide(packet,trace=None):
         if a not in g['members'] and g['place']==v['place']:addc(d['affiliation']*.78+p['cooperation']*.20+(v['relations'].get(g['founder'],{}).get('affinity',.5)-.5)*.3,'civ_join',group=gid)
     if not any(a in g['members'] for g in v['groups'].values()) and sum(r.get('interactions',0) for r in v['relations'].values())>=3:addc(d['affiliation']*.62+p['cooperation']*.18,'civ_form',group='circle-'+a,group_type='informal')
     for r,n in inv.items():
+        if r==SYSTEM_MERIT:continue
         if n>=4 and not v['offers'].get(a+':'+r):
             demand=sum(1 for o in v['offers'].values() if o['resource']==r and o['amount']>0)
             addc(d['wealth']*.65+d['affiliation']*.18+min(n-3,5)*.035,'civ_offer',resource=r,amount=n-2,price=max(1,1+int(d['wealth']*3)-demand))
