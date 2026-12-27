@@ -17,6 +17,7 @@ def run():
  doc['history']=[{'chapter':1,'title':'原文例','kind':'original','text':ORIGINAL},
                  {'chapter':2,'title':'摘要例','kind':'summary_only','event':SUMMARY},
                  {'chapter':3,'title':'缺失例','kind':'missing'}]
+ provider_control=None
  if os.environ.get('TW_EXTERNAL_QA_PROVIDER')=='1':
   from qa_provider_device_flow import open_fixture
   menu('书架');tap('从文件导入',True);find('导入与接续',20);tap('外部 JSON 档案')
@@ -34,7 +35,7 @@ def run():
    coords(picked(lambda n:saf(n) and n.get('text','').strip().lower() in ('downloads','下载','下载内容'),'Downloads location absent'))
    node=same_picker_doc(NAME,8)
   assert node is not None and node.get('text')==NAME
-  select_exact_file(NAME)
+  provider_control=select_exact_file(NAME,allow_internal_storage_control=True)
  find('核对即将导入的世界',26);find(TITLE,18);find('未导入',18,True);snap('29-external-verified-preview')
  tap('确认导入并继续');find('剧情互动',32);find('接续档案',20,True,True)
  snap('29-imported-continuation-no-new-opening')
@@ -54,6 +55,9 @@ def run():
  find('未知（不按零计算）',20,True);snap('29-domain-owned-and-unknown')
  tap('返回剧情');tap('回到阅读末尾');tap('历史档案',True);find(ORIGINAL,20,True)
  tap('返回场景')
+ if provider_control=='internal_storage_control':
+  print('PASS CONTROL ONLY: external Internal Storage/Download exact file, real preview/confirm, archive and domain exchange.',flush=True)
+  raise AssertionError('Downloads picker unresolved; external Internal Storage actual import/domain flow passed separately')
  print('PASS: actual external JSON import preview/confirm, original/summary/missing archive, pending option draft only, true domain exchange/unknown and original history after settlement.',flush=True)
 if __name__=='__main__':
  try:run()

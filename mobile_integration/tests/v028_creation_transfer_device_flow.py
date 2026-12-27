@@ -27,7 +27,7 @@ def backup_sheet():
     assert re.fullmatch('[0-9a-f]{32}',ident),ident
     return ident
 
-def select_exact_file(filename):
+def select_exact_file(filename, *, allow_internal_storage_control=False):
     """Real enabled JSON document, not a folder/screen/preview icon. Exercise
     the DocumentsUI title, actual row input/keyboard and grid selection.
     Never inject an activity result or bypass SAF; return only on app resume."""
@@ -89,6 +89,10 @@ def select_exact_file(filename):
         x,y,X,Y=map(int,re.findall(r'\d+',row.get('bounds','')))
         sh('input','tap',str((x+X)//2),str(y+(Y-y)//3))
         if check_after():return
+    # Explicit Android input focus. The actual failed captures show
+    # focusable item_root but focused=false; prior tap-gated Enter never ran.
+    from picker_keyboard_probe import keyboard_select_exact
+    if keyboard_select_exact(filename,state,sh,returned,check_after):return
     # A final explicit long press can show a selection/Open action in list
     # or grid; no blind repeated center taps on the nonclickable container.
     tree=state();node,row=exact_nodes(tree);x,y,X,Y=map(int,re.findall(r'\d+',node.get('bounds','')))
@@ -98,6 +102,9 @@ def select_exact_file(filename):
     snap('v028-picker-selection-unresolved')
     art.joinpath('qa-provider-picker-activity.txt').write_bytes(sh('dumpsys','activity','activities'))
     art.joinpath('qa-provider-picker-log.txt').write_bytes(cmd('logcat','-d','-t','500'))
+    if allow_internal_storage_control:
+        from picker_keyboard_probe import internal_download_control
+        return internal_download_control(filename,state,sh,coords,snap,select_exact_file,art)
     raise AssertionError('System DocumentsUI did not return the exact enabled document after title/keyboard/grid/selection; no actual URI result')
 def run():
     qa_only()
@@ -128,12 +135,15 @@ def run():
         node=same_picker_doc(prefix,8)
     assert node is not None,'Actual exported file not found: '+prefix
     snap('v028-actual-saf-open-document')
-    select_exact_file(node.get('text'));find('剧情互动',30)
+    provider_control=select_exact_file(node.get('text'),allow_internal_storage_control=True);find('剧情互动',30)
     shelf();find('本机世界 · 2',24)
     tree=state()
     actual=[n for n in tree.iter('node') if n.get('content-desc')=='管理 '+TITLE]
     assert len(actual)==2,'Import must create another independent save; it must not overwrite'
     snap('v028-independent-import')
+    if provider_control=='internal_storage_control':
+        print('PASS CONTROL ONLY: actual same-file Internal Storage/Download import and independent world.',flush=True)
+        raise AssertionError('Downloads picker unresolved; Internal Storage exact file actual import passed separately')
     print('PASS: actual themed export/import confirmation, exact world ID, cancel, external SAF create/open selected backup, new independent world, no provider.',flush=True)
 
 if __name__=='__main__':

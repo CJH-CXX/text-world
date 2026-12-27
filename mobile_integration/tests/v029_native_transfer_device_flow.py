@@ -26,12 +26,15 @@ def run():
   coords(picked(lambda n:saf(n) and n.get('text','').strip().lower() in ('downloads','下载','下载内容'),'Downloads not found'))
   node=same_picker_doc(name,8)
  assert node is not None and node.get('text')==name
- select_exact_file(name)
+ provider_control=select_exact_file(name,allow_internal_storage_control=True)
  exact('核对即将导入的世界',steps=30);find(TITLE,18);find('未导入',18,True);snap('29-native-verified-preview')
  tap('确认导入并继续');find('剧情互动',32)
  shelf();find('本机世界 · 2',26);tree=state()
  assert len([n for n in tree.iter('node') if n.get('content-desc')=='管理 '+TITLE])==2
  snap('29-native-independent-restore')
+ if provider_control=='internal_storage_control':
+  print('PASS CONTROL ONLY: native Internal Storage/Download exact document, verified preview, explicit confirmation and independent second world.',flush=True)
+  raise AssertionError('Downloads picker unresolved; native Internal Storage actual import passed separately')
  print('PASS: actual native SAF export/selection, read-only replay preview, explicit confirm and independent second real save.',flush=True)
 if __name__=='__main__':
  try:run()

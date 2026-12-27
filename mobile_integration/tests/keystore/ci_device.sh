@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/QaDocumentsProvider.java" "tests/keystore/QaFixturePickerActivity.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -23,17 +23,38 @@ x['history']=[
  {'chapter':3,'title':'缺失例','kind':'missing'}]
 Path(sys.argv[1]).write_text(json.dumps(x,ensure_ascii=False),'utf8')
 QAFIX
-"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
 "$BUILD_TOOLS/apksigner" sign --ks "$TW_KEYSTORE" --ks-pass env:TW_KS_PASS --out "$D/test-signed.apk" "$D/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify "$D/test-signed.apk"
+# Use a genuine separately installed app/package UID rather than hosting
+# fixture Activity/DocumentProvider inside the instrumentation package.
+mkdir -p "$D/fixture-class" "$D/fixture-dex"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR" -d "$D/fixture-class" tests/keystore/QaDocumentsProvider.java tests/keystore/QaFixturePickerActivity.java
+mapfile -t fixture_classes < <(find "$D/fixture-class" -name '*.class')
+"$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --output "$D/fixture-dex" "${fixture_classes[@]}"
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/assets" --manifest tests/keystore/QaFixtureManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/fixture.apk"
+(cd "$D/fixture-dex" && zip -q "$D/fixture.apk" classes.dex)
+"$BUILD_TOOLS/zipalign" -f 4 "$D/fixture.apk" "$D/fixture-aligned.apk"
+"$BUILD_TOOLS/apksigner" sign --ks "$TW_KEYSTORE" --ks-pass env:TW_KS_PASS --out "$D/fixture-signed.apk" "$D/fixture-aligned.apk"
+"$BUILD_TOOLS/apksigner" verify "$D/fixture-signed.apk"
+
 if [[ "${1:-}" == --build-only ]]; then echo "Compiled and signed test harness; device test NOT executed.";exit 0;fi
 : "${ADB:?}" "${ANDROID_SERIAL:?}"
 [[ "$ANDROID_SERIAL" == emulator-* ]] || exit 1
 A=("$ADB" -P "${ANDROID_ADB_SERVER_PORT:-5037}" -s "$ANDROID_SERIAL")
 [[ "$("${A[@]}" shell getprop ro.kernel.qemu|tr -d '\r')" == 1 ]] || { echo 'Not a QA emulator';exit 1; }
 "${A[@]}" install -r "$D/test-signed.apk"
+"${A[@]}" install -r "$D/fixture-signed.apk"
+mkdir -p evidence
+"${A[@]}" shell am start -W -n com.lumen.textworld.qafixture/com.lumen.textworld.QaFixturePickerActivity -a com.lumen.textworld.qafixture.INIT
+"${A[@]}" shell dumpsys package com.lumen.textworld.qafixture > evidence/qa-provider-companion-package.txt
+"${A[@]}" shell cmd package resolve-activity --brief -n com.lumen.textworld.qafixture/com.lumen.textworld.QaFixturePickerActivity | tee evidence/qa-provider-companion-resolve.txt
+"${A[@]}" shell dumpsys activity activities > evidence/qa-provider-companion-start.txt
+grep -q "com.lumen.textworld.qafixture.documents" evidence/qa-provider-companion-package.txt
+grep -q "stopped=false" evidence/qa-provider-companion-package.txt
+
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
 runphase full
 runphase before_upgrade
@@ -51,5 +72,12 @@ grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is
 # not automatable. The test APK fixture Activity is not a production picker.
 "${A[@]}" shell am force-stop com.lumen.textworld.next
+set +e
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.QaActivityResultInstrumentation | tee "$D/real-grant.txt"
-grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt"
+grant_rc=${PIPESTATUS[0]}
+set -e
+cp "$D/real-grant.txt" evidence/qa-provider-actual-result.txt
+"${A[@]}" logcat -d -s TWQAPick:I TWQADoc:I ActivityTaskManager:I AndroidRuntime:E '*:S' > evidence/qa-provider-actual-result-log.txt
+"${A[@]}" shell dumpsys activity activities > evidence/qa-provider-actual-result-activity.txt
+[[ "$grant_rc" == 0 ]] && grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt"
+
