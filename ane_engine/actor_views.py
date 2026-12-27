@@ -22,7 +22,7 @@ def spawn_enabled(root):
     meta=root.get('textworld_genesis') or {}
     portable=meta.get('portable_world') or {} if isinstance(meta,Mapping) else {}
     seed=root.get('domain_seed') or (portable.get('domain_seed') if isinstance(portable,Mapping) else None)
-    return isinstance(seed,Mapping) and seed.get('schema')=='TW-domain-3'
+    return isinstance(seed,Mapping) and seed.get('schema') in ('TW-domain-1','TW-domain-2','TW-domain-3','TW-domain-4')
 
 def _labels_of(state):
     actors=state.get('actors') or {}
@@ -75,7 +75,15 @@ def visible_actor_labels(kernel,viewer,*,through=None,rows=None,state=None,packe
             r=row.get('receipt') or {};x=r.get('spawned') or {};a=x.get('actor_id')
             if a in dynamic and (row.get('command') or {}).get('actor')==viewer and x.get('name')==name(a):
                 witnessed.add(a)
-        elif row.get('kind')=='batch':encountered.update(_known_counterpart(viewer,row.get('results',[])))
+        elif row.get('kind')=='domain_gift':
+            g=row.get('receipt') or {}
+            if viewer==g.get('sender'):encountered.add(g.get('target'))
+            elif viewer==g.get('target'):encountered.add(g.get('sender'))
+        elif row.get('kind')=='batch':
+            encountered.update(_known_counterpart(viewer,row.get('results',[])))
+            for g in row.get('domain_gift_receipts',[]):
+                if viewer==g.get('sender'):encountered.add(g.get('target'))
+                elif viewer==g.get('target'):encountered.add(g.get('sender'))
     known_static={viewer}|near|contacts|heard|traded|encountered
     out={a:name(a) for a in sorted(known_static&initial&set(actors))}
     dynamic_known=(witnessed|encountered)&dynamic

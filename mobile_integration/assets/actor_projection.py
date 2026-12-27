@@ -10,6 +10,8 @@ def actor_labels(w, packet=None, raw=None):
         return {a:v.get('name',a) for a,v in raw['actors'].items()}
     if packet is None:packet=w.view('a')
     through=revision(w.kernel);state=w.kernel.state()
+    if set(state.get('actors',{}))==set(raw.get('actors',{})):
+        return {a:v.get('name',a) for a,v in raw['actors'].items()}
     return visible_actor_labels(w.kernel,'a',through=through,state=state,packet=packet)
 
 def actor_label(labels,actor):

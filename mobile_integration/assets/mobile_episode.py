@@ -146,10 +146,10 @@ def episode(s,w,world,owner,seq,client,*,force=False,events=None,card_catalogue=
  except Exception:
   result={'literary_status':'fallback','literary_reason':'local_presentation_failure','text':'','provider_calls':0}
  # Never cache real provider packets, NPC private context, keys, prompt or review.
- result={**marker,**{k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls','output_format','partial_reason','rejected_paragraphs','factual_patch_count','stream_status','stream_delta_count','streamed_paragraph_count','stream_cancelled','stream_error','display_cards','cards_status','chapter_card_refs')}}
+ result={**marker,**{k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls','output_format','partial_reason','rejected_paragraphs','factual_patch_count','stream_status','stream_delta_count','streamed_paragraph_count','stream_cancelled','stream_error','display_cards','cards_status','chapter_card_refs','settlement_notices')}}
  if ok(result) or not ok(previous):
   with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_episode_cache VALUES(?,?,?,?,?)',(world,seq,fp,'completed',dumps(result)))
  return result
 def summary(r):
- return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'),('output_format',''),('partial_reason',''),('rejected_paragraphs',[]),('factual_patch_count',0),('provider_calls',0),('stream_status','not_used'),('stream_delta_count',0),('streamed_paragraph_count',0),('stream_cancelled',False),('stream_error',''),('cards_status','factual'))}
+ return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'),('output_format',''),('partial_reason',''),('rejected_paragraphs',[]),('factual_patch_count',0),('provider_calls',0),('stream_status','not_used'),('stream_delta_count',0),('streamed_paragraph_count',0),('stream_cancelled',False),('stream_error',''),('cards_status','factual'),('settlement_notices',[]))}
 

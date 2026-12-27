@@ -433,13 +433,13 @@ def _legacy(p):
         if isinstance(raw.get("source_document"),dict):
             issue("/domain_config","unverified_model_domain","语义提取不能自行配置领域规则或奖励储备；原文保留，未注册执行。")
         else:
-            need(isinstance(configured,dict) and configured.get("schema") in ("TW-domain-1","TW-domain-2","TW-domain-3")
-                 and set(configured)==({"schema","rules","reserves","m9_reserves"} if configured.get("schema")=="TW-domain-3" else {"schema","rules","reserves"})
+            need(isinstance(configured,dict) and configured.get("schema") in ("TW-domain-1","TW-domain-2","TW-domain-3","TW-domain-4")
+                 and set(configured)==({"schema","rules","reserves","m9_reserves","gift_policy"} if configured.get("schema")=="TW-domain-4" else {"schema","rules","reserves","m9_reserves"} if configured.get("schema")=="TW-domain-3" else {"schema","rules","reserves"})
                  and isinstance(configured.get("rules"),list) and len(configured["rules"])<=128 and isinstance(configured.get("reserves"),dict),
                  "invalid_domain_config","明确领域配置须含支持版本、规则列表与真实储备。")
             domain_version=configured["schema"];domain_reserves=deepcopy(configured["reserves"])
-            need(domain_version in ("TW-domain-2","TW-domain-3") or not domain_reserves,"invalid_domain_config","V1不能携带V2领域储备。")
-            if domain_version=="TW-domain-3":m9_reserves=deepcopy(configured["m9_reserves"])
+            need(domain_version in ("TW-domain-2","TW-domain-3","TW-domain-4") or not domain_reserves,"invalid_domain_config","V1不能携带V2领域储备。")
+            if domain_version in ("TW-domain-3","TW-domain-4"):m9_reserves=deepcopy(configured["m9_reserves"])
             for i,d in enumerate(configured["rules"]):
                 need(isinstance(d,dict) and _str(d.get("title"),240),"invalid_domain_config","明确领域规则缺有效标题或结构。")
                 rules.append({"kind":"domain_rule","text":d["title"],"source_path":_path("domain_config","rules",i),
@@ -459,7 +459,7 @@ def _legacy(p):
         "characters":charlist,"relationships":relationships,"organizations":organizations,
         "locations":list(places.values()),"rules":rules,"systems":systems,
         "resources":{"balances":balances,"currency_rules":deepcopy(_map(world.get("currency"))),"stocks":[],
-                     "domain_version":domain_version,"domain_reserves":domain_reserves,**({"m9_reserves":m9_reserves} if domain_version=="TW-domain-3" else {})},
+                     "domain_version":domain_version,"domain_reserves":domain_reserves,**({"m9_reserves":m9_reserves} if domain_version in ("TW-domain-3","TW-domain-4") else {}),**({"gift_policy":deepcopy(configured["gift_policy"])} if domain_version=="TW-domain-4" else {})},
         "inventory":items,
         "historical_archive":{"kind":"summary_only" if archived and all(x["kind"]=="summary_only" for x in archived) else "mixed" if archived else "unknown",
                               "entries":archived,"coverage":"unknown"},
@@ -524,6 +524,14 @@ def normalize(parsed):
     need(result["ok"],"invalid_portable","规范世界字段或引用无效："+(result["errors"][0] if result["errors"] else ""))
     return p
 
+
+def requires_event_replay(p):
+    """Settled runtime evidence must not be flattened into a fresh root."""
+    if not isinstance(p,dict):return False
+    ext=p.get('extensions',{});rt=ext.get('runtime_checkpoint',{}) if isinstance(ext,dict) else {}
+    if not isinstance(rt,dict):rt={}
+    return bool(isinstance(ext,dict) and 'runtime_replay' in ext or rt.get('requires_event_replay') is True or
+                p.get('metadata',{}).get('provenance')=='runtime_export' and (p.get('resources',{}).get('domain_version') in ('TW-domain-3','TW-domain-4') or any(rt.get(k) for k in ('domain_receipts','configuration_history','gift_receipts','gifts','gift_accounts'))))
 
 def _validate(p):
     """Strict local schema checks, provenance consistency and references.
@@ -592,10 +600,15 @@ def _validate(p):
         check(o.get("location_id") is None or o.get("location_id") in locids,"组织地点引用无效。")
     domain_version=p["resources"].get("domain_version","TW-domain-1")
     domain_reserves=p["resources"].get("domain_reserves",{})
-    check(domain_version in ("TW-domain-1","TW-domain-2","TW-domain-3") and isinstance(domain_reserves,dict)
-          and (domain_version in ("TW-domain-2","TW-domain-3") or not domain_reserves),"领域账本版本或储备配置无效。")
+    check(domain_version in ("TW-domain-1","TW-domain-2","TW-domain-3","TW-domain-4") and isinstance(domain_reserves,dict)
+          and (domain_version in ("TW-domain-2","TW-domain-3","TW-domain-4") or not domain_reserves),"领域账本版本或储备配置无效。")
     m9_reserves=p["resources"].get("m9_reserves",{})
-    check((domain_version=="TW-domain-3" and isinstance(m9_reserves,dict)) or (domain_version!="TW-domain-3" and "m9_reserves" not in p["resources"]),"M9召唤储备仅限明确V3配置。")
+    check((domain_version in ("TW-domain-3","TW-domain-4") and isinstance(m9_reserves,dict)) or (domain_version not in ("TW-domain-3","TW-domain-4") and "m9_reserves" not in p["resources"]),"M9召唤储备仅限明确V3配置。")
+    if domain_version=="TW-domain-4":
+        from domain_gifts import validate_policy
+        try:validate_policy(p["resources"].get("gift_policy"))
+        except ValueError:errors.append("显式赠礼规则无效。")
+    else:check("gift_policy" not in p["resources"],"旧领域不支持赠礼政策。")
     if isinstance(m9_reserves,dict):
         for loc,stock in m9_reserves.items():
             check(loc in locids and isinstance(stock,dict) and all(isinstance(k,str) and k!="tw_merit" and _integer(v) is not None for k,v in stock.items()),"M9储备地点或物资数量无效。")
@@ -607,7 +620,7 @@ def _validate(p):
         else:
             check(rule.get("execution") in ("not_implemented","preference_only","pending") and isinstance(rule.get("text"),str)
                   and "definition" not in rule,"来源描述不能声明为可执行规则。")
-    if isinstance(_map(p["extensions"].get("original")).get("source_document"),dict) and (domain_reserves or m9_reserves or any(isinstance(r,dict) and r.get("kind")=="domain_rule" for r in p["rules"])):
+    if isinstance(_map(p["extensions"].get("original")).get("source_document"),dict) and not requires_event_replay(p) and (domain_reserves or m9_reserves or domain_version=="TW-domain-4" or any(isinstance(r,dict) and r.get("kind")=="domain_rule" for r in p["rules"])):
         errors.append("自然语义提取原档不能自动生成可执行领域奖池或规则。")
     balances=p["resources"].get("balances")
     check(isinstance(balances,list),"货币余额必须列表。")
@@ -718,7 +731,8 @@ def domain_seed(p):
     # machine definitions are strictly checked by domain_ledger at preview
     # and again before the actual root write.
     seed={"schema":version,"owner":"a","attributes":attrs,"balances":balances,"inventory":inventory,"entities":entities,"rules":machine}
-    if version in ("TW-domain-2","TW-domain-3"):seed["reserves"]=deepcopy(cfg.get("domain_reserves",{}))
+    if version in ("TW-domain-2","TW-domain-3","TW-domain-4"):seed["reserves"]=deepcopy(cfg.get("domain_reserves",{}))
+    if version=="TW-domain-4":seed["gift_policy"]=deepcopy(cfg["gift_policy"])
     return seed
 
 
@@ -802,7 +816,7 @@ def _make_manifest(p):
     # generic M9 ledgers are not claims of zero spirit stones or food.
     civ={"cash":dict.fromkeys(actors,0),"inventories":{a:{} for a in actors},"stocks":{},"reserves":{},"regeneration":{},
          "knowledge":{},"recipes":{},"experiments":{},"jobs":{},"relations":{},"groups":{}}
-    if p["resources"].get("domain_version")=="TW-domain-3":civ["reserves"]=deepcopy(p["resources"].get("m9_reserves",{}))
+    if p["resources"].get("domain_version") in ("TW-domain-3","TW-domain-4"):civ["reserves"]=deepcopy(p["resources"].get("m9_reserves",{}))
     for r in p["relationships"]:
         metrics=r.get("metrics")
         if isinstance(metrics,dict) and set(metrics)=={"trust","affinity","interactions"} and all(type(metrics[k]) in (int,float) and math.isfinite(metrics[k]) and 0<=metrics[k]<=1 for k in ("trust","affinity")) and _integer(metrics["interactions"]) is not None:
@@ -883,6 +897,7 @@ def compile(portable):
     """Compile/validate a fresh M9 plan without writing a save.
     Caller MUST retain the exact plan on the server and request confirmation."""
     result=validate(portable);need(result["ok"],"invalid_portable","规范档案尚未通过校验。")
+    need(not requires_event_replay(portable),"requires_runtime_replay","此运行快照含已结算领域凭证，须完整原生事件重演；不能重建根后再次发放。")
     from .archive import verify_embedded
     verify_embedded(portable)
     from .natural_import import verify_natural_archive

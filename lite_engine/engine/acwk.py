@@ -51,6 +51,9 @@ class Kernel:
             elif e['kind']=='actor_spawn':
                 from domain_spawn import apply_m9
                 apply_m9(s,e)
+            elif e['kind']=='domain_gift':
+                from domain_gifts import observe
+                observe(s,e)
             elif e['kind']=='batch':
                 if 'civilization' in e:s['civilization']=e['civilization']
                 s['social'].update(e.get('social',{})); s['world']=e.get('world',s['world']); s['time']=e['time']; s['cognition'].update(e.get('cognition',{})); ids=set(e['consumed']); s['pending']=[p for p in s['pending'] if p['id'] not in ids]
@@ -65,8 +68,11 @@ class Kernel:
                     if r['status']=='accepted' and r['action']['kind']=='say':
                         for target in r['action']['targets']:
                             obs={'id':r['id'],'text':r['action']['text'],'speaker':a}; s['inbox'][target].append(obs); memory.observe(s['memory'][target],obs,e['time'])
+                if e.get('domain_gift_receipts'):
+                    from domain_gifts import observe_responses
+                    observe_responses(s,e)
         from domain_ledger import seed_at,replay
-        if seed_at(root) is not None or any(e.get('kind') in ('domain_tx','actor_spawn') for e in rows):s['domain']=replay(rows)
+        if seed_at(root) is not None or any(e.get('kind') in ('domain_tx','actor_spawn','domain_gift','domain_rule_config') or e.get('domain_gift_receipts') for e in rows):s['domain']=replay(rows)
         return s
     def schedule(self, time, actor, text):
         with self.db:
@@ -86,6 +92,8 @@ class Kernel:
             goals=packet['civilization'].get('goals',[])
             query=' '.join(str(x)[:96] for x in goals)[:1000]
             packet['recall']=memory.recall(s['memory'][a],query,limit=12)
+        from domain_gifts import packet as gift_packet
+        packet.update(gift_packet(s.get('domain'),a,s['world']))
         return packet
     def shock(self,place,resource,amount):
         with self.db:
@@ -118,13 +126,13 @@ class Kernel:
             check(isinstance(replies,list) and len(replies)==len(packets),"invalid batch replies")
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool: replies=list(pool.map(decide,packets))
-        results=[]; cognition={}
+        results=[]; cognition={}; gift_receipts=[]
         for a,r in zip(actors,replies):
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
-            check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS),'invalid action')
+            check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema')=='TW-domain-4'),'invalid action')
             if kind in civ.PRACTICE_FIELDS:check('progression' in s.get('civilization',{}),'practice unavailable in legacy world')
-            if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS,'legacy economic action unavailable in M8 world')
-            check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'}})[kind],'invalid action fields')
+            if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS or kind=='domain_gift_response','legacy economic action unavailable in M8 world')
+            check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'},'domain_gift_response':{'kind','offer','accept'}})[kind],'invalid action fields')
             known={x['id'] for x in s['inbox'][a]}; check(isinstance(r['beliefs'],list),'invalid beliefs')
             for b in r['beliefs']:
                 check(set(b)=={'claim','confidence','evidence'} and isinstance(b['claim'],str) and isinstance(b['confidence'],(float,int)) and math.isfinite(b['confidence']) and 0<=b['confidence']<=1 and isinstance(b['evidence'],list) and b['evidence'] and set(b['evidence'])<=known,'invalid belief evidence')
@@ -134,6 +142,13 @@ class Kernel:
             if kind=='eat': check(action['resource']=='food:'+a,'not actor food')
             if practice.active(s.get('civilization',{}),a) and kind not in ('wait','civ_practice_cancel'):
                 status='conflict';reason='ongoing practice occupies this actor'
+            elif kind=='domain_gift_response':
+                from domain_gifts import answer
+                from domain_ledger import DomainError
+                try:
+                    next_domain,receipt=answer(s['domain'],a,action,t,s['world'],frozen_world)
+                except DomainError as error:status='conflict';reason=str(error)[:200]
+                else:s['domain']=next_domain;gift_receipts.append(receipt)
             elif 'civilization' in s and kind in civ.FIELDS:
                 candidate_civ=deepcopy(s['civilization'])
                 try:
@@ -161,6 +176,7 @@ class Kernel:
             self.db.execute('BEGIN IMMEDIATE'); check(self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]==base,'stale batch')
             event=dict(kind='batch',time=t,consumed=[p['id'] for p in due],observations=due,results=results,cognition=cognition,social=social.settle(s['social'],results,t),world=s['world'],memory_cursors={a:s['memory'][a]['revision'] for a in actors})
             if 'civilization' in s:event['civilization']=s['civilization']
+            if gift_receipts:event['domain_gift_receipts']=gift_receipts
             self.append(event)
         return results
     def verify(self):

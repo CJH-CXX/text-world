@@ -881,7 +881,8 @@
           "enum": [
             "TW-domain-1",
             "TW-domain-2",
-            "TW-domain-3"
+            "TW-domain-3",
+            "TW-domain-4"
           ]
         },
         "domain_reserves": {
@@ -930,6 +931,26 @@
               "maximum": 1000000000
             }
           }
+        },
+        "gift_policy": {
+          "type": "object",
+          "required": [
+            "max_pending",
+            "max_quantity"
+          ],
+          "properties": {
+            "max_pending": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "max_quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -943,7 +964,10 @@
           "if": {
             "properties": {
               "domain_version": {
-                "const": "TW-domain-3"
+                "enum": [
+                  "TW-domain-3",
+                  "TW-domain-4"
+                ]
               }
             },
             "required": [
@@ -959,6 +983,30 @@
             "not": {
               "required": [
                 "m9_reserves"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "domain_version": {
+                "const": "TW-domain-4"
+              }
+            },
+            "required": [
+              "domain_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "gift_policy"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "gift_policy"
               ]
             }
           }
@@ -1264,6 +1312,9 @@
         },
         "original_conversation_archive_receipt": {
           "type": "object"
+        },
+        "runtime_replay": {
+          "$ref": "#/$defs/runtimeReplay"
         }
       },
       "additionalProperties": true,
@@ -1388,6 +1439,61 @@
           }
         }
       },
+      "additionalProperties": false
+    },
+    "runtimeReplay": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "textworld.runtime-replay/1"
+        },
+        "native_chunks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400000
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "native_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "native_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "chain_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "state_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        }
+      },
+      "required": [
+        "schema",
+        "native_chunks",
+        "native_bytes",
+        "native_sha256",
+        "chain_sha256",
+        "snapshot_sha256",
+        "state_sha256",
+        "revision"
+      ],
       "additionalProperties": false
     }
   }

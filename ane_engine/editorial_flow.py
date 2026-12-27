@@ -9,9 +9,9 @@ from collections import Counter
 from statistics import pstdev,median
 
 _TRANSITION={'opening','wait','rest','wake','eat','arrival','move','routine_summary','civ_work','civ_harvest','civ_consume'}
-_CHANGE={'civ_join','civ_leave','civ_dissolve','organization','civ_rule_propose','civ_rule_vote','resource_shock','innovation_result','system_use','domain_receipt','practice_result','actor_spawn'}
+_CHANGE={'civ_join','civ_leave','civ_dissolve','organization','civ_rule_propose','civ_rule_vote','resource_shock','innovation_result','system_use','domain_receipt','practice_result','actor_spawn','domain_gift_response'}
 _EXCHANGE={'say'}
-_PROCESS={'civ_experiment','goal','civ_produce','civ_buy','civ_sell','civ_trade','civ_borrow','give','civ_form','civ_vote'}
+_PROCESS={'civ_experiment','goal','civ_produce','civ_buy','civ_sell','civ_trade','civ_borrow','give','civ_form','civ_vote','domain_gift','domain_rule_configured'}
 _OPEN_CONTEXT={'location','scene','time','own_identity','profile','visible_people','visible_routes','organization'}
 _REF=re.compile(r'^[A-Z][A-Za-z0-9.]{0,80}$')
 

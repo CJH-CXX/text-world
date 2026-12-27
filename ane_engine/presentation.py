@@ -21,7 +21,7 @@ RISKY=('淅沥','雨滴','雨声','雨幕','下起雨','下起雪','雪花','阳
 TRANSITIONS=[
  (r'(?:正式(?:拜入|加入)|拜.{0,6}为师|(?:已|正式|从此)成为.{0,12}弟子|正式收徒)',{'civ_join','org_join','org_create','organization'}),
  (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'progression','domain_receipt'}),
- (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer','domain_receipt'}),
+ (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer','domain_receipt','domain_gift_response'}),
  (r'(?:结为道侣|正式成婚|正式订婚|正式确立恋爱关系|突然爱上|忽然爱上|立刻爱上|从此再无戒备|无条件服从|全都归顺)',{'relationship_change','organization','goal'}),
 ]
 NPC_PRIVATE=re.compile(r'(?:他|她|对方|那人)(?:[^。！？；，\n]{0,7})(?:心想|暗自想到|心中决定|心里想着|内心其实|默默决定)')
@@ -42,7 +42,7 @@ _PORTABLE_RESULT=re.compile(r'(?:(?:成功(?:突破|晋升)|修为(?:暴涨|大�
 _PAST_CUES=re.compile(r'此前|过去|从前|曾经|曾|当时|旧档|原档|旧章|第[0-9一二三四五六七八九十百]+章|之前|原先')
 _NOW_CUES=re.compile(r'这(?:次|回|一轮|一刻)|今日|今天|刚才|此刻|现在|眼下|如今')
 _INTENT_CUES=re.compile(r'(?:打算|计划|准备|希望|想要|想|能够|能否|是否|可能|可以|若要|如果|需要)[^。！？；，\n]{0,8}$')
-_RECEIPT_KINDS={'domain_receipt','practice_result','progression','civ_harvest','civ_buy','civ_produce','civ_work','give','system_claim','system_purchase','resource_transfer','goal'}
+_RECEIPT_KINDS={'domain_receipt','practice_result','progression','civ_harvest','civ_buy','civ_produce','civ_work','give','system_claim','system_purchase','resource_transfer','goal','domain_gift_response'}
 _DOMAIN_LINE=re.compile(r'([^：:；\n「」]+)[：:]\s*(-?\d+(?:\.\d+)?)\s*→\s*(-?\d+(?:\.\d+)?)')
 _CN_NUM=re.compile(r'[零〇一二两三四五六七八九十百千万亿]+')
 _DIGIT={'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9}
@@ -79,7 +79,7 @@ def _unsupported_portable_result(text,facts):
         if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
         # Require an explicit, currently committed source. An old amount,
         # a setting label, or a snapshot may not become a new gain.
-        valid=[f for f in facts if f.get('phase')=='current' and f.get('kind') in _RECEIPT_KINDS and not any(t in str(f.get('text','')) for t in ('未完成','没有达到','未达到','未确认','没有成功','验证失败','没有通过'))]
+        valid=[f for f in facts if f.get('phase')=='current' and f.get('kind') in _RECEIPT_KINDS and (f.get('kind')!='domain_gift_response' or (f.get('settlement') or {}).get('status')=='accepted') and not any(t in str(f.get('text','')) for t in ('未完成','没有达到','未达到','未确认','没有成功','验证失败','没有通过'))]
         match=m.group()
         field=next((x for x in ('贡献点','修为','境界','灵石','功法','法宝','丹药','奖励','资源') if x in match),'')
         if not field and any(x in match for x in ('突破','晋升')):field='境界'
@@ -146,6 +146,114 @@ def _spawn_claim(text,facts,visible_labels):
                 return True
             if any(m.group() in str(f.get('text','')) for f in eligible):continue
             return True
+    return False
+
+# The same ledger records four distinct gift states; an actual independent
+# acceptance is not a return reward or a relationship event.
+_GIFT_PAST=re.compile(r'此前|先前|过去|曾经|曾|当时|旧档|上次|上一回|原先')
+_GIFT_DELIVER=re.compile(r'(?:已经收下|已收下|收下了?|实际取得|实际转交|完成交付|交付完成|赠送成功|赠给了|送出了|已经送出|已经交给|已自主接受赠礼|接受了(?:赠礼|礼物)|收到了?[^。！？；，\n]{0,18}(?:赠礼|礼物)|获得了?[^。！？；，\n]{0,18}(?:赠礼|礼物))')
+_GIFT_REJECT=re.compile(r'(?:已自主拒绝|已经拒绝|拒绝了|明确拒收|已拒收)')
+_GIFT_RESTORE=re.compile(r'(?:已取消待回应赠礼|已取消赠礼|取消了待回应赠礼|撤回了赠礼|已撤回赠礼|物品恢复|库存已恢复|锁定库存恢复|已解绑|取回了锁定物品|退回了原物|返还了原物)')
+_GIFT_RETURN=re.compile(r'(?:返还到账|触发返还|系统返还|返还奖励|获得了?返还|额外奖励|奖励到账|奖励已发放|已发放奖励|倍率返还|倍返还|返还了?|返利)')
+_GIFT_AFFECT=re.compile(r'(?:好感(?:提升|增加|上涨|变高)|产生了好感|有了好感|心生感激|心中感激|因此感激|因此信任|从此信任|终于心动|暗生情愫|因此心头一暖|欣喜若狂|倾心于|自动认主|认主了|承诺效忠|正式入宗|成为.{0,10}亲传弟子|已是.{0,10}亲传弟子|拜.{0,8}为师)')
+_AUTOMATIC_CONFIG=re.compile(r'(?:自动(?:完成|触发|领取|发放|返还|突破|升级|召来|召唤|获得)|已自动|配置完成即(?:获得|领取|触发|赠送))')
+_GIFT_AMOUNT=r'(?:\d+|[零〇一二两三四五六七八九十百千万亿]+)'
+
+def _clause(text,pos,end):
+    a=max([text.rfind(x,0,pos) for x in ('。','！','？','；','\n')])+1
+    e=[text.find(x,end) for x in ('。','！','？','；','\n')]
+    b=min([x for x in e if x>=0]+[len(text)])
+    return text[a:b]
+
+def _gift_amounts_near_label(text,label):
+    if not label:return []
+    q=re.escape(label);n='('+_GIFT_AMOUNT+')'
+    matches=[m[1] for m in re.finditer(q+r'\s*(?:[×xX＊*]\s*)?'+n,text)]
+    matches += [m[1] for m in re.finditer(n+r'\s*(?:份|件|本|枚|个|把|套|张|瓶|颗|袋|单位)\s*(?:的)?'+q,text)]
+    out=[]
+    for x in matches:
+        try:
+            a=Decimal(x) if x.isascii() else _cn_amount(x)
+            if a is not None:out.append(a)
+        except InvalidOperation:pass
+    return out
+
+def _settlement_claim(text,facts,player_name=None):
+    current=[f for f in facts if f.get('phase')=='current']
+    cs=[f for f in current if (f.get('settlement') or {}).get('kind')=='configuration']
+    if cs and all((f.get('settlement') or {}).get('kind')=='configuration' for f in current):
+        # Administrative notices are immutable language-level status, not
+        # plot beats. Pure configuration normally never calls an editor.
+        normalized=lambda t:re.sub(r'\s+','',t).rstrip('。；')
+        allowed={normalized(str(f.get('text',''))) for f in cs}
+        if len(cs)>1:allowed.add(normalized(''.join(str(f.get('text','')) for f in cs)))
+        if normalized(text) not in allowed:return True
+    infos=[(f,f.get('settlement')) for f in facts if isinstance(f.get('settlement'),dict)]
+    trigger=bool(infos) or any(w in text for w in ('赠礼','礼物','返还','返利','规则配置','领域规则','锁定库存'))
+    if not trigger:return False
+    if cs and _AUTOMATIC_CONFIG.search(text):return True
+    if re.search(r'规则(?:已|已经|自动)触发|配置完成即(?:获得|领取|触发|赠送)',text):
+        if cs or not any(f.get('kind')=='domain_receipt' for f in current):return True
+
+    tests=((_GIFT_DELIVER,{'accepted'}),
+           (_GIFT_REJECT,{'rejected'}),
+           (_GIFT_RESTORE,{'cancelled','rejected'}),
+           (_GIFT_RETURN,{'returned'}))
+    for pattern,statuses in tests:
+        for m in pattern.finditer(text):
+            prefix=text[max(0,m.start()-24):m.start()]
+            if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
+            words=_clause(text,m.start(),m.end())
+            if pattern is _GIFT_DELIVER and '邀请' in words and m.group().startswith('收') and not any(t in words for t in ('收下','实际取得','实际转交','已自主接受')):continue
+            if pattern is _GIFT_RETURN and any(t in words for t in ('原物','原库存','锁定物品','锁定库存')) and not any(t in words for t in ('奖励','系统返还','返利','倍返还')):
+                expected={'cancelled','rejected'}
+            else:expected=statuses
+            past=bool(_GIFT_PAST.search(words) and not _NOW_CUES.search(words))
+            valid=[(f,i) for f,i in infos if i.get('status') in expected and f.get('phase')==('past' if past else 'current')]
+            # Existing native accepted give is legitimate, but an invitation
+            # or configuration never substitutes for it.
+            if not valid:
+                if pattern is _GIFT_DELIVER and not past and any(f.get('kind')=='give' and '没有成功' not in f.get('text','') for f in current):continue
+                return True
+            if pattern is _GIFT_RETURN and any(w in words for w in ('自动返还','倍返还','倍率返还','返利倍数')):return True
+            # The receiver decides. A sender cannot write that they
+            # personally accepted their own proposed gift.
+            who='(?:我|你'+('|' + re.escape(player_name) if player_name else '')+')'
+            self_accept=bool(re.search(who+r'(?:已|已经|自主|当场){0,3}(?:接受|收下|取得|拿到)',words))
+            other_accept=bool(re.search(r'(?:对方|收礼者|收件人)(?:已|已经|自主|当场){0,3}(?:接受|收下|取得)',words))
+            if pattern is _GIFT_DELIVER and not past:
+                valid=[(f,i) for f,i in valid if not ((self_accept and i.get('side')=='sender') or (other_accept and i.get('side')=='recipient'))]
+                if not valid:return True
+            self_reject=bool(re.search(who+r'(?:已|已经|自主|当场){0,3}(?:拒绝|拒收)',words))
+            other_reject=bool(re.search(r'(?:对方|收礼者|收件人)(?:已|已经|自主|当场){0,3}(?:拒绝|拒收)',words))
+            if pattern is _GIFT_REJECT and not past:
+                valid=[(f,i) for f,i in valid if not ((self_reject and i.get('side')=='sender') or (other_reject and i.get('side')=='recipient'))]
+                if not valid:return True
+            own_cancel=bool(re.search(who+r'(?:已|已经|当场){0,2}(?:取消|撤回|取回)',words))
+            if pattern is _GIFT_RESTORE and own_cancel and not past and all(i.get('side')=='recipient' for _,i in valid):return True
+
+            for_success=[]
+            for f,i in valid:
+                label=i.get('label');quantity=i.get('quantity')
+                if label and type(quantity)is int:
+                    amounts=_gift_amounts_near_label(words,label)
+                    if amounts and any(a!=Decimal(quantity) for a in amounts):continue
+                    # Exact item label or a general reference to the
+                    # actually recorded gift, never arbitrary new goods.
+                    if pattern is _GIFT_DELIVER and label not in words and not any(x in words for x in ('赠礼','礼物','锁定物品','这件物品','这些东西')):continue
+                if i.get('status')=='returned':
+                    changes=_domain_changes([f])
+                    for l,_b,_a,d in changes:
+                        if d>0 and any(x!=d for x in _gift_amounts_near_label(words,l)):break
+                    else:
+                        for_success.append(i);continue
+                    continue
+                for_success.append(i)
+            if not for_success:return True
+    for m in _GIFT_AFFECT.finditer(text):
+        prefix=text[max(0,m.start()-24):m.start()]
+        if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
+        if not any(f.get('kind') in ('relationship_change','civ_join','org_join') and m.group() in str(f.get('text','')) for f in current):return True
     return False
 
 class PresentationError(ValueError):pass
@@ -312,7 +420,7 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=()):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
     player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
@@ -357,6 +465,7 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
             if portable_context and _unsupported_portable_result(bare,cited_facts):raise PresentationError('portable_unsettled_result')
             if spawn_context and _spawn_claim(bare,cited_facts,spawned_labels):raise PresentationError('spawn_unsettled_decision')
+            if settlement_context and _settlement_claim(bare,cited_facts,player_name):raise PresentationError('unsettled_domain_gift_or_configuration')
             for match in player_stance.finditer(bare):
                 if NEGATION.search(bare[max(0,match.start()-18):match.start()]):continue
                 # A narration editor cannot invent a player stance. Explicit

@@ -1,5 +1,5 @@
 """Local-only JNI entry: player identity is fixed by WGS, never trusted from a UI action."""
-import json,os,re,sqlite3,time,uuid,threading,tempfile
+import json,os,re,sqlite3,time,uuid,threading,copy,tempfile
 from pathlib import Path
 from lite import LiteWorld,DeepSeek,ResponseUsageError
 from performance import FastWorld,VerifiedWorldPool,revision,record,collect,narrative_rows
@@ -14,7 +14,7 @@ import world_shelf as shelf
 import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
 from save_publish import seal_sqlite,publish_new,recover,is_publish_pending
-PENDING={}; INTENTS={}; PLANS={}; PLAYER='device-reader'
+PENDING={}; INTENTS={}; PLANS={}; RULE_CONFIG_PLANS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):return shelf.active_path(root,id)
@@ -215,6 +215,17 @@ def portable_scope(w,include_continuation=True):
   # every UI response. The owner explicitly pages portable_history.
   result['portable_continuation']={k:full[k] for k in ('schema','actor','continuation_revision','through','can_continue_import','checkpoint','source_digest','pending_choices','pending_threads','domain_status','text')}
  return result
+def settlement_notices_for(w,after,through):
+ from ane_engine.settlement_facts import augment_settlement_facts,settlement_notices,CONFIG_KIND
+ if type(after)is not int or type(through)is not int or not 0<=after<=through:return []
+ relevant=False
+ for i in range(after+1,through+1):
+  e=record(w.kernel,i)
+  if e.get('kind') in ('domain_gift','domain_rule_config',CONFIG_KIND) or (e.get('kind')=='batch' and e.get('domain_gift_receipts')) or (e.get('kind')=='domain_tx' and isinstance((e.get('receipt') or {}).get('gift_return'),dict)):
+   relevant=True;break
+ if not relevant:return []
+ facts=collect(w.kernel,mode='actor',actor='a',after=after,through=through)['facts']
+ return settlement_notices(augment_settlement_facts(narrative_rows(w.kernel,after,through),facts,'a',after,through))
 def read(w,id,root,client=None,events=None):
  m=metadata(w);coin=currency(w);panel=visible_panel(w);cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
  # Current, player-visible prices only. This is display metadata, never
@@ -280,7 +291,7 @@ def read(w,id,root,client=None,events=None):
  if continuity:
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -294,6 +305,20 @@ def brief(m):
   seq=list(src.values()) if isinstance(src,dict) else (src if isinstance(src,list) else [])
   return [v for it in seq if (v:=one(it))][:12]
  return {'places':names(raw.get('places')),'people':names(raw.get('people')),'organizations':names(raw.get('organizations')),'history':names(raw.get('history')),'rules':names(raw.get('constraints')),'warnings':names(raw.get('warnings'))}
+def config_token(root,wid,revision,draft,candidate):
+ # Short-lived server-side token binds *exact* author input and verified
+ # candidate. Do not accept replacement commands/candidate from the UI.
+ now=time.monotonic();scope=str(root.resolve())
+ for key,row in list(RULE_CONFIG_PLANS.items()):
+  if row['expires']<=now:RULE_CONFIG_PLANS.pop(key,None)
+ while len(RULE_CONFIG_PLANS)>=64:RULE_CONFIG_PLANS.pop(next(iter(RULE_CONFIG_PLANS)))
+ token=uuid.uuid4().hex
+ RULE_CONFIG_PLANS[token]={'root':scope,'world':wid,'revision':revision,'draft':copy.deepcopy(draft),'candidate':copy.deepcopy(candidate),'digest':candidate['candidate_sha256'],'expires':now+1800,'request':None}
+ return token
+def purge_config_tokens(root,wid):
+ scope=str(root.resolve())
+ for token,row in list(RULE_CONFIG_PLANS.items()):
+  if row['root']==scope and row['world']==wid:RULE_CONFIG_PLANS.pop(token,None)
 def handle(q,events=None):
  import world_delete as deletion
  if q.get('op') in ('world_delete_preview','world_delete_confirm'):
@@ -315,6 +340,7 @@ def _handle(q,events=None):
     if wid==q['id']:INTENTS.pop(token,None)
    for token,row in list(PLANS.items()):
     if row['world']==q['id']:PLANS.pop(token,None)
+   purge_config_tokens(root,q['id'])
   return result
  if op=='portable_preview':
   from portable_runtime import preview
@@ -400,7 +426,9 @@ def _handle(q,events=None):
    editor.confirm(root,id,w,preview['token'],preview['revision'])
   return {'id':id,'title_override':title,'archived':False}
  if op in ('world_archive','world_restore'):
-  return shelf.change(root,q['id'],op[6:],confirmed=q.get('confirmed',False))
+  result=shelf.change(root,q['id'],op[6:],confirmed=q.get('confirmed',False))
+  purge_config_tokens(root,q['id'])
+  return result
  if op=='shelf':
   result=[];archived=[];listing=shelf.statuses(root)
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
@@ -412,7 +440,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm') or not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift') or not q.get('online',False)
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
@@ -429,29 +457,49 @@ def _handle(q,events=None):
    from portable_runtime import export_portable
    return {'id':id,**export_portable(w)}
   if op in ('rule_config_inspect','rule_config_preview','rule_config_confirm'):
-   from rule_config import inspect_sources,preview_rule
-   require(op!='rule_config_confirm','本版本领域规则只支持核对预览，不会写入生效；现有真实规则可正常使用。')
+   from rule_config import inspect_sources,preview_rule,commit_rule
    rev=q.get('revision')
-   require(type(rev)is int and rev==revision(w.kernel),'世界已变化，请刷新后重试')
+   require(type(rev)is int and rev>=1,'无效规则版本')
    if op=='rule_config_inspect':
-    result=inspect_sources(w.kernel,'a',rev)
-    # Author explicitly inspecting finite local arrival supplies. This is
-    # the actual confirmed current M9 place reserve (never another actor's
-    # inventory or a model-created quantity); unavailable/in-transit stays null.
-    if not result.get('errors'):
-     state=w.kernel.state();place=result.get('current_place')
-     loc=state.get('world',{}).get('places',{}).get(place)
-     actual=state.get('civilization',{}).get('reserves',{}).get(place,{}) if isinstance(loc,dict) else {}
-     result['current_place_label']=loc.get('label',place) if isinstance(loc,dict) and not loc.get('portable_unlocated') else None
-     result['arrival_supply_options']=[{'id':k,'label':RESOURCE_LABELS.get(k,k),'available':v}
-       for k,v in sorted(actual.items()) if k!='tw_merit' and type(v)is int and v>0][:256] if result['current_place_label'] else []
+    require(rev==revision(w.kernel),'世界已变化，请刷新后重试')
+    return {'id':id,'revision':rev,**inspect_sources(w.kernel,'a',rev)}
+   if op=='rule_config_preview':
+    require(rev==revision(w.kernel),'世界已变化，请刷新后重试')
+    draft=q.get('draft')
+    require(isinstance(draft,dict) and len(j(draft).encode('utf-8'))<=65536,'规则草案格式或长度不合法')
+    result=preview_rule(w.kernel,'a',rev,draft)
+    if result.get('ready_for_confirmation') is True and result.get('can_commit') is True:
+     candidate=result.get('candidate')
+     require(isinstance(candidate,dict) and isinstance(candidate.get('candidate_sha256'),str) and re.fullmatch('[0-9a-f]{64}',candidate['candidate_sha256']),'没有完整的已验证规则候选')
+     return {'id':id,'revision':rev,**result,'token':config_token(root,id,rev,draft,candidate)}
     return {'id':id,'revision':rev,**result,'can_commit':False}
-
-   draft=q.get('draft')
-   require(isinstance(draft,dict) and len(j(draft).encode('utf-8'))<=65536,'规则草案格式或长度不合法')
-   result=preview_rule(w.kernel,'a',rev,draft)
-   require(result.get('can_commit') is False,'此版本不可提交规则配置')
-   return {'id':id,'revision':rev,**result,'can_commit':False}
+   require(q.get('confirmed') is True,'必须明确确认真实规则设置')
+   token=q.get('token');request=q.get('request')
+   require(isinstance(token,str) and isinstance(request,str) and re.fullmatch('[A-Za-z0-9_.:-]{1,150}',request),'规则确认参数不合法')
+   stored=RULE_CONFIG_PLANS.get(token)
+   require(stored and stored['root']==str(root.resolve()) and stored['world']==id and stored['expires']>time.monotonic(),'此预览已失效，请重新核对')
+   require(stored['revision']==rev and stored['digest']==q.get('candidate_sha256'),'所确认的规则与真实预览不一致')
+   require(stored['request'] is None or stored['request']==request,'此预览已用于另一确认请求，请重新核对')
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   stored['request']=request
+   before=revision(w.kernel);events.phase('settling')
+   receipt=commit_rule(w.kernel,'a',request,rev,stored['draft'],stored['candidate'],confirmed=True)
+   changed=revision(w.kernel)>before
+   if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   return {**read(w,id,root),'rule_config_receipt':receipt,'rule_config_committed':changed,'outcome':'已按真实确认设置规则，未自动执行奖励或行动' if changed else '此规则确认已结算，未重复执行'}
+  if op=='domain_gift':
+   from domain_gifts import execute
+   require(q.get('confirmed') is True,'请明确确认赠礼邀请或取消')
+   rev=q.get('revision');request=q.get('request');operation=q.get('operation')
+   require(type(rev)is int and isinstance(request,str) and operation in ('invite','cancel'),'赠礼参数不合法；玩家不能替NPC回应')
+   kwargs={'target':q.get('target'),'item':q.get('item'),'quantity':q.get('quantity')} if operation=='invite' else {'offer':q.get('offer')}
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   before=revision(w.kernel);events.phase('settling')
+   receipt=execute(w.kernel,'a',request,rev,operation,**kwargs)
+   changed=revision(w.kernel)>before
+   if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   message='库存已按真实规则锁定，等待对方自主回应；尚未转交。' if receipt['status']=='pending' else '已取消该待回应赠礼，锁定库存已恢复。'
+   return {**read(w,id,root),'gift_receipt':receipt,'gift_committed':changed,'outcome':message if changed else '该赠礼请求已结算，未重复执行'}
   if op in ('domain_command','domain_apply'):
    from domain_ledger import apply
    require(q.get('confirmed') is True,'请确认实际已登记的领域规则')

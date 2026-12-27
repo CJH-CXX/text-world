@@ -117,6 +117,18 @@ def preview(root,content,kind='external_json',*,archive=None,provider=None,event
     _send(events,'mapping')
     normalized=P.normalize(parsed)
     if natural is not None:normalized=_add_natural_archive(normalized,natural['archive'])
+    if P.requires_event_replay(normalized):
+        if kind!='external_json' or archive is not None or natural is not None:
+            raise P.PortableError('runtime_replay_mode','带运行事件链的可携带存档请直接使用外部JSON导入，不能合并新原文或重新语义提取。')
+        from portable_runtime_replay import verify_capsule
+        _send(events,'validating');native,obj,state=verify_capsule(root,parsed['document'],cancel=lambda:_cancelled(events))
+        dto={**P._preview_info(normalized,parsed),**initial,'requires_confirmation':True}
+        token=_store(root,{'native_content':native,'native_sha256':obj['sha256'],'portable_replay':True},initial['source_digest'])
+        _send(events,'ready')
+        return {**dto,'token':token,'can_confirm':True,'requires_input':False,'portable_replay':True,
+            'chapter_count':dto['history_counts']['original'],'character_count':len(state['actors']),'actor_count':len(state['actors']),
+            'player':dto['player_name'],'current_scene':dto['current'].get('location'),'revision':obj['revision'],'mode':obj['mode'],
+            'warnings':dto['warnings']+['已逐事件重演校验完整内部因果链；待回应赠礼继续保持锁定，不会自动执行或重复扣发。'],'stages':stages()}
     if archive is not None:
         # Independent, source-verified private original chapter evidence.
         from portable_engine import merge_archive
@@ -157,7 +169,7 @@ def confirm(root,token,*,confirmed=False,mode='ultra',source_digest=None,events=
             _PLANS.pop(token,None)
             if hasattr(events,'phase'):events.phase('world_created',revision=result['revision'],world=result['id'])
             else:_send(events,'world_created')
-            return {**result,'status':'imported','native_backup':True}
+            return {**result,'status':'imported','native_backup':True,'portable_replay':bool(v['plan'].get('portable_replay'))}
         td=tempfile.TemporaryDirectory(prefix='.twportable-import-',dir=root)
         pub=None
         try:
@@ -200,7 +212,7 @@ def history(world,offset=0,limit=20):
     if p is None:raise P.PortableError('not_portable','该世界没有外部历史档案。')
     return P.history_page(p,offset,limit)
 
-def export_portable(world):
+def _legacy_export_portable(world):
     """Exchange protocol: reflect actual current domain balances and state.
     For lossless post-import M9 event replay use the native backup mode instead.
     """
@@ -208,11 +220,6 @@ def export_portable(world):
     if p is None:raise P.PortableError('not_portable','该世界尚无独立领域交换档案；请导出原生备份。')
     records=world.kernel.records();state=world.kernel.verify();d=replay_domain(records)
     initial=P.initial_revision(p)
-    if any(e.get('kind')=='actor_spawn' for e in records[initial:]):
-        # The exchange projection cannot represent an already-executed one-shot
-        # arrival and its independent subsequent state without resetting the
-        # registered rule. Require the lossless native backup instead.
-        raise P.PortableError('requires_native_backup','已实结算人物到达，交换快照无法完整保存新人物与一次性规则凭证。请使用原生存档备份。')
     # A pristine migrated world round-trips its original canonical facts exactly,
     # including the original evidence binding. Do not alter it gratuitously.
     if len(records)==initial:
@@ -227,6 +234,7 @@ def export_portable(world):
                 val=d[target].get(item['id'])
                 if item['owner']=='a' and val and type(val.get('amount'))is int:
                     item['quantity']=val['amount'];item['quantity_state']='known'
+                    if target=='inventory' and type(item.get('reserved_quantity'))is int:item['reserved_quantity']=min(item['reserved_quantity'],val['amount'])
         for name in list(p['player']['attributes']):
             key=name if P.IDENT.fullmatch(name) else P._id('attr',name)
             if key in d['attributes']:p['player']['attributes'][name]=copy.deepcopy(d['attributes'][key]['value'])
@@ -268,3 +276,8 @@ def export_portable(world):
     content=P.canonical(p)
     if not P.validate(p)['ok']:raise P.PortableError('export_validation','当前交换档案字段未通过校验。')
     return {'content':content,'filename':'textworld-portable.json','bytes':len(content.encode('utf-8')),'title':p['metadata'].get('title'),'revision':len(records)}
+
+
+def export_portable(world):
+    from portable_runtime_replay import build_capsule_export
+    return build_capsule_export(world)
