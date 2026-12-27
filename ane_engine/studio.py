@@ -12,6 +12,7 @@ from .style_quality import check_style
 from .actor_views import spawn_enabled,visible_actor_labels,display_dynamic_fact
 from .settlement_facts import augment_settlement_facts,CONFIG_KIND
 from .organization_facts import include_membership
+from .disciple_facts import include_discipleship
 
 class ProviderError(RuntimeError):pass
 class InsufficientMaterial(ValueError):pass
@@ -223,6 +224,7 @@ class Studio(Repository):
             source=bundle['source_hash'];scope='actor:'+lens if lens else 'god'
             visible_facts=augment_settlement_facts(rows,bundle['facts']+_subjective_facts(rows,lens,after,bound,st.psychology,labels),lens,after,bound)
             visible_facts=include_membership(kernel,rows,visible_facts,lens,after,bound)
+            visible_facts=include_discipleship(kernel,rows,visible_facts,lens,after,bound)
             picks=_select(visible_facts,st)
             if dynamic:picks=[display_dynamic_fact(f,labels,lens) for f in picks]
             if not picks:continue

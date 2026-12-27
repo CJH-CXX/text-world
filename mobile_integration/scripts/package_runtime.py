@@ -19,7 +19,7 @@ filezip(assets/'stdlib.zip',pairs,False)
 lite=Path(os.environ.get('LITE_ENGINE',str(root.parent/'lite_engine')))
 from public_files import GAME
 def src(n):
- if n in ('save_publish.py','portable_runtime_replay.py','actor_projection.py','portable_runtime.py','portable_projection.py','world_delete.py','world_shelf.py','world_editor.py','mobile.py','mobile_episode.py','billing.py','world_advisor.py','world_backup.py'):return root/'assets'/n
+ if n in ('advisor_rule.py','save_publish.py','portable_runtime_replay.py','actor_projection.py','portable_runtime.py','portable_projection.py','world_delete.py','world_shelf.py','world_editor.py','mobile.py','mobile_episode.py','billing.py','world_advisor.py','world_backup.py'):return root/'assets'/n
  if n.startswith('notices/'):return root/n
  if n.startswith(('genesis_system/','ane_engine/','portable_engine/','rule_config/')):return lite.parent/n
  return lite/n

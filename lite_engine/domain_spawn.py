@@ -23,7 +23,7 @@ def _profile(p):
     social.initial(p)
 def validate_rule(seed,r):
     d=_d();tr=r['trigger']
-    d.need(seed['schema'] in (VERSION,'TW-domain-4') and r['once'] is True and set(tr)=={'kind','profile','place','initial_inventory'},'summon must be explicitly single-use registered V3 rule')
+    d.need(seed['schema'] in (VERSION,'TW-domain-4','TW-domain-5') and r['once'] is True and set(tr)=={'kind','profile','place','initial_inventory'},'summon must be explicitly single-use registered V3 rule')
     _profile(tr['profile']);d.need(d.key(tr['place']),'summon place must be registered ID')
     inv=tr['initial_inventory'];d.need(isinstance(inv,dict) and len(inv)<=24 and all(isinstance(k,str) and 1<=len(k)<=60 and k!='tw_merit' and type(n)is int and 0<n<=1000 for k,n in inv.items()),'summon inventory must be finite ordinary stock')
     from domain_rules_v2 import _schematic_effects

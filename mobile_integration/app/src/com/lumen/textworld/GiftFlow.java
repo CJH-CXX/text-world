@@ -34,7 +34,7 @@ final class GiftFlow {
         if(a.busy||a.isFinishing()||a.isDestroyed()||a.view==null)return;
         JSONObject domain=a.view.optJSONObject("domain");
         if(domain==null||!"a".equals(domain.optString("owner"))){a.toast("当前没有已确认的本人领域账本。");return;}
-        if(!"TW-domain-4".equals(domain.optString("schema"))){RuleConfigSheet.openPolicy(a);return;}
+        if(!DiscipleProtocol.giftEnabled(domain.optString("schema"))){RuleConfigSheet.openPolicy(a);return;}
         GiftFlow flow=new GiftFlow(a,applied);
         try{flow.view=new GiftProtocol.View(a.view,a.current);flow.overview();}
         catch(RuntimeException invalid){a.problem("当前赠礼状态尚未完整核验，请重新读取世界。\n"+safe(invalid.getMessage()));}

@@ -217,15 +217,18 @@ def portable_scope(w,include_continuation=True):
  return result
 def settlement_notices_for(w,after,through):
  from ane_engine.settlement_facts import augment_settlement_facts,settlement_notices,CONFIG_KIND
+ from ane_engine.disciple_facts import include_discipleship
  if type(after)is not int or type(through)is not int or not 0<=after<=through:return []
  relevant=False
  for i in range(after+1,through+1):
   e=record(w.kernel,i)
-  if e.get('kind') in ('domain_gift','domain_rule_config',CONFIG_KIND) or (e.get('kind')=='batch' and e.get('domain_gift_receipts')) or (e.get('kind')=='domain_tx' and isinstance((e.get('receipt') or {}).get('gift_return'),dict)):
+  if e.get('kind') in ('domain_gift','domain_disciple','domain_rule_config',CONFIG_KIND) or (e.get('kind')=='batch' and (e.get('domain_gift_receipts') or e.get('domain_disciple_receipts'))) or (e.get('kind')=='domain_tx' and any(isinstance((e.get('receipt') or {}).get(key),dict) for key in ('gift_return','disciple_reward','feedback','training'))):
    relevant=True;break
  if not relevant:return []
  facts=collect(w.kernel,mode='actor',actor='a',after=after,through=through)['facts']
- return settlement_notices(augment_settlement_facts(narrative_rows(w.kernel,after,through),facts,'a',after,through))
+ rows=narrative_rows(w.kernel,after,through)
+ facts=include_discipleship(w.kernel,rows,augment_settlement_facts(rows,facts,'a',after,through),'a',after,through)
+ return settlement_notices(facts)
 def read(w,id,root,client=None,events=None):
  m=metadata(w);coin=currency(w);panel=visible_panel(w);cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
  # Current, player-visible prices only. This is display metadata, never
@@ -449,7 +452,13 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','practice_goal_preview') or not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','domain_disciple','practice_goal_preview') or not q.get('online',False)
+ # Advisor rule proposals default offline; ordinary advisor calls still use their existing stream protocol.
+ if op=='advisor_rule_preview':
+  require(type(q.get('allow_model',False)) is bool,'模型解析授权必须明确')
+  # Keep the actual M9 world offline. Only a separately authorized, lazy
+  # meter may service one text segmentation request; no NPC or advisor calls.
+  offline=True
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
@@ -465,6 +474,24 @@ def _handle(q,events=None):
   if op=='portable_export':
    from portable_runtime import export_portable
    return {'id':id,**export_portable(w)}
+  if op=='advisor_rule_preview':
+   from advisor_rule import propose as propose_author_rule
+   rev=q.get('revision');require(type(rev)is int and rev>=1,'无效规则版本')
+   require(rev==revision(w.kernel),'世界已变化，请刷新后重试')
+   # A designated user request, not a tool callable by the model. Existing
+   # rule_config_confirm is the ONLY real transaction route.
+   def segment_once(instruction,packet,limit):
+    return Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events)(instruction,packet,limit)
+   provider=segment_once if q.get('allow_model') is True and q.get('online') is True else None
+   result=propose_author_rule(w.kernel,'a',rev,q.get('text'),allow_model=q.get('allow_model',False) is True,
+                  provider=provider,cancel=events.cancelled)
+   if result.get('ready_for_confirmation') is True and result.get('can_commit') is True:
+    candidate=result.get('candidate');draft=result.get('draft')
+    require(isinstance(draft,dict) and isinstance(candidate,dict) and isinstance(candidate.get('candidate_sha256'),str) and re.fullmatch('[0-9a-f]{64}',candidate['candidate_sha256']),'没有完整的已验证规则候选')
+    if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+    require(rev==revision(w.kernel),'世界已变化，请重新核对规则')
+    result['token']=config_token(root,id,rev,draft,candidate)
+   return {'id':id,'revision':rev,**result,'usage':totals(root)}
   if op in ('rule_config_inspect','rule_config_preview','rule_config_confirm'):
    from rule_config import inspect_sources,preview_rule,commit_rule
    rev=q.get('revision')
@@ -496,6 +523,19 @@ def _handle(q,events=None):
    changed=revision(w.kernel)>before
    if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
    return {**read(w,id,root),'rule_config_receipt':receipt,'rule_config_committed':changed,'outcome':'已按真实确认设置规则，未自动执行奖励或行动' if changed else '此规则确认已结算，未重复执行'}
+  if op=='domain_disciple':
+   from domain_disciples import execute
+   require(q.get('confirmed') is True,'请明确确认收徒邀请或取消')
+   rev=q.get('revision');request=q.get('request');operation=q.get('operation')
+   require(type(rev)is int and isinstance(request,str) and operation in ('invite','cancel'),'只能邀请或取消，不能替人物接受')
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   before=revision(w.kernel);events.phase('settling')
+   kwargs={'target':q.get('target')} if operation=='invite' else {'offer':q.get('offer')}
+   receipt=execute(w.kernel,'a',request,rev,operation,**kwargs)
+   changed=revision(w.kernel)>before
+   if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   outcome='已提出实际收徒邀请，对方尚未作出决定。' if receipt['status']=='pending' else '已取消待回应收徒邀请。'
+   return {**read(w,id,root),'disciple_receipt':receipt,'disciple_committed':changed,'outcome':outcome if changed else '此请求已结算，未重复执行'}
   if op=='domain_gift':
    from domain_gifts import execute
    require(q.get('confirmed') is True,'请明确确认赠礼邀请或取消')

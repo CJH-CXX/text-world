@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -31,6 +31,8 @@ from test_v030_mobile_spawn import source
 Path(sys.argv[1]).write_text(json.dumps(source(),ensure_ascii=False),'utf-8')
 QASPAWN
 python -B tests/make_v032_goal_device_assets.py .. "$D/instrument-assets"
+python -B tests/make_v033_advisor_device_asset.py .. "$D/instrument-assets"
+python -B tests/make_v033_disciple_device_assets.py .. "$D/instrument-assets"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/instrument-assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
@@ -64,10 +66,11 @@ grep -q "com.lumen.textworld.qafixture.documents" evidence/qa-provider-companion
 grep -q "stopped=false" evidence/qa-provider-companion-package.txt
 
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
+V033_RC=0
 if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.3.2.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.3.3.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
@@ -92,6 +95,23 @@ for flag in preview_no_debit paid_resume_without_repeat science_actual_skill new
 done
 
 
+
+# Independent actual UI/JNI groups preserve exact failure status and run others.
+v033_run(){
+ local klass="$1" name="$2";shift 2
+ "${A[@]}" shell am force-stop com.lumen.textworld.next
+ set +e
+ "${A[@]}" shell am instrument -w -r -e disposable_emulator true "com.lumen.textworld.next.keystoretest/com.lumen.textworld.$klass" | tee "$D/$name.txt"
+ local rc=${PIPESTATUS[0]}
+ set -e
+ cp "$D/$name.txt" "evidence/$name.txt"
+ if [[ "$rc" != 0 ]] || ! grep -q 'INSTRUMENTATION_CODE: -1' "$D/$name.txt";then V033_RC=1;fi
+ for flag in "$@";do
+  if ! grep -q "$flag=true" "$D/$name.txt";then echo "Missing real device marker: $flag";V033_RC=1;fi
+ done
+}
+v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
+v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
 else echo "Focused real URI controls; previous Keystore/JNI/creation tests remain separate evidence.";fi
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is
 # not automatable. The test APK fixture Activity is not a production picker.
@@ -104,7 +124,7 @@ cp "$D/real-grant.txt" evidence/qa-provider-actual-result.txt
 "${A[@]}" logcat -d -s TWQAActivityResult:I TWQAImportIO:I TWQAPick:I TWQADoc:I ActivityTaskManager:I AndroidRuntime:E '*:S' > evidence/qa-provider-actual-result-log.txt
 "${A[@]}" shell dumpsys activity activities > evidence/qa-provider-actual-result-activity.txt
 
-SAF_RC=0
+SAF_RC=$V033_RC
 if [[ "$grant_rc" != 0 ]] || ! grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt";then SAF_RC=1;fi
 actual_picker(){
  local source="$1" filename="$2" kind="$3" title="$4" rev="$5"

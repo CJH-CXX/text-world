@@ -30,7 +30,7 @@ def _check_conserved(prior,out,item):
     _d().need(_total(prior,item)==_total(out,item),'domain gift not conserved')
 def prepare(s,rows,cmd):
     """Pure invitation/cancel transaction; actor fixed by trusted owner binding."""
-    d=_d();d.need(s['schema']==VERSION and isinstance(cmd,dict) and d.key(cmd.get('request_id')) and cmd.get('actor')==s['owner'],'invalid gift owner/version')
+    d=_d();d.need(s['schema'] in (VERSION,'TW-domain-5') and isinstance(cmd,dict) and d.key(cmd.get('request_id')) and cmd.get('actor')==s['owner'],'invalid gift owner/version')
     actor=cmd['actor'];op=cmd.get('operation');t=_time(rows);w=_world_at(rows)
     out=deepcopy(s)
     if op=='invite':
@@ -57,7 +57,7 @@ def prepare(s,rows,cmd):
 
 def answer(s,actor,x,time,live_world,frozen_world):
     """Pure batch-local response for the actual recipient actor only."""
-    d=_d();d.need(s['schema']==VERSION and set(x)=={'kind','offer','accept'} and x['kind']==ACTION and d.key(x['offer']) and type(x['accept'])is bool,'invalid gift response')
+    d=_d();d.need(s['schema'] in (VERSION,'TW-domain-5') and set(x)=={'kind','offer','accept'} and x['kind']==ACTION and d.key(x['offer']) and type(x['accept'])is bool,'invalid gift response')
     out=deepcopy(s);g=out['gifts'].get(x['offer'])
     d.need(g and g['status']=='pending' and g['target']==actor and actor!=s['owner'],'gift not addressed to responding actor')
     d.need(_same(frozen_world,g['sender'],actor) and _same(live_world,g['sender'],actor),'gift response requires actual same scene')
@@ -103,7 +103,7 @@ def observe(state,event):
 def packet(s,a,w):
     # No owner wallet, other pending gifts, private recipient assets, or raw
     # portable archive is visible to the wrong actor.
-    if not isinstance(s,dict) or s.get('schema')!=VERSION:return {}
+    if not isinstance(s,dict) or s.get('schema') not in (VERSION,'TW-domain-5'):return {}
     incoming=[]
     for g in s['gifts'].values():
         if g['status']=='pending' and g['target']==a and _same(w,g['sender'],a):
@@ -122,13 +122,13 @@ def replay_command(kernel,cmd,expected_revision):
     d=_d()
     with kernel.db:
         kernel.db.execute('BEGIN IMMEDIATE');kernel.verify();rows=kernel.records();s=d.replay(rows)
-        d.need(s is not None and s['schema']==VERSION and cmd.get('actor')==s['owner'],'domain gifts unavailable/other owner')
-        d.need(not any(r['request_id']==cmd.get('request_id') for r in s.get('config_receipts',[])+s['receipts']),'request ID already used for other domain transaction')
+        d.need(s is not None and s['schema'] in (VERSION,'TW-domain-5') and cmd.get('actor')==s['owner'],'domain gifts unavailable/other owner')
+        d.need(not any(r['request_id']==cmd.get('request_id') for r in s.get('config_receipts',[])+s['receipts']+[(r.get('command') or {}) for r in s.get('disciple_receipts',[]) if r.get('command')]),'request ID already used for other domain transaction')
         prior=next((r for r in s['gift_receipts'] if (r.get('command') or {}).get('request_id')==cmd.get('request_id')),None)
         if prior:d.need(prior['command']==cmd,'request ID reused');return deepcopy(prior)
         d.need(expected_revision==len(rows),'stale gift revision')
         out,r=prepare(s,rows,cmd)
-        kernel.append({'kind':EVENT,'version':VERSION,'time':_time(rows),'command':deepcopy(cmd),'previous':d.digest(s),'next':d.digest(out),'receipt':r})
+        kernel.append({'kind':EVENT,'version':s['schema'],'time':_time(rows),'command':deepcopy(cmd),'previous':d.digest(s),'next':d.digest(out),'receipt':r})
         kernel.verify()
         return deepcopy(r)
 

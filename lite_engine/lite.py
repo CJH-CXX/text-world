@@ -24,7 +24,7 @@ MODEL = 'deepseek-flash'
 COMMON = {'wait':{'kind'}, 'say':{'kind','targets','text'}, 'rest':{'kind'}, 'wake':{'kind'}, 'goal':{'kind','goal'}}
 LEGACY = {'eat':{'kind','resource'}, 'take':{'kind','resource'}}
 def fields(p):
-    return {**COMMON, **({'domain_gift_response':{'kind','offer','accept'}} if p.get('gift_inbox') else {}), **({'move': world.FIELDS['move'], **{k:v for k,v in civilization.FIELDS.items() if k not in civilization.PRACTICE_FIELDS or p['civilization'].get('practice_version')}} if 'civilization' in p else {**world.FIELDS,**LEGACY})}
+    return {**COMMON, **({'domain_disciple_response':{'kind','offer','accept'}} if p.get('disciple_inbox') else {}), **({'domain_gift_response':{'kind','offer','accept'}} if p.get('gift_inbox') else {}), **({'move': world.FIELDS['move'], **{k:v for k,v in civilization.FIELDS.items() if k not in civilization.PRACTICE_FIELDS or p['civilization'].get('practice_version')}} if 'civilization' in p else {**world.FIELDS,**LEGACY})}
 
 def _owned_evidence(p):
     """Only observation episodes actually in the actor-local supplied packet.
@@ -52,6 +52,7 @@ def _model_packet(p):
     if p.get('civilization',{}).get('practice_version'):
         packet['practice_guidance']='修习只可选本人的当前可用课程。开始时消耗材料，结束时才按规则结算；不可自行宣称能力提升，勿把目标、教学、实际修习混为一谈。'
     if p.get('gift_inbox'):packet['gift_guidance']='可以接受或拒绝真实收到的邀请。自行判断，不代表好感、效忠或师徒关系，不替其他人的决定。'
+    if p.get('disciple_inbox'):packet['disciple_guidance']='由你本人判断是否接受师徒邀请，可以拒绝；接受不等于效忠、永久关系、情感或奖励，不替玩家作决定。'
     return packet
 
 def validate(p, reply):
@@ -64,6 +65,7 @@ def validate(p, reply):
         if not isinstance(a['text'],str) or not a['text'].strip() or len(a['text'])>2000 or not isinstance(a['targets'],list) or not a['targets'] or not all(isinstance(t,str) and t in (p.get('world') or {}).get('nearby',[]) and t!=p['actor'] for t in a['targets']):
             raise ValueError('recipient is not in private local perception')
     if a['kind']=='domain_gift_response' and (type(a.get('accept')) is not bool or not any(g['id']==a.get('offer') for g in p.get('gift_inbox',[]))):raise ValueError('no addressed gift')
+    if a['kind']=='domain_disciple_response' and (type(a.get('accept')) is not bool or not any(g['id']==a.get('offer') for g in p.get('disciple_inbox',[]))):raise ValueError('no addressed disciple invitation')
     if not isinstance(b,list): raise ValueError('invalid beliefs')
     known=set(_owned_evidence(p))
     for x in b:
@@ -457,7 +459,7 @@ class LiteWorld:
                 # regardless of distance from or existence of the human-controlled character.
                 def route(p):
                     c=p['cognition'];w=p.get('world') or {};history=p.get('history') or []
-                    stimulated=bool(p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                    stimulated=bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
                     urgent=max((p.get('civilization') or {}).get('drives',{}).values(),default=0)>=.8
                     periodic=(len(history)%8==0)
                     return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic or (routine and self.important_for_continuation(p,player)))
@@ -473,7 +475,7 @@ class LiteWorld:
     def important_for_continuation(p,player):
         c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
         if c.get('sleeping') or w.get('busy'):return False
-        return bool(player in w.get('nearby',[]) or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
+        return bool(player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
                     any(isinstance(g,dict) and not g.get('done') for g in c.get('goals',[])) or
                     max(v.get('drives',{}).values(),default=0)>=.8)
     def step(self,player=None,action=None,expected_revision=None,*,routine=False):

@@ -11,7 +11,7 @@ final class RuleConfigProtocol {
     static final String SCHEMA="textworld.domain-rule-candidate/1";
     static final long LIMIT=1_000_000_000_000L;
     static final Set<String> KINDS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
-        "exchange","draw","direct_gift","training","cultivation_feedback","summon","gift_policy")));
+        "exchange","draw","direct_gift","training","cultivation_feedback","summon","gift_policy","discipleship_policy","disciple_accepted")));
     private RuleConfigProtocol(){}
     static JSONObject copy(JSONObject o){try{return new JSONObject(o.toString());}catch(org.json.JSONException e){throw invalid("规则结构不可读。");}}
     static void set(JSONObject o,String key,Object value){try{if(value!=null)o.put(key,value);}catch(org.json.JSONException e){throw invalid("规则字段格式无效。");}}
@@ -63,6 +63,8 @@ final class RuleConfigProtocol {
             case "cultivation_feedback":return "真实修习结果返还";
             case "summon":return "独立人物一次性到达";
             case "gift_policy":return "独立赠礼许可";
+            case "discipleship_policy":return "真实自主收徒许可";
+            case "disciple_accepted":return "真实接受后一次奖励";
             default:return "尚未支持的规则";
         }
     }
@@ -155,6 +157,7 @@ final class RuleConfigProtocol {
         final String currentPlace,currentPlaceLabel,domainSchema;
         final GiftPolicy policy;
         final Integer pendingGiftCount;
+        final DiscipleProtocol.Options discipleship;
         final Map<String,Asset> assets;
         final Map<String,Source> sources;
         final List<String> kinds;
@@ -167,9 +170,9 @@ final class RuleConfigProtocol {
             if(integer(response.opt("revision"),1,Integer.MAX_VALUE,"世界进度")!=rev)throw invalid("世界已经变化，请重新读取规则。");
             this.world=world;this.revision=rev;
             domainSchema=required(response.opt("domain_schema"),24,"领域版本");
-            if(!domainSchema.matches("TW-domain-[1234]"))throw invalid("该领域版本尚未支持。");
+            if(!domainSchema.matches("TW-domain-[12345]"))throw invalid("该领域版本尚未支持。");
             JSONObject rawPolicy=response.optJSONObject("gift_policy");
-            if("TW-domain-4".equals(domainSchema)){
+            if(DiscipleProtocol.giftEnabled(domainSchema)){
                 if(rawPolicy==null)throw invalid("已启用赠礼的领域缺少实际授权政策。");
                 policy=new GiftPolicy(rawPolicy);
                 pendingGiftCount=(int)integer(response.opt("pending_gift_count"),0,policy.maxPending,"实际待回应赠礼数量");
@@ -195,6 +198,16 @@ final class RuleConfigProtocol {
             for(int i=0;i<kindRows.length();i++){
                 JSONObject row=kindRows.optJSONObject(i);if(row==null)continue;String k=row.optString("id");
                 if(KINDS.contains(k)&&!allowed.contains(k))allowed.add(k);
+            }
+            JSONObject options=response.optJSONObject("discipleship_options");
+            discipleship=options==null?null:new DiscipleProtocol.Options(options,domainSchema);
+            if(DiscipleProtocol.enabled(domainSchema)&&discipleship==null)throw invalid("缺少实际V5收徒许可前置资料。");
+            JSONArray newKinds=array(response,"new_kinds",8,false);
+            for(int i=0;i<newKinds.length();i++){
+                JSONObject item=newKinds.optJSONObject(i);String k=item==null?"":item.optString("id");
+                String expected=DiscipleProtocol.enabled(domainSchema)?"disciple_accepted":"discipleship_policy";
+                if(discipleship==null||!expected.equals(k)||allowed.contains(k))throw invalid("新领域机制与实际版本不一致。");
+                allowed.add(k);
             }
             kinds=Collections.unmodifiableList(allowed);
             currentPlace=optional(response.opt("current_place"),100);
@@ -230,6 +243,8 @@ final class RuleConfigProtocol {
         }
         List<Option> relationOptions(Option entity){
             if(entity==null||entity.raw==null)return Collections.emptyList();
+            if(DiscipleProtocol.enabled(domainSchema))
+                return Collections.singletonList(new Option("registered_disciple","须实际自主接受并有有效绑定（仅登记未来规则）",null,null));
             LinkedHashMap<String,Option> choices=new LinkedHashMap<>();
             for(Option item:attributes(entity.raw.optJSONObject("attributes"),"text",true,true))choices.put(item.id,item);
             JSONArray verified=array(entity.raw,"author_confirmed_relationships",32,false);
@@ -325,7 +340,7 @@ final class RuleConfigProtocol {
         JSONObject input=draft.optJSONObject("fields"),trigger=rule.optJSONObject("trigger");
         if(input==null||trigger==null)throw invalid("请选择明确的规则表单。");
         String kind=draft.optString("kind");
-        if(bool(rule,"once")!="summon".equals(kind))throw invalid("候选规则次数与已选机制不符。");
+        if(bool(rule,"once")!=Arrays.asList("summon","disciple_accepted").contains(kind))throw invalid("候选规则次数与已选机制不符。");
         validateEffects(rule.optJSONArray("effects"),input.optJSONArray("costs"),input.optJSONArray("rewards"),inspect);
         if("draw".equals(kind)){
             JSONArray entered=input.optJSONArray("prizes"),returned=trigger.optJSONArray("prizes");
@@ -390,6 +405,7 @@ final class RuleConfigProtocol {
     }
     static final class Preview {
         final GiftPolicy giftPolicy;
+        final DiscipleProtocol.Policy disciplePolicy;
         final String token,digest,ruleId,title,kind,operation,sourceId,sourceDigest,fromSchema,toSchema;
         final JSONObject candidate,rule;
         final boolean ready,canCommit;
@@ -427,7 +443,7 @@ final class RuleConfigProtocol {
             token=optional(response.opt("token"),240);
             if(!ready){
                 if(canCommit||response.optJSONObject("candidate")!=null||token!=null)throw invalid("未完整的规则候选不能携带提交凭证。");
-                candidate=rule=null;giftPolicy=null;digest=ruleId=title=kind=operation=sourceId=sourceDigest=fromSchema=toSchema=null;return;
+                candidate=rule=null;giftPolicy=null;disciplePolicy=null;digest=ruleId=title=kind=operation=sourceId=sourceDigest=fromSchema=toSchema=null;return;
             }
             JSONObject c=response.optJSONObject("candidate");
             if(c==null||!SCHEMA.equals(c.optString("schema"))||!bool(c,"requires_author_confirmation")||
@@ -437,19 +453,27 @@ final class RuleConfigProtocol {
             digest=c.optString("candidate_sha256");if(!hash(digest)||(!canCommit&&token!=null)||(canCommit&&!token(token)))
                 throw invalid("缺少绑定本次预览的真实确认凭证。");
             operation=c.optString("operation");fromSchema=c.optString("base_schema");toSchema=c.optString("target_schema");
-            if(!Arrays.asList("add","replace_unexecuted","enable_gifts","amend_gift_policy").contains(operation)||
+            if(!Arrays.asList("add","replace_unexecuted","enable_gifts","amend_gift_policy","enable_discipleship").contains(operation)||
                !operation.equals(draft.optString("operation","add"))||!fromSchema.equals(inspect.domainSchema)||
-               !fromSchema.matches("TW-domain-[1234]")||!toSchema.matches("TW-domain-[234]")||
+               !fromSchema.matches("TW-domain-[12345]")||!toSchema.matches("TW-domain-[2345]")||
                toSchema.charAt(toSchema.length()-1)<fromSchema.charAt(fromSchema.length()-1))
                 throw invalid("候选机制或领域版本与实际输入不一致。");
             sourceId=optional(c.opt("source_id"),100);sourceDigest=optional(c.opt("source_digest"),64);
             String selected=optional(draft.opt("source_id"),100);
             if(!Objects.equals(sourceId,selected)||(sourceId!=null&&(!inspect.sources.containsKey(sourceId)||!hash(sourceDigest)))||
                 (sourceId==null&&sourceDigest!=null))throw invalid("候选原始来源已变化。");
+            if("discipleship_policy".equals(draft.optString("kind"))){
+                DiscipleProtocol.verifyPolicyCandidate(draft,c,inspect);
+                disciplePolicy=new DiscipleProtocol.Policy(c.optJSONObject("discipleship_policy"));
+                giftPolicy=new GiftPolicy(c.optJSONObject("gift_policy"));
+                kind="discipleship_policy";ruleId="discipleship_policy";title="开启真实自主收徒许可";
+                rule=null;candidate=copy(c);return;
+            }
+            disciplePolicy=null;
             boolean isPolicy="gift_policy".equals(draft.optString("kind"));
             if(isPolicy){
                 String expected=inspect.policy==null?"enable_gifts":"amend_gift_policy";
-                if(!inspect.kinds.contains("gift_policy")||!expected.equals(operation)||!"TW-domain-4".equals(toSchema)||
+                if(!inspect.kinds.contains("gift_policy")||!expected.equals(operation)||!(DiscipleProtocol.enabled(fromSchema)?DiscipleProtocol.VERSION:"TW-domain-4").equals(toSchema)||
                     !c.has("rule")||!c.isNull("rule")||array(c,"funding_transfers",24,true).length()!=0||array(c,"reserves",256,true).length()!=0||
                     (draft.optJSONArray("funding")!=null&&draft.optJSONArray("funding").length()!=0))
                     throw invalid("赠礼许可不能发放奖励、创建人物或扣除资产。");
@@ -508,7 +532,7 @@ final class RuleConfigProtocol {
             throw invalid("没有该世界新登记规则的实际状态。");
         if(p.giftPolicy!=null){
             GiftPolicy actualPolicy=new GiftPolicy(domain.optJSONObject("gift_policy"));
-            boolean fresh="enable_gifts".equals(p.operation);
+            boolean fresh="enable_gifts".equals(p.operation)||"enable_discipleship".equals(p.operation);
             if(!p.giftPolicy.equalsPolicy(actualPolicy)||changes.length()!=0||
                (fresh?!r.has("previous_rule_sha256")||!r.isNull("previous_rule_sha256"):!hash(r.optString("previous_rule_sha256"))))
                 throw invalid("未能核对实际赠礼许可或无资产变更的回执。");
@@ -523,11 +547,22 @@ final class RuleConfigProtocol {
             if(inspect.pendingGiftCount!=null&&domain.has("pending_gift_count")&&
                     integer(domain.opt("pending_gift_count"),0,p.giftPolicy.maxPending,"真实待回应总量")!=inspect.pendingGiftCount)
                 throw invalid("调整赠礼许可不应改变实际邀约数量。");
-            // The UI never calls invite automatically after policy changes.
+            if(p.disciplePolicy!=null){
+                if(!p.disciplePolicy.samePolicy(new DiscipleProtocol.Policy(domain.optJSONObject("discipleship_policy")))||
+                   array(domain,"disciple_offers",128,true).length()!=0||array(domain,"disciple_receipts",128,true).length()!=0||
+                   domain.optJSONObject("disciple_bindings")==null||domain.optJSONObject("disciple_bindings").length()!=0)
+                    throw invalid("收徒许可登记不能凭空增加成员或已接受关系。");
+            }else if(DiscipleProtocol.enabled(p.fromSchema)&&
+                (inspect.discipleship==null||!inspect.discipleship.current.samePolicy(new DiscipleProtocol.Policy(domain.optJSONObject("discipleship_policy")))))
+                throw invalid("调整赠礼不能覆盖实际收徒许可。");
+            // No invitation runs automatically after policy changes.
             return r;
         }
         if(inspect.policy!=null&&!inspect.policy.equalsPolicy(new GiftPolicy(domain.optJSONObject("gift_policy"))))
             throw invalid("普通规则登记不能意外改变赠礼许可。");
+        if(DiscipleProtocol.enabled(p.fromSchema)&&(inspect.discipleship==null||
+            !inspect.discipleship.current.samePolicy(new DiscipleProtocol.Policy(domain.optJSONObject("discipleship_policy")))))
+            throw invalid("普通规则登记不能意外改变真实收徒许可。");
         JSONArray actual=array(domain,"rules",2048,true);boolean found=false;
         for(int i=0;i<actual.length();i++){JSONObject x=actual.optJSONObject(i);if(x!=null&&p.ruleId.equals(x.optString("id"))&&p.kind.equals(x.optString("trigger"))){found=true;break;}}
         if(!found)throw invalid("尚未核验规则在新世界进度下已登记。");

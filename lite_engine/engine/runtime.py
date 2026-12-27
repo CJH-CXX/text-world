@@ -16,6 +16,9 @@ class RuleAgent:
         c=p['cognition']; a=p['actor']; w=p['world'] or {}
         if w.get('busy') or p.get('civilization',{}).get('practice_session'): x={'kind':'wait'}
         elif c['sleeping']: x={'kind':'wake'} if c['fatigue']<=.16 else {'kind':'wait'}
+        elif p.get('disciple_inbox'):
+            # Explicitly refuse by conservative offline policy; no invented consent.
+            x={'kind':'domain_disciple_response','offer':p['disciple_inbox'][0]['id'],'accept':False}
         elif p.get('gift_inbox'):
             # Conservative autonomous refusal under local rules. No implicit loyalty.
             x={'kind':'domain_gift_response','offer':p['gift_inbox'][0]['id'],'accept':False}

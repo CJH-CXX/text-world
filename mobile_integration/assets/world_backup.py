@@ -319,6 +319,9 @@ def _replay(path, backup):
             elif kind=='domain_rule_config':
                 from rule_config.commit import replay_command
                 replay_command(k,event['command'],rec['seq']-1)
+            elif kind=='domain_disciple':
+                from domain_disciples import replay_command
+                replay_command(k,event['command'],rec['seq']-1)
             elif kind=='domain_gift':
                 from domain_gifts import replay_command
                 replay_command(k,event['command'],rec['seq']-1)

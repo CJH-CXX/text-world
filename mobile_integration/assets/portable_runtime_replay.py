@@ -18,12 +18,13 @@ def snapshot(world):
     from portable_runtime import _legacy_export_portable,portable_state
     p=json.loads(_legacy_export_portable(world)['content']);rows=world.kernel.records();state=world.kernel.verify();d=state.get('domain')
     orig=portable_state(world);initial=P.initial_revision(orig)
-    advanced=bool(len(rows)>initial and d and (d['schema'] in ('TW-domain-2','TW-domain-3','TW-domain-4') or d.get('receipts') or d.get('config_receipts') or d.get('gift_receipts')))
+    advanced=bool(len(rows)>initial and d and (d['schema'] in ('TW-domain-2','TW-domain-3','TW-domain-4','TW-domain-5') or d.get('receipts') or d.get('config_receipts') or d.get('gift_receipts')))
     if not advanced:return p,rows,state,False
     p['resources']['domain_version']=d['schema'];p['resources']['domain_reserves']=copy.deepcopy(d.get('reserves',{}))
-    if d['schema']=='TW-domain-4':p['resources']['gift_policy']=copy.deepcopy(d['gift_policy'])
+    if d['schema']=='TW-domain-5':p['resources']['discipleship_policy']=copy.deepcopy(d['discipleship_policy'])
+    if d['schema'] in ('TW-domain-4','TW-domain-5'):p['resources']['gift_policy']=copy.deepcopy(d['gift_policy'])
     known_place={x['id'] for x in p['locations']}
-    if d['schema'] in ('TW-domain-3','TW-domain-4'):
+    if d['schema'] in ('TW-domain-3','TW-domain-4','TW-domain-5'):
         p['resources']['m9_reserves']={loc:{k:n for k,n in stock.items() if k!='tw_merit'} for loc,stock in state['civilization'].get('reserves',{}).items() if loc in known_place and not state['world']['places'][loc].get('portable_unlocated')}
     p['rules']=[r for r in p['rules'] if r.get('kind')!='domain_rule']+[
         {'kind':'domain_rule','text':r['title'],'source_path':'/extensions/runtime_checkpoint/domain_rules/'+str(i),'execution':'author_configured','definition':copy.deepcopy(r)} for i,r in enumerate(d['rules'])]
@@ -38,6 +39,7 @@ def snapshot(world):
     place=p['current_state']['location_id'];p['current_state']['scene_actor_ids']=['a']+[x['id'] for x in p['characters'] if place is not None and x['location_id']==place and x['id'] not in state['world'].get('busy',{})]
     rt=p['extensions']['runtime_checkpoint'];rt.update(requires_event_replay=True,configuration_history=copy.deepcopy(d.get('config_receipts',[])),
         gift_receipts=copy.deepcopy(d.get('gift_receipts',[])),gifts=copy.deepcopy(d.get('gifts',{})),gift_accounts=copy.deepcopy(d.get('gift_accounts',{})),gift_counter=d.get('gift_counter',0),
+        **({'discipleship_policy':copy.deepcopy(d['discipleship_policy']),'disciple_offers':copy.deepcopy(d['disciple_offers']),'disciple_bindings':copy.deepcopy(d['disciple_bindings']),'disciple_receipts':copy.deepcopy(d['disciple_receipts']),'disciple_counter':d['disciple_counter']} if d['schema']=='TW-domain-5' else {}),
         domain_rules=copy.deepcopy(d['rules']),actual_actor_arrivals=[e['receipt']['spawned'] for e in rows if e.get('kind')=='actor_spawn'],domain_state_sha256=P.digest(d),
         note='必须逐事件重演内部原生链以恢复配置、暂定礼物和已结算凭证；历史原文不是新事件，不会重新发放。')
     if not P.validate(p)['ok']:raise P.PortableError('export_validation','当前先进领域交换快照字段未通过校验。')

@@ -34,11 +34,15 @@ final class RuleConfigSheet {
     private Inspect inspect;
     private DraftForm form;
     private boolean busy=false;
-    private boolean policyOnly=false;
+    private boolean policyOnly=false,discipleOnly=false;
 
     static void openPolicy(MainActivity a){
         if(a.busy||a.isDestroyed()||a.isFinishing()||a.view==null||!world(a.current))return;
         RuleConfigSheet sheet=new RuleConfigSheet(a);sheet.policyOnly=true;sheet.read();
+    }
+    static void openDisciplePolicy(MainActivity a){
+        if(a.busy||a.isDestroyed()||a.isFinishing()||a.view==null||!world(a.current))return;
+        RuleConfigSheet sheet=new RuleConfigSheet(a);sheet.discipleOnly=true;sheet.read();
     }
     static void open(MainActivity a){
         if(a.busy||a.isDestroyed()||a.isFinishing()||a.view==null||!world(a.current))return;
@@ -57,11 +61,22 @@ final class RuleConfigSheet {
             if(!panel.visible()||!current())return;
             try{
                 inspect=new Inspect(r,world,revision);panel.close();
-                if(policyOnly&&inspect.kinds.contains("gift_policy")){form=new DraftForm(null,null,"gift_policy");form.open();}
+                if(discipleOnly){
+                    if(inspect.discipleship!=null&&inspect.discipleship.canPropose&&inspect.kinds.contains("discipleship_policy")){
+                        form=new DraftForm(null,null,"discipleship_policy");form.open();
+                    }else discipleBlocked();
+                }else if(policyOnly&&inspect.kinds.contains("gift_policy")){form=new DraftForm(null,null,"gift_policy");form.open();}
                 else sources();
             }
             catch(RuntimeException bad){showFailure(panel,bad.getMessage(),false);}
         },reason->{if(panel.visible())showFailure(panel,reason,false);});
+    }
+    private void discipleBlocked(){
+        Panel p=new Panel("尚不能开启真实收徒","当前实际组织、资格或旧规则需要核对");
+        if(inspect.discipleship==null)p.warn("尚未提供实际收徒资格资料；不会推断境界、组织或亲传人数。");
+        else if(inspect.discipleship.current!=null)p.note("真实收徒许可已启用；不会重新设置来清空既有绑定或邀约。");
+        else for(String problem:inspect.discipleship.problems())p.warn(problem);
+        p.note("旧存档、旧原文和已结算记录保持。");p.secondary("关闭",p::close);p.open();
     }
     private String safe(String s){
         if(s==null||s.trim().isEmpty()||s.length()>1000||s.contains("Traceback")||s.contains("/workspace/")||s.contains("Bearer "))
@@ -129,14 +144,20 @@ final class RuleConfigSheet {
         if(source!=null)p.note(source.description);
         if(replacement!=null)p.note("替换未曾结算的规则："+replacement.label+"。历史已使用规则不会被覆盖。");
         for(String kind:inspect.kinds){
-            String hint=kind.equals("gift_policy")?"明确开启或调整邀请上限；不扣库存、不替独立人物接受。":
+            if("discipleship_policy".equals(kind)&&replacement!=null)continue;
+            String hint=kind.equals("discipleship_policy")?"仅明确实际组织、最低数值资格与两项上限，不招募或发奖励。":
+                kind.equals("disciple_accepted")?"仅独立人物真实接受且绑定有效后，按有限储备领取一次奖励。":
+                kind.equals("gift_policy")?"明确开启或调整邀请上限；不扣库存、不替独立人物接受。":
                 kind.equals("summon")?"明确一次到达、费用及真实供给；来者自主选择。":
                 kind.equals("draw")?"设置确定整数权重及有限已有奖池。":
                 kind.equals("training")?"明确独立人物、数值单位、时间与上限。":
                 kind.equals("cultivation_feedback")?"只按已完成的真实修习凭证返还。":
                 kind.equals("direct_gift")?"只在真实赠礼且已被接受后按明示规则返还。":"明确货币、兑换物资与真实储备。";
             if(source!=null&&source.hints.contains(kind))hint+="（原文可能涉及此机制，仍需你选择）";
-            p.row(kindLabel(kind),hint,()->{p.close();form=new DraftForm(source,replacement,kind);form.open();});
+            p.row(kindLabel(kind),hint,()->{p.close();
+                if("discipleship_policy".equals(kind)&&(inspect.discipleship==null||!inspect.discipleship.canPropose)){discipleBlocked();return;}
+                form=new DraftForm(source,replacement,kind);form.open();
+            });
         }
         p.secondary("返回",()->{p.close();sources();});p.open();
     }
@@ -161,12 +182,29 @@ final class RuleConfigSheet {
             p.note("此候选尚未满足明确规则或有限来源。已有资料及输入不会被覆盖。");
             for(String t:pv.problems)p.warn(t);
             if(pv.problems.isEmpty())p.warn("还没有完整、可验证的候选。");
-        }else{
+        }else describeCandidate(p,pv,f.authorNote==null?null:f.authorNote.value());
+        for(String note:pv.notes)p.note(note);
+        if(pv.ready&&pv.canCommit){
+            p.button(pv.disciplePolicy!=null?"确认收徒许可":pv.giftPolicy!=null?"确认赠礼许可":"确认登记规则",()->{p.close();commit(pv);});
+            p.secondary("继续编辑",()->{p.close();f.reopen();});
+        }else p.button("返回完善",()->{p.close();f.reopen();});
+        p.secondary("关闭",p::close);p.open();
+    }
+    private void describeCandidate(Panel p,Preview pv,String authorNote){
             p.heading(pv.title);p.note(kindLabel(pv.kind));
             Source source=inspect.sources.get(pv.sourceId);
             if(source!=null){p.heading("原始出处");p.note(source.description);}
-            else if(f.authorNote!=null)p.note("作者明确补充："+f.authorNote.value());
-            if(pv.giftPolicy!=null){
+            else if(authorNote!=null&&!authorNote.isEmpty())p.note("作者明确补充："+authorNote);
+            if(pv.disciplePolicy!=null){
+                DiscipleProtocol.Policy d=pv.disciplePolicy;DiscipleProtocol.Options o=inspect.discipleship;
+                DiscipleProtocol.Qualification q=o.qualifications.get(d.qualificationId());
+                p.heading("真实收徒许可");p.note("实际组织："+o.groupLabel(d.group));
+                p.note("待回应最多 "+d.maxPending+" 份；最大真实绑定 "+d.maxDisciples+" 人。");
+                p.note("最低明确资格："+q.label+" ≥ "+d.minimum+"；当前 "+q.current.toPlainString()+"。");
+                if(!q.meets(d.minimum))p.warn("当前实际资格尚未达标，登记后仍不能发邀约。");
+                p.note((o.requiresGift?"本次明确赠礼许可":"原有赠礼许可保持")+"：待回应 "+pv.giftPolicy.maxPending+" 份，单次 "+pv.giftPolicy.maxQuantity+" 件。");
+                p.note("旧原文亲传称谓与历史统计原样保留，不迁为新绑定。只登记许可，不扣资产、不自动邀请/接受、招募或领赏。");
+            }else if(pv.giftPolicy!=null){
                 p.heading("赠礼许可上限");
                 p.note("同时待回应："+pv.giftPolicy.maxPending+" 份；单次赠礼："+pv.giftPolicy.maxQuantity+" 份。");
                 if(inspect.pendingGiftCount!=null)p.note("目前有 "+inspect.pendingGiftCount+" 份实际待回应邀约。");
@@ -182,12 +220,33 @@ final class RuleConfigSheet {
             }else p.note("本次登记没有额外储备转入；规则触发时仍单独结算。");
             p.note("登记本身不意味着奖励已发放、人物已到达、修为已增长或任何人已经同意。");
             if(!pv.canCommit)p.warn(pv.blocker==null?"当前版本只支持规则校验预览，不能正式登记。":pv.blocker);
-        }
-        for(String note:pv.notes)p.note(note);
-        if(pv.ready&&pv.canCommit){
-            p.button(pv.giftPolicy!=null?"确认赠礼许可":"确认登记规则",()->{p.close();commit(pv);});
-            p.secondary("继续编辑",()->{p.close();f.reopen();});
-        }else p.button("返回完善",()->{p.close();f.reopen();});
+    }
+    /** The proposal token already binds the exact original draft on the
+     * backend. Never submit the translated display-only form. */
+    static void openProposal(MainActivity a,AdvisorRuleProtocol.Proposal proposal,java.util.function.Supplier<String> currentRaw,Runnable back){
+        if(a.busy||a.isFinishing()||a.isDestroyed()||a.view==null||proposal==null||!"advisor".equals(a.page))return;
+        RuleConfigSheet sheet=new RuleConfigSheet(a);
+        try{
+            Preview pv=proposal.handoff(sheet.world,sheet.revision,currentRaw.get());
+            sheet.inspect=proposal.inspect;
+            sheet.proposalSheet(proposal,pv,currentRaw,back);
+        }catch(RuntimeException invalid){a.toast("原话或当前世界已变化，未提交规则。");back.run();}
+    }
+    private void proposalSheet(AdvisorRuleProtocol.Proposal proposal,Preview pv,java.util.function.Supplier<String> currentRaw,Runnable back){
+        Panel p=new Panel("确认登记作者规则","核对实际出处、有限成本及规则参数");
+        p.note("此次只登记你明确提出的规则。不会立即兑换、抽取、接受赠礼、发放奖励或创建人物。");
+        p.heading("完整作者原话");
+        TextView original=a.text(proposal.raw,14,a.TEXT);original.setTextIsSelectable(true);a.margin(p.body,original,4,8);
+        p.note(proposal.methodLabel());
+        describeCandidate(p,pv,null);
+        for(String n:pv.notes)p.note(n);
+        p.button("确认登记规则",()->{
+            if(!current()||!proposal.current(world,revision,currentRaw.get())||!pv.ready||!pv.canCommit){
+                p.close();a.toast("原话、世界或实际候选已变化，请重新核对。");back.run();return;
+            }
+            p.close();commit(pv);
+        });
+        p.secondary("返回原话（保留全部输入）",()->{p.close();back.run();});
         p.secondary("关闭",p::close);p.open();
     }
     private void showRule(Panel p,Preview pv){
@@ -231,8 +290,13 @@ final class RuleConfigSheet {
         }else if("cultivation_feedback".equals(pv.kind)){
             p.note(optionLabel(inspect.entities,trigger.optString("actor"))+" · "+optionLabel(inspect.registered,trigger.optString("training_rule"))+" · "+optionLabel(inspect.groups,trigger.optString("group")));
             p.note("返还至 "+attrLabel(inspect.ownerAttrs,trigger.optString("owner_attribute"))+" · 按已结算同单位修习记录 × "+trigger.optLong("multiplier")+" · 上限 "+trigger.optLong("cap")+" "+trigger.optString("unit"));
+        }else if("disciple_accepted".equals(pv.kind)){
+            String target=trigger.optString("target"),name=optionLabel(inspect.entities,target);
+            try{name=new DiscipleProtocol.View(a.view,world).person(target);}catch(RuntimeException ignored){}
+            p.note("独立人物："+name+"；实际组织："+inspect.discipleship.groupLabel(trigger.optString("group"))+"。");
+            p.note("只在本人实际接受且真实绑定仍有效后另行结算一次；待回应、拒绝或历史称谓不产生奖励。");
         }else if("direct_gift".equals(pv.kind)){
-            p.note("实际持有物品："+optionLabel(inspect.held,trigger.optString("item"))+"；目标："+optionLabel(inspect.entities,trigger.optString("target"))+"。仅受赠者真实接受后核对凭证。");
+            p.note("实际持有物品："+optionLabel(inspect.giftItemOptions(),trigger.optString("item"))+"；目标："+optionLabel(inspect.entities,trigger.optString("target"))+"。仅受赠者真实接受后核对凭证。");
         }
         JSONArray conditions=pv.rule.optJSONArray("conditions");
         if(conditions!=null&&conditions.length()>0){
@@ -261,6 +325,7 @@ final class RuleConfigSheet {
     private void commit(Preview pv){
         if(busy||!current()||!pv.ready||!pv.canCommit||!token(pv.token)||!hash(pv.digest))return;
         final String request=UUID.randomUUID().toString().replace("-","");
+        final JSONObject prior=copy(a.view);
         Panel p=new Panel("正在登记","按已核验候选写入真实记录");
         p.note("不自动执行这条规则，不提前发放奖励，不自动创建人物。");
         p.dialog.setCancelable(false);p.dialog.setCanceledOnTouchOutside(false);p.button("正在核对回执…",null);p.open();
@@ -270,7 +335,11 @@ final class RuleConfigSheet {
             busy=false;if(!p.visible())return;
             try{
                 confirmed(r,inspect,pv,request);
-                p.close();a.toast(pv.giftPolicy==null?"规则已登记，尚未触发。":"赠礼许可已登记，尚未发出任何新的邀约。");
+                if(pv.disciplePolicy!=null)DiscipleProtocol.migration(prior,r,pv);
+                else if(DiscipleProtocol.enabled(pv.fromSchema))
+                    DiscipleProtocol.unchangedDisciple(prior.optJSONObject("domain"),r.optJSONObject("domain"));
+                p.close();a.toast(pv.disciplePolicy!=null?"真实收徒许可已登记，尚未邀请或建立亲传关系。":
+                    pv.giftPolicy==null?"规则已登记，尚未触发。":"赠礼许可已登记，尚未发出任何新的邀约。");
                 a.open(world);
             }catch(RuntimeException invalid){p.dialog.setCancelable(true);showFailure(p,invalid.getMessage(),true);}
         },reason->{busy=false;if(p.visible()){p.dialog.setCancelable(true);showFailure(p,reason,true);}});
@@ -504,6 +573,34 @@ final class RuleConfigSheet {
             panel=new Panel("完善"+kindLabel(kind),source!=null?"根据原文明示字段核对":"明确作者规则与实际有限来源");
             if(source!=null)panel.note(source.description);
             if(replacement!=null)panel.warn("仅替换尚未使用的规则；已发生结算不能删除。");
+            if("discipleship_policy".equals(kind)){
+                title=null;
+                authorNote=new TextField(panel.body,source==null?"作者明确许可（必填）":"作者补充说明（可选）","明确实际收徒许可及授权来源",240,false,false);
+                DiscipleProtocol.Options o=inspect.discipleship;
+                panel.note("只开启真实自主收徒许可。旧原文称谓、历史人数及真实礼物回执不会改写或成为新绑定。");
+                for(String why:o.problems())panel.warn(why);
+                choice("group","实际已成立的本人创立组织",()->o.groupOptions(false));
+                num("max_pending","同时待回应收徒上限（1–32）",32);
+                num("max_disciples","最大实际亲传人数（1–64）",64);
+                SelectField qualification=new SelectField(panel.body,"已知本人数字资格或实际课程",o::qualificationOptions);
+                TextField minimum=new TextField(panel.body,"明确最低资格（正整数）","不要把文字境界换成数字",13,true,false);
+                fields.put("qualification",()->{
+                    Option chosen=qualification.choice();if(chosen==null)return null;
+                    DiscipleProtocol.Qualification q=o.qualifications.get(chosen.id);if(q==null)return null;
+                    Long n=minimum.number("knowledge".equals(q.kind)?1000:LIMIT);
+                    return n==null?null:obj("kind",q.kind,"key",q.key,"minimum",n);
+                });
+                if(o.requiresGift){
+                    panel.note("旧领域版本须由你另行明确赠礼两项上限；不采用默认值。");
+                    TextField pending=new TextField(panel.body,"同时待回应赠礼上限（1–32）","请输入明确整数",2,true,false);
+                    TextField qty=new TextField(panel.body,"单次赠礼数量上限（1–1000）","请输入明确整数",4,true,false);
+                    fields.put("gift_policy",()->{
+                        Long a=pending.number(32),b=qty.number(1000);return a==null||b==null?null:obj("max_pending",a,"max_quantity",b);
+                    });
+                }else panel.note("已有真实赠礼设置和锁定库存全部保持，不在收徒许可中改动。");
+                panel.note("实际最低资格可高于当前数值，但未达标时不能向独立人物发邀请。所有人物保留自主决定。");
+                panel.button("校验收徒许可预览",()->preview(this));panel.secondary("取消配置",()->{panel.close();sources();});return;
+            }
             if("gift_policy".equals(kind)){
                 title=null;
                 authorNote=new TextField(panel.body,source==null?"作者明确许可（必填）":"作者补充说明（可选）","明确本次允许的赠礼范围",240,false,false);
@@ -525,7 +622,7 @@ final class RuleConfigSheet {
                 costs=new AmountRows(panel.body,"每次费用",12,()->inspect.assetOptions(true,false),false,false);
                 fields.put("costs",()->nonempty(costs.collect()));
             }
-            if(Arrays.asList("exchange","direct_gift").contains(kind)){
+            if(Arrays.asList("exchange","direct_gift","disciple_accepted").contains(kind)){
                 rewards=new AmountRows(panel.body,"登记奖励",12,()->inspect.assetOptions(false,false),false,false);
                 fields.put("rewards",()->nonempty(rewards.collect()));
             }
@@ -546,6 +643,11 @@ final class RuleConfigSheet {
             if("draw".equals(kind)){
                 prizes=new PrizeRows(panel.body);fields.put("prizes",()->nonempty(prizes.collect()));
             }else if("direct_gift".equals(kind))gift();
+            else if("disciple_accepted".equals(kind)){
+                choice("target","实际可知同门或已绑定人物",()->discipleRewardTargets());
+                choice("group","已开启收徒许可的实际组织",()->inspect.discipleship.groupOptions(true));
+                panel.note("规则仅登记：须该独立人物实际接受且仍有有效绑定，凭证产生后才能另行领取一次。");
+            }
             else if("training".equals(kind))training();
             else if("cultivation_feedback".equals(kind))feedback();
             else if("summon".equals(kind))summon();
@@ -564,11 +666,22 @@ final class RuleConfigSheet {
             Option current=actor.choice();
             return current==null?Collections.emptyList():direct?inspect.relationOptions(current):inspect.attributes(current.raw.optJSONObject("attributes"),type,true,false);
         }
+        List<Option> discipleRewardTargets(){
+            try{
+                DiscipleProtocol.View v=new DiscipleProtocol.View(a.view,world);
+                LinkedHashMap<String,String> names=new LinkedHashMap<>(v.targets);
+                for(DiscipleProtocol.Binding b:v.bindings.values())if("active".equals(b.state)&&v.names.containsKey(b.target))names.put(b.target,v.names.get(b.target));
+                Map<String,Integer> counts=new HashMap<>();for(String n:names.values())counts.put(n,counts.getOrDefault(n,0)+1);
+                List<Option> result=new ArrayList<>();
+                for(Map.Entry<String,String> e:names.entrySet())if(counts.get(e.getValue())==1)result.add(new Option(e.getKey(),e.getValue(),null,null));
+                return result;
+            }catch(RuntimeException invalid){return Collections.emptyList();}
+        }
         void gift(){
             choice("item",inspect.policy==null?"玩家实际持有的世界物品":"真实领域物资或玩家实际持有的世界物品",inspect::giftItemOptions);
             if(inspect.policy==null)panel.note("领域物资赠礼需要先明确开启独立赠礼许可；没有已开启许可时不借同名物资编造凭证。");
             SelectField target=new SelectField(panel.body,"真实收礼人物",inspect::actorOptions);fields.put("target",target::value);
-            SelectField relation=new SelectField(panel.body,"已公开确认的直属关系",()->attrs(target,"text",true));
+            SelectField relation=new SelectField(panel.body,DiscipleProtocol.enabled(inspect.domainSchema)?"未来只凭实际接受的有效师徒关系":"已公开确认的直属关系",()->attrs(target,"text",true));
             target.changed=relation::clear;fields.put("direct_attribute",relation::value);
             panel.note("只有真实受赠者自主接受的赠礼凭证才会触发。不给玩家代替其他人物同意的按钮。");
         }
@@ -591,7 +704,7 @@ final class RuleConfigSheet {
             word("unit","相同确认单位",80);
             SelectField relation=new SelectField(panel.body,"公开确认的直属关系",()->attrs(actor,"text",true));
             actor.changed=relation::clear;fields.put("direct_attribute",relation::value);
-            choice("group","实际共同组织",()->inspect.groups);
+            choice("group","实际共同组织",()->DiscipleProtocol.enabled(inspect.domainSchema)?inspect.discipleship.groupOptions(true):inspect.groups);
             num("multiplier","明确整数返还倍率（1–100）",100);num("cap","返还上限",LIMIT);
             panel.note("需要真实同单位修习、共同组织身份以及已结算凭证；不会从人数或称谓推断。");
         }
@@ -648,8 +761,8 @@ final class RuleConfigSheet {
             return lines(v,empty.isChecked());
         }
         JSONObject collect(){
-            boolean policy="gift_policy".equals(kind);
-            JSONObject draft=obj("operation",policy?(inspect.policy==null?"enable_gifts":"amend_gift_policy"):(replacement==null?"add":"replace_unexecuted"),"kind",kind);
+            boolean disciples="discipleship_policy".equals(kind),policy=disciples||"gift_policy".equals(kind);
+            JSONObject draft=obj("operation",disciples?"enable_discipleship":policy?(inspect.policy==null?"enable_gifts":"amend_gift_policy"):(replacement==null?"add":"replace_unexecuted"),"kind",kind);
             if(replacement!=null&&!policy)set(draft,"id",replacement.id);
             if(source!=null)set(draft,"source_id",source.id);
             String name=title==null?null:title.value(),note=authorNote.value();
