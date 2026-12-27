@@ -11,27 +11,28 @@ def picked(test,why,steps=20):
 def coords(n):
  x,y,X,Y=map(int,re.findall(r'\d+',n.get('bounds')));sh('input','tap',str((x+X)//2),str((y+Y)//2))
 def select_doc(prefix):
+ # Real Android 30 UI shows a focusable, non-clickable item_root under RecyclerView.
+ # Do not climb to the entire screen when the row itself has no clickable flag.
+ tree=state();view=next((n for n in tree.iter('node') if saf(n) and n.get('content-desc')=='List view'),None)
+ if view is not None:coords(view);time.sleep(.8)
  for attempt in range(4):
   tree=state();matches=[n for n in tree.iter('node') if saf(n) and n.get('text','').startswith(prefix)]
   if not matches:
    if any(n.get('package')=='com.lumen.textworld.next' and n.get('text')=='剧情互动' for n in tree.iter('node')):return
    time.sleep(1);continue
-  node=matches[0];parents={kid:par for par in tree.iter('node') for kid in par}
-  candidate=node
-  # DocumentsUI often makes only the row/card clickable; choose its own document
-  # row, never the grid or a different file.
-  while candidate not in (None,tree) and candidate.get('clickable')!='true':
-   parent=parents.get(candidate)
-   if parent is None or not saf(parent):break
-   candidate=parent
-  coords(candidate if candidate is not None else node);time.sleep(1)
+  if len(matches)!=1:raise AssertionError('Ambiguous synthetic backup filename')
+  node=matches[0];parents={kid:par for par in tree.iter('node') for kid in par};candidate=node
+  while candidate is not None and not candidate.get('resource-id','').endswith(':id/item_root'):
+   candidate=parents.get(candidate)
+  if candidate is None or not saf(candidate) or candidate.get('enabled')!='true':
+   raise AssertionError('Exact DocumentsUI item_root missing')
+  print('Selecting actual synthetic document item_root',candidate.get('bounds'),flush=True)
+  coords(candidate);time.sleep(1)
   after=state()
   if any(n.get('package')=='com.lumen.textworld.next' and n.get('text')=='剧情互动' for n in after.iter('node')):return
   confirm=next((n for n in after.iter('node') if saf(n) and n.get('text','').strip().lower() in ('open','打开','開啟','select','选择','選取') and n.get('enabled')=='true'),None)
   if confirm is not None:coords(confirm);time.sleep(1)
- # Subsequent find reports real failure. Preserve the exact XML for diagnostics.
  snap('07-picker-followup')
-
 def exact(v):
  return picked(lambda n:n.get('text')==v,'Missing '+v)
 def scroll_top():

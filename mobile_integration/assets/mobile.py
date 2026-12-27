@@ -86,7 +86,7 @@ def read(w,id,root,client=None):
      output=st.render(w.kernel,id,PLAYER,'a',after=after)
      with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,total,cfgkey,j(output)))
   else:
-   seq=episodes.last_batch(w.kernel) or 1
+   seq=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    ep=episodes.load(st,id,w.kernel,seq)
   if episodes.ok(ep):
    output={**output,'text':ep['text'],'passage_id':ep.get('passage_id','')}
@@ -96,7 +96,7 @@ def read(w,id,root,client=None):
   text=fallback if fallback else m['opening']['text']
  else:text=output['text']
  source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
- if episodes.ok(ep):source='已确认的小说开篇' if total==1 else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
+ if episodes.ok(ep):source='已确认的小说开篇' if after==total and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
  return {**book(w,id),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -121,7 +121,7 @@ def handle(q):
  if op=='catalog':return catalogue()
  if op=='randomize':
   from genesis_system import randomize
-  return randomize(q['config'],fields=q.get('fields',['all']),source=q.get('source',''),overwrite=True)
+  return randomize(q['config'],fields=q.get('fields',['all']),source=q.get('source',''),seed=q.get('seed'),overwrite=True)
  if op=='usage':return totals(root)
  if op=='episode_settings':return episodes.settings(root,PLAYER)
  if op=='set_episode_settings':return episodes.settings(root,PLAYER,q['settings'])
@@ -144,16 +144,17 @@ def handle(q):
   opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash')) if q.get('online') is True and q.get('write_opening') is True else None
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
   id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
-  try:initialize(w,m,confirmed=True)
+  try:init=initialize(w,m,confirmed=True)
   finally:w.close()
   os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token'])
   if opening_client is not None:
    # Creation already committed. Failure to render does not conceal the created save.
    try:
     with closing(FastWorld(root/(id+'.sqlite'),offline=True,pool=WORLD_POOL)) as live, closing(Studio(root/'reader.db')) as st:
-     episodes.episode(st,live,id,PLAYER,1,opening_client)
+     require(episodes.initial_revision(live.kernel)==init['revision'],'初始化游标不匹配')
+     episodes.episode(st,live,id,PLAYER,init['revision'],opening_client)
    except Exception:pass
-  return {'id':id}
+  return {'id':id,'initial_revision':init['revision']}
  if op=='shelf':
   result=[]
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
@@ -186,7 +187,7 @@ def handle(q):
   if op=='literary':
    require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
    current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
-   target=episodes.last_batch(w.kernel) or 1
+   target=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    with closing(Studio(root/'reader.db')) as st:
     r=episodes.episode(st,w,id,PLAYER,target,client,force=True)
    view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}

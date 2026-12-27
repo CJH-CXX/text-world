@@ -45,9 +45,24 @@ def last_batch(kernel):
  for n in range(revision(kernel),1,-1):
   if record(kernel,n).get('kind')=='batch':return n
  return 0
+def initial_revision(kernel):
+ """Genesis writes one root followed by zero or more initial schedule rows.
+ Schedules are pending observations, not completed player turns. Later events
+ (including system receipts) must never widen the opening's source window.
+ """
+ total=revision(kernel)
+ if total<1 or record(kernel,1).get('kind')!='root':raise ValueError('世界初始化记录无效')
+ for n in range(2,total+1):
+  if record(kernel,n).get('kind')!='schedule':return n-1
+ return total
 def load(s,world,k,seq):
  setup(s);fingerprint=source(k,seq)
  row=s.db.execute('SELECT state,body FROM mobile_episode_cache WHERE world=? AND seq=? AND source=?',(world,seq,fingerprint)).fetchone()
+ # v0.2.3 opened multi-row genesis at seq 1. Reuse its exact, verified
+ # prefix cache, including interrupted attempts; never request the same
+ # opening automatically again merely because its boundary was corrected.
+ if row is None and seq>1 and record(k,seq).get('kind')=='schedule' and seq==initial_revision(k):
+  row=s.db.execute('SELECT state,body FROM mobile_episode_cache WHERE world=? AND seq=1 AND source=?',(world,source(k,1))).fetchone()
  if row is None:return {}
  if row[0]=='started':return {'literary_status':'fallback','literary_reason':'interrupted_no_retry','provider_calls':0,'text':''}
  result=json.loads(row[1])
@@ -69,7 +84,8 @@ def episode(s,w,world,owner,seq,client,*,force=False):
   with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_episode_cache VALUES(?,?,?,?,?)',(world,seq,fp,'started','{}'))
  cfg=EpisodeConfig(enabled=p['enabled'],length=p['length'],generation_tokens=TOKENS[p['length']],review_tokens=1000,max_calls=2)
  try:
-  result=render_episode(s,w.kernel,world,owner,'a',after=seq-1,through=seq,provider=client,config=cfg,force=force)
+  is_opening=seq==initial_revision(w.kernel)
+  result=render_episode(s,w.kernel,world,owner,'a',after=0 if is_opening else seq-1,through=seq,provider=client,config=cfg,force=force,opening=is_opening)
  except Exception:
   result={'literary_status':'fallback','literary_reason':'local_presentation_failure','text':'','provider_calls':0}
  # Cache only user-visible presentation fields. Never raw provider packets,
