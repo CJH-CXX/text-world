@@ -8,7 +8,7 @@ from genesis_system.randomizer import CHARACTER_FIELDS,CONFIG_FIELDS
 from genesis_system.adapter import PROFILE
 
 class RandomizeTests(unittest.TestCase):
-    def test_all_53_subgenres_editable_and_validated(self):
+    def test_all_catalogue_subgenres_editable_and_validated(self):
         count=0
         for family,desc in catalogue()['families'].items():
             for sub in desc['subgenres']:
@@ -26,7 +26,8 @@ class RandomizeTests(unittest.TestCase):
                 self.assertEqual(m['textworld']['character_fields']['name']['origin'],'system_assumption')
                 self.assertEqual(m['textworld']['character_fields']['abilities']['origin'],'system_assumption')
                 count+=1
-        self.assertEqual(count,53)
+        from genesis_system.genre_templates import VARIANTS
+        self.assertEqual(count,53+len(VARIANTS))
     def test_only_clicked_field_and_retains_manual(self):
         x={'family':'东方仙侠','subgenre':'凡人修仙','system':False,
            'tags':['成长','慢热','无感情线'],'character':{'name':'林岫','age':16,'gender':'男','identity':'宗门杂役','appearance':'清秀'}}

@@ -21,4 +21,100 @@
         <item name="android:textColorPrimary">#EDF0EB</item>
         <item name="android:textColorSecondary">#C0CECA</item>
     </style>
+
+    <style name="AppThemeInk" parent="AppTheme">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#101112</item>
+        <item name="android:navigationBarColor">#151719</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#C9D1D9</item>
+        <item name="android:colorControlActivated">#C9D1D9</item>
+        <item name="android:colorControlHighlight">#1EC9D1D9</item>
+        <item name="android:windowBackground">#101112</item>
+        <item name="android:colorBackground">#101112</item>
+        <item name="android:textColorPrimary">#F3F4F3</item>
+        <item name="android:textColorSecondary">#B9BDC2</item>
+        <item name="android:alertDialogTheme">@style/WorldDialogInk</item>
+    </style>
+    <style name="WorldDialogInk" parent="WorldDialog">
+        <item name="android:colorAccent">#C9D1D9</item>
+        <item name="android:colorControlActivated">#C9D1D9</item>
+        <item name="android:colorBackground">#1B1D20</item>
+        <item name="android:textColorPrimary">#F3F4F3</item>
+        <item name="android:textColorSecondary">#B9BDC2</item>
+    </style>
+
+    <style name="AppThemeIndigo" parent="AppTheme">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#111527</item>
+        <item name="android:navigationBarColor">#171C31</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#B2BFFF</item>
+        <item name="android:colorControlActivated">#B2BFFF</item>
+        <item name="android:colorControlHighlight">#1EB2BFFF</item>
+        <item name="android:windowBackground">#111527</item>
+        <item name="android:colorBackground">#111527</item>
+        <item name="android:textColorPrimary">#F1F3FF</item>
+        <item name="android:textColorSecondary">#B0B9CF</item>
+        <item name="android:alertDialogTheme">@style/WorldDialogIndigo</item>
+    </style>
+    <style name="WorldDialogIndigo" parent="WorldDialog">
+        <item name="android:colorAccent">#B2BFFF</item>
+        <item name="android:colorControlActivated">#B2BFFF</item>
+        <item name="android:colorBackground">#1F2640</item>
+        <item name="android:textColorPrimary">#F1F3FF</item>
+        <item name="android:textColorSecondary">#B0B9CF</item>
+    </style>
+
+    <style name="AppThemeWarm" parent="AppTheme">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#211A17</item>
+        <item name="android:navigationBarColor">#291F1C</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#E8BE90</item>
+        <item name="android:colorControlActivated">#E8BE90</item>
+        <item name="android:colorControlHighlight">#1EE8BE90</item>
+        <item name="android:windowBackground">#211A17</item>
+        <item name="android:colorBackground">#211A17</item>
+        <item name="android:textColorPrimary">#F7EFE4</item>
+        <item name="android:textColorSecondary">#D0BFB2</item>
+        <item name="android:alertDialogTheme">@style/WorldDialogWarm</item>
+    </style>
+    <style name="WorldDialogWarm" parent="WorldDialog">
+        <item name="android:colorAccent">#E8BE90</item>
+        <item name="android:colorControlActivated">#E8BE90</item>
+        <item name="android:colorBackground">#302622</item>
+        <item name="android:textColorPrimary">#F7EFE4</item>
+        <item name="android:textColorSecondary">#D0BFB2</item>
+    </style>
+
+    <style name="AppThemeLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#F6F5F1</item>
+        <item name="android:navigationBarColor">#EDEFE9</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#246453</item>
+        <item name="android:colorControlActivated">#246453</item>
+        <item name="android:colorControlHighlight">#1E246453</item>
+        <item name="android:windowBackground">#F6F5F1</item>
+        <item name="android:colorBackground">#F6F5F1</item>
+        <item name="android:textColorPrimary">#29312F</item>
+        <item name="android:textColorSecondary">#4E5E58</item>
+        <item name="android:alertDialogTheme">@style/WorldDialogLight</item>
+    </style>
+    <style name="WorldDialogLight" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#246453</item>
+        <item name="android:colorControlActivated">#246453</item>
+        <item name="android:colorBackground">#FFFFFD</item>
+        <item name="android:textColorPrimary">#29312F</item>
+        <item name="android:textColorSecondary">#4E5E58</item>
+    </style>
 </resources>

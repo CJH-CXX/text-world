@@ -5,6 +5,12 @@ import json
 import os
 import math
 import urllib.request
+import urllib.error
+import codecs
+import queue
+import threading
+import socket
+import time
 import sqlite3
 from pathlib import Path
 from engine.acwk import Kernel
@@ -116,6 +122,76 @@ class ResponseUsageError(ValueError):
         self.usage=usage if isinstance(usage,dict) else {}
         if reason_code is not None:self.reason_code=reason_code
 
+class StreamFailure(ResponseUsageError):
+    """Streaming presentation failed or stopped. Partial text is INTERNAL draft
+    only: the presentation validator may recover grounded complete paragraphs.
+    Never execute partial output, expose private thought, or claim free usage.
+    """
+    def __init__(self,usage,reason_code,partial_content='',http_status=None):
+        super().__init__(usage,reason_code)
+        self.partial_content=partial_content
+        if type(http_status) is int:self.http_status=http_status
+
+class _SSEEvents:
+    """Incremental UTF-8 decoder and SSE framing, independent of TCP boundaries.
+    Events require a blank terminator; comments and unrelated fields are ignored.
+    CR/LF/CRLF and multi-line data fields follow the event-stream specification.
+    """
+    def __init__(self,max_event_chars=1_000_000):
+        self.decoder=codecs.getincrementaldecoder('utf-8-sig')('strict')
+        self.buffer='';self.data=[];self.size=0;self.limit=max_event_chars
+    def feed(self,chunk,final=False):
+        self.buffer+=self.decoder.decode(chunk,final=final)
+        events=[]
+        while True:
+            # Find the first line delimiter; retain a trailing CR until its
+            # partner LF (if any) is known.
+            lf=self.buffer.find('\n');cr=self.buffer.find('\r')
+            positions=[x for x in (lf,cr) if x>=0]
+            if not positions:break
+            i=min(positions)
+            if self.buffer[i]=='\r' and i==len(self.buffer)-1 and not final:break
+            n=2 if self.buffer[i:i+2]=='\r\n' else 1
+            line=self.buffer[:i];self.buffer=self.buffer[i+n:]
+            if len(line)>self.limit:raise ValueError('SSE line too large')
+            if line=='':
+                if self.data:events.append('\n'.join(self.data))
+                self.data=[];self.size=0
+            elif not line.startswith(':'):
+                field,sep,value=line.partition(':')
+                if sep and value.startswith(' '):value=value[1:]
+                if field=='data':
+                    self.size+=len(value)+1
+                    if self.size>self.limit:raise ValueError('SSE event too large')
+                    self.data.append(value)
+        if len(self.buffer)>self.limit:raise ValueError('SSE line too large')
+        # A record without blank terminator is incomplete, even at EOF.
+        return events
+
+def _stream_usage(raw):
+    if not isinstance(raw,dict):return {}
+    keys=('prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens')
+    return {k:v for k,v in raw.items() if k in keys and type(v) is int and v>=0}
+
+def _cancel_fn(cancel,is_cancelled):
+    if cancel is not None and is_cancelled is not None:raise ValueError('specify only one cancellation argument')
+    c=cancel if cancel is not None else is_cancelled
+    if c is None:return lambda:False
+    if hasattr(c,'is_set') and callable(c.is_set):return c.is_set
+    if callable(c):return c
+    raise ValueError('invalid streaming cancellation token')
+
+def _shutdown_response(response):
+    # A blocking urllib read must not prevent the caller from stopping. Closing
+    # a buffered file directly on a different thread can itself block on its
+    # internal lock, so shut down the underlying socket if available; reader
+    # owns close() in its context manager. In-flight connect still has timeout.
+    try:
+        sock=getattr(getattr(getattr(response,'fp',None),'raw',None),'_sock',None)
+        if sock is not None:sock.shutdown(socket.SHUT_RDWR)
+    except (OSError,ValueError,AttributeError):pass
+
+
 class DeepSeek:
     def __init__(self, key, model=MODEL, timeout=60):
         if not isinstance(key,str) or not (1<=len(key)<=4096) or any(not 33<=ord(c)<=126 for c in key): raise ValueError('DeepSeek key missing or invalid')
@@ -153,6 +229,129 @@ class DeepSeek:
         if not isinstance(content,str):raise ResponseUsageError(usage,'provider_format')
         if not content.strip():raise ResponseUsageError(usage,'provider_truncated' if reason=='length' else 'provider_empty')
         return {'content':content,'finish_reason':reason},usage if isinstance(usage,dict) else {}
+    def presentation_stream(self,instruction,packet,max_tokens,on_delta=None,cancel=None,*,is_cancelled=None):
+        # Use explicit streaming only on presentation/advisor path. The
+        # non-streaming strict JSON decision path and presentation() remain.
+        check_cancel=_cancel_fn(cancel,is_cancelled)
+        if on_delta is not None and not callable(on_delta):raise ValueError('invalid stream delta callback')
+        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False)}],
+              'max_tokens':max_tokens,'stream':True,'stream_options':{'include_usage':True}}
+        if self.model==MODEL:body['thinking']={'type':'disabled'}
+        req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json','Accept':'text/event-stream'})
+        inbox=queue.Queue(maxsize=16);stopped=threading.Event();connection={};usage={}
+        pieces=[];size=0;reason=None;done=False;parser=_SSEEvents()
+        def partial():return ''.join(pieces)
+        def capture_usage(events):
+            for data in events:
+                try:obj=json.loads(data)
+                except (TypeError,ValueError):continue
+                if isinstance(obj,dict):usage.update(_stream_usage(obj.get('usage')))
+        def fail(code,http_status=None):
+            # On cancellation preserve already-delivered final usage if present
+            # in the same event chunk or the bounded local queue. Stop the
+            # reader first; never wait for extra wire data or deliver more text.
+            if code in ('provider_cancelled','provider_callback_failed'):
+                stopped.set()
+                for _ in range(16):
+                    try:k,v=inbox.get_nowait()
+                    except queue.Empty:break
+                    if k=='bytes':
+                        try:capture_usage(parser.feed(v))
+                        except (ValueError,UnicodeError,TypeError):pass
+            raise StreamFailure(dict(usage),code,partial(),http_status)
+        def put(kind,value=None):
+            while not stopped.is_set():
+                try:inbox.put((kind,value),timeout=.05);return
+                except queue.Full:pass
+        def reader():
+            try:
+                if stopped.is_set():return
+                with open_model(req,self.timeout) as r:
+                    connection['response']=r
+                    if stopped.is_set():return
+                    headers=getattr(r,'headers',None);ctype=(headers.get('Content-Type') or '') if headers is not None else ''
+                    if ctype and ctype.split(';',1)[0].strip().lower()!='text/event-stream':
+                        put('error',('provider_format',None));return
+                    # read1 returns available bytes now rather than filling a
+                    # huge read() buffer; fallback read(1) is deliberately real.
+                    read1=getattr(r,'read1',None)
+                    while not stopped.is_set():
+                        chunk=read1(4096) if callable(read1) else r.read(1)
+                        if not chunk:put('eof');return
+                        put('bytes',chunk)
+            except urllib.error.HTTPError as exc:put('error',('provider_http',exc.code))
+            except (TimeoutError,socket.timeout):put('error',('provider_timeout',None))
+            except Exception:put('error',('provider_stream_incomplete',None))
+            finally:connection.pop('response',None)
+        def cancelled():
+            try:return bool(check_cancel())
+            except Exception:fail('provider_cancelled')
+        if cancelled():fail('provider_cancelled')
+        worker=threading.Thread(target=reader,name='tw-presentation-sse',daemon=True)
+        worker.start();last=time.monotonic()
+        try:
+            while not done:
+                if cancelled():fail('provider_cancelled')
+                try:kind,value=inbox.get(timeout=.05)
+                except queue.Empty:
+                    if time.monotonic()-last>=max(.1,self.timeout):fail('provider_timeout')
+                    continue
+                last=time.monotonic()
+                if kind=='error':fail(*value)
+                try:events=parser.feed(value if kind=='bytes' else b'',final=kind=='eof')
+                except (UnicodeError,ValueError,TypeError):fail('provider_format')
+                # If cancel is requested by the first content callback,
+                # preserve any usage already delivered later in THIS wire chunk.
+                capture_usage(events)
+                for data in events:
+                    if cancelled():fail('provider_cancelled')
+                    if data.strip()=='[DONE]':
+                        done=True;break
+                    try:obj=json.loads(data)
+                    except (TypeError,ValueError):fail('provider_format')
+                    if not isinstance(obj,dict):fail('provider_format')
+                    # Usage-only final event is a cumulative report, not a new
+                    # cost. Never add overlapping reports or fabricate tokens.
+                    if obj.get('error') is not None:fail('provider_stream_error')
+                    choices=obj.get('choices')
+                    if choices is None and 'usage' in obj:continue
+                    if not isinstance(choices,list):fail('provider_format')
+                    if not choices:continue
+                    if len(choices)!=1 or not isinstance(choices[0],dict):fail('provider_format')
+                    choice=choices[0]
+                    if choice.get('index',0)!=0:fail('provider_format')
+                    delta=choice.get('delta',{})
+                    if not isinstance(delta,dict):fail('provider_format')
+                    # Hidden chain-of-thought/reasoning, role/control and tools
+                    # do not become visible content.
+                    text=delta.get('content');end=choice.get('finish_reason')
+                    if text is not None:
+                        if not isinstance(text,str) or (reason is not None and text):fail('provider_format')
+                        if text:
+                            size+=len(text)
+                            if size>4_000_000:fail('provider_format')
+                            pieces.append(text)
+                            if on_delta is not None:
+                                try:on_delta(text)
+                                except Exception:fail('provider_callback_failed')
+                    if end is not None:
+                        if end=='content_filter':fail('provider_filtered')
+                        if end not in ('stop','length'):fail('provider_invalid_finish')
+                        if reason is not None and reason!=end:fail('provider_invalid_finish')
+                        reason=end
+                if kind=='eof' and not done:fail('provider_stream_incomplete')
+            if cancelled():fail('provider_cancelled')
+            if reason not in ('stop','length'):fail('provider_stream_incomplete')
+            text=partial()
+            if not text.strip():fail('provider_truncated' if reason=='length' else 'provider_empty')
+            return {'content':text,'finish_reason':reason},dict(usage)
+        finally:
+            stopped.set()
+            response=connection.get('response')
+            if response is not None:_shutdown_response(response)
+            # No indefinite join; connect or custom transport may still be
+            # exiting within timeout. No new provider request/retry is started.
+            worker.join(timeout=.1)
 
 RULE = ('You decide as an actual resident, not an author or servant of the player. '
         'Advance own needs, long-term goals, values, interests; other people have independent lives. '

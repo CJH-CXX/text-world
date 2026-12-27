@@ -1,11 +1,11 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lumen.textworld.next" android:versionCode="8" android:versionName="0.2.5-m9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lumen.textworld.next" android:versionCode="9" android:versionName="0.2.6-m9">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-<application android:extractNativeLibs="true" android:label="文字世界 · 新版" android:icon="@drawable/ic_textworld" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+<application android:extractNativeLibs="true" android:label="文字世界 · 新版" android:icon="@mipmap/ic_textworld_launcher" android:roundIcon="@mipmap/ic_textworld_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
 <activity android:name="com.lumen.textworld.MainActivity" android:exported="true" android:screenOrientation="portrait" android:windowSoftInputMode="stateAlwaysHidden|adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 <service android:name="com.lumen.textworld.UpdateDownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
 <provider android:name="com.lumen.textworld.UpdateProvider" android:authorities="com.lumen.textworld.next.update" android:exported="false" android:grantUriPermissions="true"/>

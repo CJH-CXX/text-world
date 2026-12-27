@@ -24,3 +24,62 @@ provider_auth/balance/forbidden/rate_limit/model_missing/unavailable/network/tim
 
 ## 当前世界作者偏好
 render_episode / render_opening 支持 author_context={'direction':[...], 'setting':[...]}（每类最多8条、每条600字），由世界编辑器保存用户确认内容后传入本世界的生成数据包。明确未确认的设定不作已结算事实，指令不进入人物决策、全局Skills或独立校对提示。rewrite_instruction 最多600字，必须 force=True 明确手动重写；不会自动在其他世界或回合重复执行。对作者备注的显著逐字回显、未知来源和未结算状态主张有筛选；开放语言的改写仍不构成完备语义证明。后续回合使用该存档被确认的偏好，历史正文不被自动重写。
+
+## V0.2.6 real streaming presentation
+
+`render_episode(...)` and `render_opening(...)` accept `on_stream` and `cancel`.
+A capable provider must implement
+`presentation_stream(instruction, packet, max_tokens, on_delta=..., cancel=...)`.
+The built-in DeepSeek transport consumes real SSE content; its separate
+reasoning/control chunks never become presentation tokens. The strict decision
+transport and optional strict review remain non-streaming.
+
+The ANE collector accepts completed JSON paragraph objects (`paragraphs` array
+as the first root field, or a bare array), or plaintext paragraphs ending in a
+blank line. It runs the normal player-visible source, quote, order, number,
+private-note and unsupported-transition screening before a provisional paragraph
+can reach the client. Nonstandard envelopes still work through final V0.2.5
+normalization but may not preview before completion. A final response may include
+its last complete plaintext paragraph even without a trailing blank line; an
+interrupted stream conservatively omits that unclosed tail. Model-written
+explicit reasoning-tag blocks are stripped or rejected. Source links and these
+checks are not semantic proof.
+
+Events are schema `tw.ane.stream/1`:
+
+- `start`: `source_hash`, `target_chars`, `opening`, `provisional=true`.
+- `paragraph`: contiguous zero-based `index`, `text`, `refs`, `provisional=true`,
+  `mode=live_content`. No raw-token display or artificial typing. At most one
+  event per accepted completed paragraph, with a bounded 40-row/40,000-character
+  source buffer.
+- `final`: `status`, `reason`, `paragraph_count`, `elapsed_ms`, `cancelled`,
+  `replace=true`, `partial`, `streamed_paragraph_count`. The final function DTO
+  is authoritative and must replace provisional text. Final review can remove a
+  paragraph; the factual result can still be shorter than the requested target.
+
+The final result adds `stream_status`, `stream_delta_count`,
+`streamed_paragraph_count`, `stream_cancelled`, and `stream_error`. Stream states
+are `live`, `not_used`, `unavailable`, `cancelled`, or `interrupted`. A provider
+without the streaming method keeps the non-streaming behavior and emits no
+fake paragraph events. The final result is written once; deltas never write the
+world or SQLite. A disconnected UI callback cannot abort billing or world save.
+
+Cancellation is checked before a request and passed through to the real
+transport. A canceled or broken transport can preserve complete paragraphs
+actually received before interruption, mark them as partial and add any missing
+settled facts/quotes. Unclosed tails, provider error text and filtered responses
+are not accepted. No automatic retry or extra review follows cancellation or
+stream interruption. Known usage is preserved; absent usage is not estimated
+as real usage. Network billing remains provider-controlled. A user may explicitly
+request a new rewrite later; the previous world turn is never repeated.
+
+Verification uses original synthetic WGS text and a loopback SSE server with
+the real DeepSeek transport, not a DeepSeek production account or external paid
+API. The server sends an initial content prefix and waits for the first screened
+paragraph event before sending the rest; this test would fail for buffered or
+fake streaming. An original 1266-Han-character substitute-model opening produced
+10 provisional paragraphs from 105 content deltas, retained exact historical
+quotes, had zero rejected paragraphs and left the world ledger unchanged. The
+wire usage in that test is fixture data (not money spent or measured provider
+usage). No production quality or provider availability claim follows from the
+fixture.

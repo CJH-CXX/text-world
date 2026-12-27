@@ -9,6 +9,7 @@ from pathlib import Path
 # The package containing the original top-level M9 'engine' must be on PYTHONPATH.
 from engine import genesis, civilization
 from engine.acwk import Kernel
+from .genre_templates import public_variants, build_variant
 
 ROOT = Path(__file__).resolve().parent
 SHORT_ID = re.compile(r"[A-Za-z0-9_.:-]{1,100}\Z")
@@ -36,7 +37,7 @@ def catalogue(path=None):
     for title,subs,template,places,roles,pending in raw['families']:
         need(title not in items and template in ('cultivation','future','urban','general'),'invalid catalogue')
         items[title]={'subgenres':subs.split('|'),'template':template,'places':places.split('|'),
-                      'roles':roles.split('|'),'pending':pending}
+                      'roles':roles.split('|'),'pending':pending,'variants':public_variants(title)}
     return {**{k:raw[k] for k in ('schema','entry','tags','difficulty')},'families':items}
 
 
@@ -86,9 +87,17 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     m=genesis.build(source,fmt=fmt,genre='urban' if f['template']=='general' else f['template'],
                     opening_mode=given.get('opening_mode','auto'))
     imported=m['scenario_origin']!='system_assumption'
-    if not imported and f['template']=='general':
-        m['scenario']=_generic(f);m['relations']={};m['opening']={'text':'从'+f['places'][0]+'开始；人物各自有生活和目标。',
-        'origin':'system_assumption','status':'proposed'}
+    variant=None
+    if not imported:
+        variant=build_variant(family,subtype,who)
+        if variant:
+            m['scenario']=variant['scenario'];m['relations']=copy.deepcopy(m['scenario']['civilization'].get('relations',{}))
+            m['opening']={'text':variant['opening'],'origin':'system_assumption','status':'proposed'}
+            m['initial_events'].append(variant['event'])
+            m['assumptions'].append('原创细分题材候选：实际地点、行走时间、人物独立意愿、库存、资金、岗位、技艺与组织初始分布采用该题材专属配置。')
+        elif f['template']=='general':
+            m['scenario']=_generic(f);m['relations']={};m['opening']={'text':'从'+f['places'][0]+'开始；人物各自有生活和目标。',
+            'origin':'system_assumption','status':'proposed'}
     # Underlying WGS candidate variants precede these edits. Never expose stale pre-edit scenarios.
     m.pop('opening_candidates',None)
     sc=m['scenario'];need(isinstance(sc,dict) and who in sc['actors'],'player not in scenario')
@@ -125,7 +134,8 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     for rule in rules:
         m['constraints']['hard_rules'].append({'text':txt(rule),'origin':'user','status':'pending','code':'unimplemented'})
     m['constraints']['creative_tendencies'].extend({'text':t,'origin':provenance_for(given,'tags',tags),'status':'preference'} for t in tags if t!='系统')
-    m['pending'].append(f['pending']+'：题材设定不等于已执行机制。')
+    pending=variant['pending'] if variant else f['pending']
+    m['pending'].append(pending+'：题材设定不等于已执行机制。')
     need(isinstance(sc.get('civilization'),dict),'TextWorld panels require a civilization world')
     civ=sc['civilization'];place=sc['world_state']['positions'][who]
     if not imported:
@@ -155,7 +165,7 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
        '原住民':'使用原有身份和位置','穿书':'原著记忆仅成为玩家的未证实观察','重生':'从指定初始时间重新建世界，不会倒改旧存档'}[actual_entry],
        'difficulty':diff,'difficulty_effect':'导入的原状态优先' if imported else '仅调整各地点初始库存；无主角保护',
        'tags':tags,'system':{'enabled':flag,'owner':who,'station':place},'random_seed':seed,
-       'character_fields':charfacts,'source_sha256':m['source']['sha256'],'genre_pending':f['pending'],
+       'character_fields':charfacts,'source_sha256':m['source']['sha256'],'genre_pending':pending,
        'provenance':{k:(provenance_for(given,k,given[k]) if k in given else 'system_assumption') for k in ('family','subgenre','title','entry','difficulty','system','tags')}}
     from .system_quests import configure_offline_sect,configure_system
     configure_offline_sect(m)

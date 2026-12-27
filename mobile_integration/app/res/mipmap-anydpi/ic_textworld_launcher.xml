@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Standalone legacy fallback; legacy launchers do not crop the adaptive viewport. -->
+    <path android:fillColor="#192322"
+        android:pathData="M22,0H86C98.2,0 108,9.8 108,22V86C108,98.2 98.2,108 86,108H22C9.8,108 0,98.2 0,86V22C0,9.8 9.8,0 22,0Z"/>
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.24" android:scaleY="1.24">
+        <path android:fillColor="#87B4A2"
+            android:pathData="M37,56V43C37,33.6 44.6,26 54,26C63.4,26 71,33.6 71,43V56H65V43C65,36.9 60.1,32 54,32C47.9,32 43,36.9 43,43V56Z"/>
+        <path android:fillColor="#527E70"
+            android:pathData="M55,35L63,40V59L55,56Z"/>
+        <path android:fillColor="#F3EFE3"
+            android:pathData="M26,53C35,51 44,53 52,59V77C44,71 35,69.5 26,72Z"/>
+        <path android:fillColor="#E3DED1"
+            android:pathData="M56,59C64,53 73,51 82,53V72C73,69.5 64,71 56,77Z"/>
+        <path android:fillColor="#00000000" android:strokeColor="#8D9387"
+            android:strokeWidth="2.2" android:strokeLineCap="round"
+            android:pathData="M32,59Q40,58 46,62M32,65Q40,64 46,68M62,62Q68,58 76,59M62,68Q68,64 76,65"/>
+    </group>
+</vector>

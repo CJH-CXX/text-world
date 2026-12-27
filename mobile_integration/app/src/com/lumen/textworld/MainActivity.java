@@ -17,9 +17,27 @@ import org.json.*;
 
 /** Portrait navigation shell. All engine IO (including the local engine) is serialized. */
 public final class MainActivity extends Activity {
-    final int BG=0xff121617, CARD=0xff202627, TEXT=0xffedf0eb, MUTED=0xffa4afad,
-            ACCENT=0xff99dfc8, EDGE=0xff313a3a, TINT=0xff233f39, BAR=0xff171c1d;
+    ThemePalette palette=ThemePalette.defaultPalette();
+    int BG=palette.bg, CARD=palette.card, TEXT=palette.text, MUTED=palette.muted,
+            ACCENT=palette.accent, EDGE=palette.edge, TINT=palette.tint, BAR=palette.bar,
+            ON_ACCENT=palette.onAccent, WARNING=palette.warning, CONTROL_EDGE=palette.controlEdge;
+    private void readPalette(ThemePalette p){
+        palette=p;BG=p.bg;CARD=p.card;TEXT=p.text;MUTED=p.muted;ACCENT=p.accent;
+        EDGE=p.edge;TINT=p.tint;BAR=p.bar;ON_ACCENT=p.onAccent;WARNING=p.warning;CONTROL_EDGE=p.controlEdge;
+    }
+    void styleControl(View control){ThemeFlow.styleControl(control,palette);}
+    void applyPalette(ThemePalette selected){
+        if(busy||story.chatPending()){toast("请等当前剧情操作结束后再更换配色");return;}
+        if(!ThemeFlow.persist(this,selected)){toast("无法保存配色，请检查本机存储");return;}
+        if(palette.encode().equals(selected.encode())){toast("已应用"+selected.label+"配色");return;}
+        // Rebuild native platform chrome (dialogs, spinners, text fields) with
+        // the proper brightness family; saved world/reader state is restored.
+        recreate();
+    }
     LinearLayout root, body, nav, dock;
+    LinearLayout streamControls;
+    PythonBridge.StreamSession activeStream;
+    boolean imeVisible;
     ScrollView scroll;
     TextView progress,clock;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -31,6 +49,7 @@ public final class MainActivity extends Activity {
     WorldDb legacy;
     CreateFlow create;
     SettingsFlow settings;
+    ThemeFlow themeFlow;
     StoryFlow story;
     WorldPanels panels;
     Dialog drawer;
@@ -50,12 +69,16 @@ public final class MainActivity extends Activity {
         return x;
     }
     @Override public void onCreate(Bundle state) {
+        readPalette(ThemeFlow.load(this));
+        ThemeFlow.selectAndroidTheme(this,palette);
         super.onCreate(state);
+        ThemeFlow.systemBars(getWindow(),palette);
         legacy=new WorldDb(this);
         story=new StoryFlow(this);
         panels=new WorldPanels(this);
         create=new CreateFlow(this);
         settings=new SettingsFlow(this);
+        themeFlow=new ThemeFlow(this);
         SharedPreferences prefs=getPreferences(0);
         readSize=prefs.getInt("font",18);
         leading=prefs.getInt("leading",7);
@@ -87,6 +110,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(settings!=null)settings.resumeUpdates();}
     @Override public void onDestroy() {
         if(settings!=null)settings.pauseUpdates();
+        if(activeStream!=null)activeStream.cancel();
         if(drawer!=null) drawer.dismiss();
         worker.execute(()->{legacy.close();story.log.close();});
         worker.shutdown();
@@ -106,7 +130,7 @@ public final class MainActivity extends Activity {
     void destination(String fallback) {
         String requested=restore;
         restore=null;
-        if("create".equals(requested)||"settings".equals(requested)||"discover".equals(requested)
+        if("create".equals(requested)||"settings".equals(requested)||"theme".equals(requested)||"discover".equals(requested)
                 ||(view!=null && ("advisor".equals(requested)||"system".equals(requested)))) screen(requested);
         else screen(fallback);
     }
@@ -136,17 +160,40 @@ public final class MainActivity extends Activity {
                 "system".equals(op)?"正在核对任务与物资…":q.optBoolean("online")?"正在等待 DeepSeek…":"正在读取…";
         runJob(status,()->PythonBridge.invoke(getApplicationContext(),q),done,null);
     }
+    void runStreamJob(String status,PythonBridge.StreamSession session,Callable<JSONObject> task,Done done,Consumer<String> fail){
+        if(busy){toast("请等当前操作完成");session.close();return;}
+        activeStream=session;runJob(status,task,done,fail);
+    }
+    void streamPhase(String text){
+        if(activeStream==null||!busy||progress==null)return;
+        progress.setText(activeStream.cancelled()?"已请求停止 · 等待安全结算…":text);
+        progress.setVisibility(View.VISIBLE);
+    }
+    void refreshStreamControls(){
+        if(streamControls==null)return;streamControls.removeAllViews();
+        if(activeStream==null||!busy){streamControls.setVisibility(View.GONE);return;}
+        streamControls.setVisibility(View.VISIBLE);
+        PythonBridge.StreamSession session=activeStream;
+        LinearLayout bar=row();pad(bar,12,2);
+        TextView hint=text(session.cancelled()?"正在停止；已结算行动不撤回":"可停止后续生成，已提交行动保留",12,MUTED);flex(bar,hint);
+        Button stop=btn(session.cancelled()?"等待安全结束":"停止生成",()->{});
+        stop.setEnabled(!session.cancelled());stop.setContentDescription("停止生成");
+        // Do not use the normal busy-gated click helper. This flag can be
+        // changed immediately while native Python is receiving network data.
+        stop.setOnClickListener(v->{if(activeStream==session){session.cancel();streamPhase("正在停止");refreshStreamControls();}});
+        bar.addView(stop,-2,-2);streamControls.addView(bar,-1,-2);
+    }
     void runJob(String status,Callable<JSONObject> task,Done done,Consumer<String> fail) {
         if(busy){toast("请等当前操作完成");return;}
         busy=true;
         progress.setText(status);
-        progress.setVisibility(View.VISIBLE);
+        progress.setVisibility(View.VISIBLE);refreshStreamControls();
         worker.execute(()->{
             try {
                 JSONObject data=task.call();
                 runOnUiThread(()->{
                     if(!finishJob()) return;
-                    try{done.run(data);}
+                    try{done.run(data);if(root!=null)ThemeFlow.styleTree(root,palette);}
                     catch(Exception e){problem("结果显示失败，请重新打开存档核对进度。");}
                 });
             } catch(Exception|LinkageError e) {
@@ -160,8 +207,9 @@ public final class MainActivity extends Activity {
     }
     boolean finishJob() {
         busy=false;
+        if(activeStream!=null){activeStream.close();activeStream=null;}
         if(isFinishing()||isDestroyed()) return false;
-        progress.setVisibility(View.GONE);
+        progress.setVisibility(View.GONE);refreshStreamControls();
         return true;
     }
     void problem(String message) {
@@ -181,7 +229,11 @@ public final class MainActivity extends Activity {
         GradientDrawable d=new GradientDrawable(); d.setColor(color);d.setCornerRadius(dp(radius));return d;
     }
     Drawable ripple(int color,int radius){
-        return new RippleDrawable(ColorStateList.valueOf(0x3299dfc8),bg(color,radius),bg(Color.WHITE,radius));
+        StateListDrawable states=new StateListDrawable();
+        int disabled=color==Color.TRANSPARENT?Color.TRANSPARENT:color==ACCENT?CARD:BAR;
+        states.addState(new int[]{-android.R.attr.state_enabled},bg(disabled,radius));
+        states.addState(new int[]{},bg(color,radius));
+        return new RippleDrawable(ColorStateList.valueOf(color==ACCENT?palette.primaryRipple:palette.ripple),states,bg(Color.WHITE,radius));
     }
     void click(View v,Runnable r) {
         v.setOnClickListener(t->{if(!busy)r.run();else toast("当前操作正在进行");});
@@ -205,13 +257,17 @@ public final class MainActivity extends Activity {
     void section(String s){margin(body,label(s,17,TEXT),19,8);}
     Button btn(String s,Runnable r) {
         Button b=new Button(this);
-        b.setAllCaps(false);b.setText(s);b.setTextColor(TEXT);b.setTextSize(15);
+        b.setAllCaps(false);b.setText(s);b.setTextColor(new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_selected},new int[]{}},
+                new int[]{MUTED,ACCENT,TEXT}));b.setTextSize(15);
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
         b.setStateListAnimator(null);b.setElevation(0);b.setBackground(ripple(CARD,14));pad(b,12,8);
         click(b,r);return b;
     }
     Button primary(String s,Runnable r) {
-        Button b=btn(s,r);b.setTextColor(0xff102c25);b.setTypeface(Typeface.DEFAULT_BOLD);
+        Button b=btn(s,r);b.setTextColor(new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{MUTED,ON_ACCENT}));b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(ripple(ACCENT,15));return b;
     }
     void add(String s,Runnable r){margin(body,btn(s,r),4,4);}
@@ -219,7 +275,7 @@ public final class MainActivity extends Activity {
         EditText e=new EditText(this);e.setText(val);e.setHint(hint);e.setHintTextColor(MUTED);
         e.setTextColor(TEXT);e.setTextSize(16);pad(e,14,13);e.setBackground(bg(CARD,13));e.setMinimumHeight(dp(50));
         if(!multi)e.setSingleLine(true);else{e.setMinLines(3);e.setGravity(Gravity.TOP);}
-        margin(body,e,5,8);return e;
+        styleControl(e);margin(body,e,5,8);return e;
     }
     Spinner choose(String title,String[] vals,String selected) {
         margin(body,text(title,14,MUTED),6,0);
@@ -260,9 +316,11 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         body=col();body.setPadding(dp(20),dp(6),dp(20),dp(20));scroll.addView(body,-1,-2);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        streamControls=col();root.addView(streamControls,-1,-2);refreshStreamControls();
         dock=col();root.addView(dock,-1,-2);
         nav=row();
         if(game(page))navigation();
+        installImeInsets(root);
         try {
             switch(page) {
                 case "boot":
@@ -274,6 +332,7 @@ public final class MainActivity extends Activity {
                 case "saves":shelf();break;
                 case "create":create.render();break;
                 case "settings":settings.render();break;
+                case "theme":themeFlow.render();break;
                 case "reader":story.render();break;
                 case "advisor":story.advisor();break;
                 case "system":panels.render(true);break;
@@ -281,13 +340,15 @@ public final class MainActivity extends Activity {
                 case "history":panels.history(-1);break;
             }
         } catch(Exception e){caption("未能显示本页，请从侧栏重新打开。");}
+        ThemeFlow.styleTree(root,palette);
     }
     boolean game(String s){return "reader".equals(s)||"system".equals(s)||"advisor".equals(s);}
     boolean systemEnabled(){return view!=null&&view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled");}
     void toolbar(){
         boolean child="panel".equals(page)||"history".equals(page);
         LinearLayout t=row();pad(t,6,5);
-        t.addView(child?icon("back","返回剧情",TEXT,()->screen("reader")):icon("menu","打开侧边栏",TEXT,this::drawer));
+        t.addView("theme".equals(page)?icon("back","返回设置",TEXT,()->screen("settings")):
+                child?icon("back","返回剧情",TEXT,()->screen("reader")):icon("menu","打开侧边栏",TEXT,this::drawer));
         LinearLayout center=col();flex(t,center);
         String title;
         switch(page){
@@ -295,6 +356,7 @@ public final class MainActivity extends Activity {
             case "saves":title="书架";break;
             case "discover":title="发现题材";break;
             case "settings":title="设置";break;
+            case "theme":title="外观";break;
             case "panel":title="人物与世界";break;
             case "history":title="已知事件";break;
             default:title=view==null?"文字世界":view.optString("title");
@@ -323,7 +385,52 @@ public final class MainActivity extends Activity {
         tab("reader","剧情互动","story");
         if(systemEnabled())tab("system","系统","system");
         tab("advisor","世界意识","spark");
-        root.addView(nav,-1,-2);
+        root.addView(nav,-1,-2);applyImeVisibility(imeVisible);
+    }
+    private void applyImeVisibility(boolean visible){
+        imeVisible=visible;
+        if(nav!=null&&game(page)){
+            int target=visible?View.GONE:View.VISIBLE;
+            if(nav.getVisibility()!=target)nav.setVisibility(target);
+        }
+    }
+    private void measureIme(LinearLayout layout){
+        if(root!=layout||!layout.isAttachedToWindow())return;
+        boolean insetIme=false;
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsets insets=layout.getRootWindowInsets();
+            insetIme=insets!=null&&insets.isVisible(WindowInsets.Type.ime());
+        }
+        // On the actual Android 30 adjustResize emulator, the decor consumed
+        // keyboard insets (isVisible=false) while the focused editor's content
+        // shrank from the 800px window to 439px. Compare this window's real
+        // decor/visible bounds as a fallback, not full-device screen metrics.
+        // Requiring the EditText focus prevents ordinary multiwindow changes
+        // or system bars from hiding navigation when no one is typing.
+        View decor=getWindow().getDecorView();View editing=layout.findFocus();
+        Rect frame=new Rect();layout.getWindowVisibleDisplayFrame(frame);
+        int[] origin=new int[2];decor.getLocationOnScreen(origin);
+        int height=decor.getHeight(),bottom=origin[1]+height;
+        if(Build.VERSION.SDK_INT>=30){
+            Rect window=getWindowManager().getCurrentWindowMetrics().getBounds();
+            height=Math.max(height,window.height());bottom=Math.max(bottom,window.bottom);
+        }
+        int obscured=Math.max(bottom-frame.bottom,height-layout.getHeight());
+        boolean resizedForIme=editing instanceof EditText&&height>0&&frame.height()>0
+                &&obscured>Math.max(dp(112),(int)(height*.17f));
+        applyImeVisibility(insetIme||resizedForIme);
+    }
+    private void installImeInsets(LinearLayout layout){
+        // Inset and global-layout signals complement each other. Changing
+        // only nav visibility preserves live composer text, focus and scroll.
+        if(Build.VERSION.SDK_INT>=30){
+            layout.setOnApplyWindowInsetsListener((v,insets)->{
+                if(root==layout)layout.post(()->measureIme(layout));
+                return insets;
+            });
+        }
+        layout.getViewTreeObserver().addOnGlobalLayoutListener(()->measureIme(layout));
+        layout.post(()->{if(root==layout){measureIme(layout);layout.requestApplyInsets();}});
     }
     void tab(String target,String title,String mark) {
         boolean active=page.equals(target);
@@ -331,7 +438,8 @@ public final class MainActivity extends Activity {
         TextView tab=text(title,12,color);
         tab.setCompoundDrawablesWithIntrinsicBounds(null,new Marks(mark,color,dp(23)),null,null);
         tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);
-        tab.setSelected(active);tab.setBackground(ripple(Color.TRANSPARENT,12));pad(tab,3,9);
+        tab.setSelected(active);tab.setBackground(ripple(active?TINT:Color.TRANSPARENT,12));pad(tab,3,9);
+        if(active)tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setOnClickListener(v->{if(busy&&!story.chatPending())return;if(!active)screen(target);else if("reader".equals(page))story.latest();});
         flex(nav,tab);
     }
@@ -354,10 +462,14 @@ public final class MainActivity extends Activity {
             FrameLayout card=new FrameLayout(this);
             card.setBackground(new Landscape(i,true));
             LinearLayout labels=col();pad(labels,18,17);
-            labels.addView(text(f[0],12,0xffcbdbd7));
-            margin(labels,label(f[1],22,TEXT),6,14);labels.addView(text(f[2],14,TEXT));
+            // Artwork stays artwork; a neutral scrim makes every text role
+            // readable on dark or light UI themes without recoloring the art.
+            labels.setBackground(bg(ThemePalette.ART_SCRIM,18));
+            labels.addView(text(f[0],12,ThemePalette.ART_MUTED));
+            margin(labels,label(f[1],22,ThemePalette.ART_TEXT),6,14);labels.addView(text(f[2],14,ThemePalette.ART_TEXT));
             card.addView(labels,-1,-2);
-            card.setForeground(ripple(Color.TRANSPARENT,18));
+            card.setForeground(new RippleDrawable(ColorStateList.valueOf(ThemePalette.ART_RIPPLE),
+                    bg(Color.TRANSPARENT,18),bg(Color.WHITE,18)));
             click(card,()->{create.preset(f[0],f[1]);screen("create");});
             margin(body,card,9,4);
         }
@@ -371,7 +483,7 @@ public final class MainActivity extends Activity {
     }
     void drawer(){
         hideKeyboard();
-        drawer=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);
+        drawer=new Dialog(this,palette.lightTheme?android.R.style.Theme_Material_Light_Dialog_NoActionBar:android.R.style.Theme_Material_Dialog_NoActionBar);
         LinearLayout panel=col();panel.setBackgroundColor(BAR);pad(panel,14,14);
         LinearLayout head=row();TextView title=label("文字世界",20,TEXT);pad(title,12,4);flex(head,title);
         head.addView(icon("close","关闭侧边栏",MUTED,()->drawer.dismiss()));panel.addView(head);
@@ -538,6 +650,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){
         if(busy){toast("请等当前操作完成");return;}
         if("create".equals(page)&&create.back())return;
+        if("theme".equals(page)){screen("settings");return;}
         if("reader".equals(page)||"empty".equals(page)||"boot".equals(page))super.onBackPressed();
         else screen(view!=null?"reader":"empty");
     }
@@ -551,6 +664,8 @@ public final class MainActivity extends Activity {
    case "provider_rate_limit":return "模型暂时限流（429），可稍后手动重试。";
    case "provider_model_missing":return "模型不可用（404），请核对模型 ID。";
    case "provider_unavailable":return "DeepSeek 服务暂不可用。";
+   case "provider_cancelled":return "已停止后续生成，已结算行动保留；已有用量照实记录。";
+   case "provider_stream_incomplete":case "provider_stream_interrupted":case "provider_stream_error":case "provider_callback_failed":return "流式连接中断，保留实际收到且可用的正文。";
    case "provider_timeout":return "模型请求超时；已发送的请求可能计费。";
    case "provider_network":return "网络连接失败。";
    case "provider_budget":return "本机日/回合预算拦截，未发送该请求。";
