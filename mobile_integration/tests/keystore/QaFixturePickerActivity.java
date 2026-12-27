@@ -27,23 +27,31 @@ public final class QaFixturePickerActivity extends Activity {
             Log.i("TWQAPick","companion explicitly activated");return;
         }
 
-        final boolean sharing="com.lumen.textworld.qafixture.QA_SHARE".equals(getIntent().getAction())&&"external-qa".equals(variant);
+        if(emulator&&"com.lumen.textworld.qafixture.QA_SHARE".equals(getIntent().getAction())
+                &&calling==null&&("share-send-qa".equals(variant)||"share-view-qa".equals(variant))){
+            Button share=new Button(this);share.setAllCaps(false);share.setText("Share synthetic "+variant+" document");setContentView(share);
+            share.setOnClickListener(v->{
+                Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
+                Intent chosen=new Intent("share-view-qa".equals(variant)?Intent.ACTION_VIEW:Intent.ACTION_SEND);
+                chosen.setClassName("com.lumen.textworld.next","com.lumen.textworld.SharedDocumentActivity");
+                if("share-view-qa".equals(variant))chosen.setDataAndType(uri,"application/json");
+                else chosen.setType("application/json").putExtra(Intent.EXTRA_STREAM,uri);
+                chosen.setClipData(ClipData.newRawUri("Synthetic QA share",uri));
+                chosen.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Log.i("TWQAPick","actual companion SHARE/VIEW single content URI, granting real read");
+                startActivity(chosen);finish();
+            });return;
+        }
         if(!emulator||!"com.lumen.textworld.next".equals(calling)||
-           (!ACT.equals(getIntent().getAction())&&!sharing)||!("native-qa".equals(variant)||"external-qa".equals(variant))){
+           !ACT.equals(getIntent().getAction())||!("native-qa".equals(variant)||"external-qa".equals(variant))){
             Log.w("TWQAPick","rejected unexpected caller/source");setResult(RESULT_CANCELED);finish();return;
         }
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);root.setPadding(22,22,22,22);
         TextView h=new TextView(this);h.setText("QA-only external document picker");root.addView(h);
-        Button b=new Button(this);b.setText(sharing?"Share synthetic external JSON document":"Select synthetic "+variant+" document");root.addView(b);
+        Button b=new Button(this);b.setAllCaps(false);b.setText("Select synthetic "+variant+" document");root.addView(b);
         b.setOnClickListener(v->{
             Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
-            if(sharing){
-                Intent share=new Intent(Intent.ACTION_SEND).setClassName("com.lumen.textworld.next","com.lumen.textworld.SharedDocumentActivity")
-                    .setType("application/json").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                share.setClipData(ClipData.newRawUri("Synthetic QA share",uri));
-                Log.i("TWQAPick","actual user clicked share with single granted JSON URI");startActivity(share);finish();return;
-            }
             Intent result=new Intent().setDataAndType(uri,"application/json").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             result.setClipData(ClipData.newUri(getContentResolver(),"Synthetic QA document",uri));
             // ActivityManager actually grants this content URI to the calling

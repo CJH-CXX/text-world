@@ -30,7 +30,7 @@ public final class QaDocumentsProvider extends DocumentsProvider {
     @Override public boolean onCreate(){Log.i("TWQADoc","independent companion provider created");return true;}
     private String asset(String id)throws FileNotFoundException{
         if(NATIVE.equals(id))return "qa-native.json";
-        if(EXTERNAL.equals(id)&&hasExternal())return "qa-external.json";
+        if((EXTERNAL.equals(id)||"share-send-qa".equals(id)||"share-view-qa".equals(id))&&hasExternal())return "qa-external.json";
         throw new FileNotFoundException("Unknown QA document");
     }
     private boolean hasExternal(){

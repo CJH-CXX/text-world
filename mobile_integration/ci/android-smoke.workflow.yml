@@ -5,7 +5,7 @@ permissions: { contents: read }
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -29,6 +29,7 @@ jobs:
           retention-days: 3
           path: |
             **/mobile_integration/evidence/[01]*.png
+            **/mobile_integration/evidence/runtime-upgrade-*.txt
             **/mobile_integration/evidence/[01]*.xml
             **/mobile_integration/evidence/29-*.png
             **/mobile_integration/evidence/29-*.xml

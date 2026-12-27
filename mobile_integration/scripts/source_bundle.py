@@ -6,7 +6,7 @@ dev=sys.argv[1:]==['--dev-checkpoint']
 if sys.argv[1:] and not dev: raise SystemExit('Supported switch: --dev-checkpoint')
 dist=base/'dist';dist.mkdir(exist_ok=True);name=dist/('TextWorld_0.3.0-dev_source.zip' if dev else 'TextWorld_M9_0.3.0_src.zip')
 def path_for(n):
- if n in ('actor_projection.py','portable_runtime.py','portable_projection.py','world_delete.py','world_shelf.py','world_editor.py','mobile.py','mobile_episode.py','billing.py','world_advisor.py','world_backup.py'):return 'mobile_integration/assets/'+n
+ if n in ('save_publish.py','actor_projection.py','portable_runtime.py','portable_projection.py','world_delete.py','world_shelf.py','world_editor.py','mobile.py','mobile_episode.py','billing.py','world_advisor.py','world_backup.py'):return 'mobile_integration/assets/'+n
  if n.startswith(('genesis_system/','ane_engine/','portable_engine/','rule_config/')):return n
  return 'lite_engine/'+n
 def public_extra(n):

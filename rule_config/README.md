@@ -54,3 +54,5 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lite_engine:. python -B -m unittest discove
 使用V030实际M9 Kernel/SQLite及领域校验、纯合成导入原档；没有付费模型，没有用户真实私档，没有改写V029。测试全部为真正内核创建后的候选预览；另测试旧规则实际结算之后拒绝替换。真实用户原档独立私有环境仅汇计数。
 
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
+
+发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。

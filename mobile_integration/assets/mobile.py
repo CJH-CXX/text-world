@@ -1,5 +1,5 @@
 """Local-only JNI entry: player identity is fixed by WGS, never trusted from a UI action."""
-import json,os,re,sqlite3,time,uuid,threading
+import json,os,re,sqlite3,time,uuid,threading,tempfile
 from pathlib import Path
 from lite import LiteWorld,DeepSeek,ResponseUsageError
 from performance import FastWorld,VerifiedWorldPool,revision,record,collect,narrative_rows
@@ -13,6 +13,7 @@ import mobile_episode as episodes
 import world_shelf as shelf
 import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
+from save_publish import seal_sqlite,publish_new,recover,is_publish_pending
 PENDING={}; INTENTS={}; PLANS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
@@ -303,6 +304,8 @@ def _handle(q,events=None):
  import world_delete as deletion
  events=events or RequestEvents()
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
+ if op in ('shelf','create','backup_import','portable_confirm','world_delete_preview','world_delete_confirm'):publication_recovery=recover(root)
+ else:publication_recovery=[]
  if op=='world_delete_preview':
   return deletion.preview(root,q.get('id'),evict=WORLD_POOL.evict)
  if op=='world_delete_confirm':
@@ -337,7 +340,7 @@ def _handle(q,events=None):
   wpath(root,q['id']);return export_world(root,q['id'])
  if op=='backup_import':
   from world_backup import import_world
-  return import_world(root,q.get('content'))
+  return import_world(root,q.get('content'),cancel=events.cancelled)
  if op=='catalog':return catalogue()
  if op=='randomize':
   from genesis_system import randomize
@@ -364,14 +367,24 @@ def _handle(q,events=None):
   opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),events=events) if q.get('online') is True and q.get('write_opening') is True else None
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
   events.phase('creating')
-  for _ in range(10):
-   id=uuid.uuid4().hex;stage=root/(id+'.pending')
-   if not stage.exists() and not (root/(id+'.sqlite')).exists() and not deletion.is_blocked(root,id):break
-  else:raise ValueError('无法分配新的世界编号；原存档未修改')
-  w=LiteWorld(stage,offline=True,mode=q['mode'])
-  try:init=initialize(w,m,confirmed=True)
-  finally:w.close()
-  os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token']);events.phase('world_created',revision=init['revision'],world=id)
+  td=tempfile.TemporaryDirectory(prefix='.twcreate-',dir=root)
+  pub=None
+  try:
+   stage=Path(td.name)/'world.sqlite'
+   w=LiteWorld(stage,offline=True,mode=q['mode'])
+   try:
+    init=initialize(w,m,confirmed=True);w.kernel.verify();tip=seal_sqlite(w.kernel.db)
+    require(tip[0]==init['revision'],'初始化游标不匹配')
+   finally:w.close()
+   pub=publish_new(stage,root,blocked=lambda identifier:deletion.is_blocked(root,identifier),
+       cancel=events.cancelled,preferred='rename_noreplace',allow_reservation=True,expected_tip=tip)
+   id=pub['id'];PENDING.pop(q['token'])
+  finally:
+   try:td.cleanup()
+   except OSError:
+    if pub is None:raise
+    pub['warnings'].append('已保存完整新世界，隐藏暂存文件暂未清理。')
+  events.phase('world_created',revision=init['revision'],world=id)
   if opening_client is not None:
    # Creation already committed. Failure to render does not conceal the created save.
    try:
@@ -379,7 +392,7 @@ def _handle(q,events=None):
      require(episodes.initial_revision(live.kernel)==init['revision'],'初始化游标不匹配')
      episodes.episode(st,live,id,PLAYER,init['revision'],opening_client,events=events,card_catalogue=card_catalogue(live))
    except Exception:pass
-  return {'id':id,'initial_revision':init['revision']}
+  return {'id':id,'initial_revision':init['revision'],'publication_warnings':pub['warnings']}
  if op=='world_rename':
   id=q['id'];title=shelf._title(q.get('title'));p=wpath(root,id)
   with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
@@ -391,12 +404,12 @@ def _handle(q,events=None):
  if op=='shelf':
   result=[];archived=[];listing=shelf.statuses(root)
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
-   if not shelf.ID.fullmatch(p.stem) or deletion.is_blocked(root,p.stem):continue
+   if not shelf.ID.fullmatch(p.stem) or deletion.is_blocked(root,p.stem) or is_publish_pending(root,p.stem):continue
    local=listing.get(p.stem,{})
    with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
     revision(w.kernel);item=book(w,p.stem,root,local)
     (archived if item['archived'] else result).append(item)
-  return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root)}
+  return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
  offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm') or not q.get('online',False)

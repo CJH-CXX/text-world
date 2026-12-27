@@ -8,6 +8,7 @@ from lite import LiteWorld
 from portable_engine import portable as P
 from portable_engine.natural_import import parse_natural,NaturalImportError
 from domain_ledger import replay as replay_domain
+from save_publish import seal_sqlite,publish_new,PublishError
 
 _LOCK=threading.RLock()
 _PLANS={}
@@ -157,32 +158,35 @@ def confirm(root,token,*,confirmed=False,mode='ultra',source_digest=None,events=
             if hasattr(events,'phase'):events.phase('world_created',revision=result['revision'],world=result['id'])
             else:_send(events,'world_created')
             return {**result,'status':'imported','native_backup':True}
-        with tempfile.TemporaryDirectory(prefix='.twportable-import-',dir=root) as tmp:
-            stage=Path(tmp)/'world.sqlite'
+        td=tempfile.TemporaryDirectory(prefix='.twportable-import-',dir=root)
+        pub=None
+        try:
+            stage=Path(td.name)/'world.sqlite'
             w=LiteWorld(stage,offline=True,mode=mode)
             try:
                 out=P.initialize(w,v['plan'],confirmed=True)
                 w.kernel.verify()
-                if w.kernel.db.execute('PRAGMA integrity_check(1)').fetchone()!=('ok',):
-                    raise P.PortableError('sqlite_integrity','迁移后的数据库校验未通过。')
-                w.kernel.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-                w.kernel.db.execute('PRAGMA journal_mode=DELETE')
+                tip=seal_sqlite(w.kernel.db)
+                if tip[0]!=out['revision']:raise P.PortableError('sqlite_tip','迁移后的事件游标不一致。')
             finally:w.close()
             if _cancelled(events):raise P.PortableError('cancelled','已取消，原有世界未修改。')
-            os.chmod(stage,0o600)
-            with stage.open('rb') as f:os.fsync(f.fileno())
             from world_delete import is_blocked
-            for _ in range(12):
-                identifier=uuid.uuid4().hex
-                if is_blocked(root,identifier):continue
-                try:os.link(stage,root/(identifier+'.sqlite'))
-                except FileExistsError:continue
-                break
-            else:raise P.PortableError('save_id','无法分配新存档编号；原有世界未修改。')
+            try:
+                pub=publish_new(stage,root,blocked=lambda identifier:is_blocked(root,identifier),
+                                cancel=lambda:_cancelled(events),preferred='rename_noreplace',
+                                allow_reservation=True,expected_tip=tip)
+            except PublishError as exc:
+                raise P.PortableError(exc.code,str(exc)) from None
+            identifier=pub['id']
             _PLANS.pop(token,None)
+        finally:
+            try:td.cleanup()
+            except OSError:
+                if pub is None:raise
+                pub['warnings'].append('已保存完整新世界，隐藏暂存文件暂未清理。')
         if hasattr(events,'phase'):events.phase('world_created',revision=out['revision'],world=identifier)
         else:_send(events,'world_created')
-        return {**out,'id':identifier,'mode':mode,'status':'imported','no_replay_of_source_history':True}
+        return {**out,'id':identifier,'mode':mode,'status':'imported','no_replay_of_source_history':True,'publication_warnings':pub['warnings']}
 
 def portable_state(world):
     root=world.kernel.record_at(1) if hasattr(world.kernel,'record_at') else world.kernel.records()[0]

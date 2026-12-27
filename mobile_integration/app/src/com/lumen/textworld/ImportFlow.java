@@ -19,6 +19,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
@@ -328,7 +329,7 @@ final class ImportFlow {
                         "token",preview.token,"source_digest",preview.sourceDigest,"confirmed",true,"mode",runtimeMode),work.stream);
                 String id=ImportProtocol.confirmedId(result);
                 if(id.equals(oldWorld))throw new IOException("新世界编号与原存档相同，未确认导入回执。");
-                return obj("id",id);
+                return obj("id",id,"publication_warnings",result.optJSONArray("publication_warnings"));
             }finally{PythonBridge.StreamSession s=work.stream;if(s!=null)s.close();work.stream=null;}
         },result->{
             if(operation!=work)return;
@@ -336,7 +337,8 @@ final class ImportFlow {
             String id=result.getString("id");
             // Open the confirmed new save. Never invoke create/preview/article
             // generation from the import UI or replace the original world.
-            a.toast("已创建独立世界，接续当前节点。");a.open(id);
+            JSONArray warning=result.optJSONArray("publication_warnings");
+            a.toast(warning!=null&&warning.length()>0?"世界已保存；"+warning.optString(0):"已创建独立世界，接续当前节点。");a.open(id);
         },reason->{
             if(operation!=work)return;
             work.panel.dismiss();operation=null;
