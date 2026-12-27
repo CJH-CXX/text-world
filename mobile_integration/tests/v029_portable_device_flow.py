@@ -42,11 +42,16 @@ def run():
  tap('回到阅读末尾');tap('历史档案',True,True)
  find('导入历史档案',20);find(ORIGINAL,20,True);find(SUMMARY,20,True)
  find('该档案条目没有原文',20,True);snap('29-archive-exact-original-summary-missing')
- tap('返回场景');tap('回到阅读末尾');tap('原档待选',True)
- tap('询问周样的意见。',True)
+ tap('返回场景');tap('回到阅读末尾')
+ # Exact new folded picker label: avoid clicking the noninteractive prose
+ # '原档待选择尚未执行' which happens to share its prefix.
+ choice_link=locate(lambda t:next((n for n in t.iter('node') if n.get('text')=='原档待选 1 项' and n.get('enabled')=='true'),None),'exact pending option link',20,True)
+ coords(choice_link);find('原档中未执行的选择',20)
+ option=locate(lambda t:next((n for n in t.iter('node') if n.get('text')=='询问周样的意见。' and n.get('enabled')=='true'),None),'exact archived option on choice sheet',18,True)
+ coords(option)
  # Selecting a previous option merely fills draft; no automatic execution.
  edit=locate(lambda t:next((n for n in t.iter('node') if n.get('class')=='android.widget.EditText' and n.get('text')=='询问周样的意见。'),None),'actual pending choice draft',18)
- snap('29-original-choice-not-executed')
+ find('原档待选 1 项',18,True);snap('29-original-choice-not-executed')
  tap('系统');find('示例计分板',20,True);find('系统绑定余额',20,True)
  find('兑换一份示例手册',20,True);confirm_button('确认兑换');find('实际消耗',18,True)
  confirm_button('确认兑换')
