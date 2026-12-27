@@ -1,0 +1,71 @@
+name: Publish verified Android APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'releases/latest.json'
+      - '.github/workflows/publish-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: textworld-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact public commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git fetch --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Reassemble and verify distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, re
+          from pathlib import Path
+          m=json.loads(Path('releases/latest.json').read_text())
+          assert m['schema']=='TW-release-1' and m['package']=='com.lumen.textworld'
+          assert re.fullmatch(r'releases/[A-Za-z0-9_.-]+\.apk',m['apk']) and '..' not in m['apk']
+          assert re.fullmatch(r'[a-zA-Z0-9._-]+',m['versionName'])
+          assert 0 < m['size'] <= 100*1024*1024
+          def verify(data,item):
+              assert len(data)==item['size']
+              assert hashlib.sha256(data).hexdigest()==item['sha256']
+          if 'chunks' in m:
+              chunks=m['chunks']
+              assert 0 < len(chunks) <= 128
+              data=bytearray()
+              for i,item in enumerate(chunks,1):
+                  assert item['path']==m['apk']+f'.part{i:03d}'
+                  b=Path(item['path']).read_bytes()
+                  verify(b,item)
+                  data.extend(b)
+          else:
+              data=Path(m['apk']).read_bytes()
+          verify(data,m)
+          Path('verified').mkdir(exist_ok=True)
+          out=Path('verified')/Path(m['apk']).name
+          out.write_bytes(data)
+          (Path('verified')/'tag.txt').write_text('v'+m['versionName'])
+          print(f'AR: {out.name} {len(data)} bytes {m["sha256"]}')
+          PY
+      - name: Publish immutable versioned asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(cat verified/tag.txt)"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version already exists; refusing to overwrite published assets."
+            exit 0
+          fi
+          gh release create "$tag" verified/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TextWorld $tag" --notes "SHA-256 verified from the repository's release manifest. Install over the existing app; future Android updates are available inside TextWorld."
