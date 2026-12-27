@@ -1,13 +1,13 @@
 {
   "schema": "TW-release-1",
   "package": "com.lumen.textworld.next",
-  "versionCode": 14,
+  "versionCode": 15,
   "versionName": "0.3.2-m9",
   "abi": "arm64-v8a",
   "apk": "releases-next/TextWorld_M9_0.3.2_arm64.apk",
   "size": 19318363,
   "sha256": "65fba657b9a0dec3dc32b673bde86fc6b3e6fbee64e539011dbda22fef02021a",
-  "notes": "真实规则确认登记、赠礼库存锁定与独立NPC接受或拒绝、真实有限返还、同章可信结算卡、V4原生与Portable完整事件重演；保留旧档。",
+  "notes": "真实阶段修习授权与安全自动推进，已付恢复不重复扣材料，重要场景依据真实因果和独立人物事实生成；保留原有世界、Key与阅读设置。",
   "chunks": [
     {
       "path": "releases-next/TextWorld_M9_0.3.2_arm64.apk.part001",
