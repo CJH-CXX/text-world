@@ -16,6 +16,7 @@ def fixture():
 class Paths(unittest.TestCase):
  def setUp(self):
   t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.d=Path(t.name)
+  presentation=patch.object(mobile.DeepSeek,'presentation',lambda provider,i,p,n:provider(i,p,n));presentation.start();self.addCleanup(presentation.stop)
  def q(self,op,**v):return mobile.handle(dict(root=str(self.d),op=op,**v))
  def new(self):
   p=self.q('preview',source='一座小城',config={'family':'都市日常'});self.assertEqual(p['generator'],'本机规则候选 · 无模型请求')

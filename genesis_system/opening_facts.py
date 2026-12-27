@@ -29,6 +29,20 @@ def _collect(sc,conf,actor,initial_observations=()):
     time=conf.get('time_origin')
     if isinstance(time,str) and time!='待确认':add('time','世界开局时间：'+time+'。')
     add('place','我目前所在地点：'+str(loc.get('label',place))+'。')
+    if conf.get('scenario_origin')=='system_assumption' and isinstance(loc.get('description'),str):
+        add('scene','我眼前的场所：'+loc['description'])
+    for gid,g in sorted(civ.get('groups',{}).items()):
+        role=g.get('members',{}).get(actor)
+        if role is None or g.get('place')!=place:continue
+        if role=='founder':
+            label='初建宗门' if gid=='opening_sect' else gid
+            add('organization','我确实是'+label+'的创立者，眼下已有'+str(len(g['members']))+'名正式登记成员（含自己）；不是凭称号自动获得其他人的效忠。')
+            vault=g.get('vault',{})
+            add('organization','宗门当前库房：'+('、'.join(str(v)+'单位'+LABELS.get(k,k) for k,v in sorted(vault.items()) if v>0) or '尚无已登记物资')+'。')
+    sy=cfg.get('system',{})
+    if sy.get('enabled') is True and sy.get('owner')==actor and sy.get('generation')==2:
+        add('system','开局时系统已绑定我本人。初始新手礼包尚未领取，不应把待领奖励写成现有物资。')
+        add('system',''+('当前宗门主线要求安顿山门、等待真正自主加入的成员、充实库房。' if sy.get('quest_profile')=='sect_founder' else '当前主线是立足生计、建立真实来往。')+'任务进度由已结算行动决定。')
     for edge in world.get('edges',[]):
         if edge.get('from')==place:
             dest=world['places'][edge['to']].get('label',edge['to'])

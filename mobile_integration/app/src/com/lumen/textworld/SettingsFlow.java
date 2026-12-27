@@ -22,6 +22,16 @@ final class SettingsFlow {
     private final MainActivity a;
     private final Context app;
     private final Class<?> vault;
+    private final android.os.Handler updatesTimer=new android.os.Handler(android.os.Looper.getMainLooper());
+    private LinearLayout downloadHost,downloadActions;
+    private android.widget.ProgressBar downloadBar;
+    private android.widget.TextView downloadCaption;
+    private String lastDownloadPhase="";
+    private boolean visible=true;
+    private final Runnable poll=new Runnable(){public void run(){if(!visible||a.isDestroyed()||!"settings".equals(a.page)||downloadHost==null||!downloadHost.isAttachedToWindow())return;refreshDownload();updatesTimer.postDelayed(this,500);}};
+    void pauseUpdates(){visible=false;updatesTimer.removeCallbacks(poll);}
+    void resumeUpdates(){visible=true;updatesTimer.removeCallbacks(poll);if("settings".equals(a.page)&&downloadHost!=null)updatesTimer.post(poll);}
+
 
     SettingsFlow(MainActivity activity) {
         a = activity;
@@ -61,11 +71,12 @@ final class SettingsFlow {
             android.widget.Spinner length=select(box,"篇幅",lengths,r.optString("length","自动"));
             android.widget.Spinner pace=select(box,"叙事节奏（只影响表达，不自动推进时间）",paces,r.optString("pace","均衡"));
             android.widget.Spinner choice=select(box,"可执行建议",suggestions,r.optString("suggestions","按需"));
-            hint(box,"自动：普通有意义情节约 600–1000 字，重要情节约 1000–2000 字。短/中/长/超长为参考目标，素材不足会缩短。联网每个有价值回合最多增加 2 次计费请求；离线与失败保留事实稿。设置仅影响未来生成。");
+            android.widget.Spinner review=select(box,"小说校对",new String[]{"按需","严格","关闭"},r.optString("review_mode","按需"));
+            hint(box,"自动：开篇与重要情节约 1000–2000 字。默认一次正文请求，严格校对最多两次。素材不足或截断时不强行注水，保留有依据的段落。设置仅影响未来生成。");
             ScrollViewForDialog wrap=new ScrollViewForDialog(a,box);
             new AlertDialog.Builder(a).setTitle("叙事篇幅与节奏").setView(wrap)
               .setNegativeButton("取消",null).setPositiveButton("保存",(d,i)->a.req(obj("op","set_episode_settings","settings",
-                    obj("enabled",enabled.isChecked(),"length",String.valueOf(length.getSelectedItem()),"pace",String.valueOf(pace.getSelectedItem()),"suggestions",String.valueOf(choice.getSelectedItem()))),saved->{
+                    obj("enabled",enabled.isChecked(),"length",String.valueOf(length.getSelectedItem()),"pace",String.valueOf(pace.getSelectedItem()),"suggestions",String.valueOf(choice.getSelectedItem()),"review_mode",String.valueOf(review.getSelectedItem()))),saved->{
                         if(a.view!=null)a.view.put("episode_options",saved);
                         if("reader".equals(a.page))a.screen("reader");
                         a.toast("叙事设置已保存");
@@ -357,33 +368,47 @@ final class SettingsFlow {
     }
 
     private void githubSettings(LinearLayout host) {
+        updatesTimer.removeCallbacks(poll);
         host.removeAllViews();
-        hint(host, "匿名检查 GitHub 公开版本，无需令牌。不会上传存档或模型密钥。");
-        button(host, "检查更新", () -> a.runJob("正在检查公开版本", GithubUpdate::check,
-                result -> {
-                    a.availableRelease = result;
-                    githubSettings(host);
-                }, null));
-        JSONObject release = a.availableRelease;
-        if (release != null) {
-            boolean newer = release.optInt("versionCode") > GithubUpdate.CURRENT;
-            hint(host, (newer ? "发现新版本 " : "没有更高版本，公开版本 ")
-                    + release.optString("versionName") + "\n" + release.optString("notes"));
-            if (newer) button(host, "下载并验证新版 APK", () -> a.runJob("正在下载并核对签名", () -> {
-                GithubUpdate.download(app, release);
-                return obj();
-            }, ignored -> new AlertDialog.Builder(a)
-                    .setTitle("安装包验证通过")
-                    .setMessage("哈希、包名、版本与签名已核对。是否打开系统安装器？")
-                    .setNegativeButton("稍后", null)
-                    .setPositiveButton("打开安装器", (d, i) -> {
-                        try { a.startActivity(GithubUpdate.installer(a)); }
-                        catch (Exception error) { a.toast("无法打开安装器，请检查安装权限"); }
-                    }).show(), null));
+        hint(host,"匿名检查 GitHub 公开版本，无需令牌。安装包可在后台下载并验证，不会上传存档或模型密钥。");
+        button(host,"检查更新",()->a.runJob("正在检查公开版本",GithubUpdate::check,r->{a.availableRelease=r;githubSettings(host);},null));
+        JSONObject release=a.availableRelease;
+        if(release!=null){
+            boolean newer=release.optInt("versionCode")>GithubUpdate.installedVersion(a);
+            hint(host,(newer?"发现新版本 ":"没有更高公开版本 ")+release.optString("versionName")+"\n"+release.optString("notes"));
+            if(newer)button(host,"下载并验证新版 APK",()->{
+                try{
+                    if(UpdateDownloadService.start(a,release)){
+                        if(android.os.Build.VERSION.SDK_INT>=33&&a.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED&&!a.getPreferences(0).getBoolean("asked_update_notifications",false)){
+                            a.getPreferences(0).edit().putBoolean("asked_update_notifications",true).apply();
+                            a.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},609);
+                        }
+                        a.toast("已启动下载，可切换到后台");refreshDownload();
+                    }
+                }catch(Exception e){a.toast("更新任务无法启动："+e.getMessage());}
+            });
         }
-        button(host, "打开开源项目", () -> browse(GithubUpdate.WEB));
+        downloadHost=a.col();host.addView(downloadHost);downloadCaption=a.text("",14,a.TEXT);downloadHost.addView(downloadCaption);
+        downloadBar=new android.widget.ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);downloadBar.setMax(100);a.margin(downloadHost,downloadBar,6,3);
+        downloadActions=a.col();downloadHost.addView(downloadActions);lastDownloadPhase="";refreshDownload();
+        button(host,"打开开源项目",()->browse(GithubUpdate.WEB));
+        updatesTimer.post(poll);
     }
-
+    private void refreshDownload(){
+        if(downloadHost==null)return;UpdateDownloadService.Status s=UpdateDownloadService.status(a);
+        if(UpdateDownloadService.IDLE.equals(s.phase)){downloadHost.setVisibility(View.GONE);lastDownloadPhase="";return;}
+        downloadHost.setVisibility(View.VISIBLE);
+        downloadCaption.setText(s.message+"\n"+s.percent()+"% · "+String.format(java.util.Locale.ROOT,"%.2f / %.2f MiB",s.downloaded/1048576.0,s.total/1048576.0));
+        downloadBar.setIndeterminate("queued".equals(s.phase)||"verifying".equals(s.phase));downloadBar.setProgress(s.percent());
+        if(lastDownloadPhase.equals(s.phase))return;lastDownloadPhase=s.phase;downloadActions.removeAllViews();
+        if(s.active())button(downloadActions,"取消下载（保留已校验分块）",()->{UpdateDownloadService.cancel(a);refreshDownload();});
+        else if("complete".equals(s.phase))button(downloadActions,"打开安装器",()->{
+            final Intent[] install=new Intent[1];a.runJob("重新核对已下载 APK…",()->{install[0]=GithubUpdate.installer(a);return obj();},result->{try{a.startActivity(install[0]);}catch(Exception error){a.toast("无法打开安装器，请检查系统安装权限");}},null);
+        });
+        else if(java.util.Arrays.asList("failed","cancelled","interrupted").contains(s.phase))button(downloadActions,"继续下载 / 重试",()->{
+            try{UpdateDownloadService.retry(a);refreshDownload();}catch(Exception e){a.toast("暂时无法续传："+e.getMessage());}
+        });
+    }
     private void browse(String url) {
         try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception error) { a.toast("无法打开浏览器"); }

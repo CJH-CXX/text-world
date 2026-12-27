@@ -1,0 +1,260 @@
+"""Bounded, non-executing presentation normalization and paragraph-level checks.
+Unrestricted creative prose is NOT mechanically proven true. The caller must
+label it editorial and retain the actual world facts separately.
+"""
+import json,re,socket
+from urllib.error import HTTPError,URLError
+from copy import deepcopy
+
+MAX_RAW=40000
+ID=re.compile(r'(?:[EBIS][0-9]+(?:\.[0-9]+){0,3})\Z')
+Q=re.compile(r'\{\{Q:([A-Z][A-Za-z0-9.]+)\}\}')
+QUOTED=re.compile(r'「([^「」]*)」|“([^“”]*)”|『([^『』]*)』|(?<![A-Za-z0-9])"([^"\n]*)"')
+NUM=re.compile(r'(?<![A-Za-z0-9])\d+(?:\.\d+)?')
+FENCED=re.compile(r'^\s*```(?:json|markdown|md|text)?\s*\n?(.*?)\n?\s*```\s*$' ,re.S|re.I)
+# New, unrecorded sensory and decisive state claims are treated as high-risk.
+# Not a style ban: these phrases may be used with a cited actual source.
+RISKY=('淅沥','雨滴','雨声','雨幕','下起雨','下起雪','雪花','阳光','夕阳','月光','风吹','微笑','笑了','皱眉','皱起眉','红了脸','脸颊发红','点点头','摇了摇头','叹了口气','握住','拍了拍','转身离开','递给','掏出','抽出','心跳加快','扑进','拥抱','泪水','眼泪','嘴角')
+TRANSITIONS=[
+ (r'(?:正式(?:拜入|加入)|拜.{0,6}为师|(?:已|正式|从此)成为.{0,12}弟子|正式收徒)',{'civ_join','org_join','org_create','organization'}),
+ (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'goal','innovation_result','progression'}),
+ (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer'}),
+ (r'(?:结为道侣|正式成婚|正式订婚|正式确立恋爱关系|突然爱上|无条件服从|全都归顺)',{'relationship_change','organization','goal'}),
+]
+NPC_PRIVATE=re.compile(r'(?:他|她|对方|那人)(?:[^。！？；，\n]{0,7})(?:心想|暗自想到|心中决定|心里想着|内心其实|默默决定)')
+NEGATION=re.compile(r'(?:没有|没能|尚未|还未|未曾|并未|不是|不代表|不意味着|不能|不曾|不等于|不打算|还没|拒绝|未确认|不必|不要|不可能|未必|并非|并不是|无需|无须|未|不)[^。！？；，\n]{0,8}$')
+def _unsupported_transition(text,cited_facts,cited):
+    kinds={f.get('kind') for f in cited_facts if f.get('phase')=='current' and not any(x in str(f.get('text','')) for x in ('没有成功','尝试了但','未结算'))}
+    for pattern,allowed in TRANSITIONS:
+        for m in re.finditer(pattern,text):
+            if NEGATION.search(text[max(0,m.start()-18):m.start()]):continue
+            if not kinds&allowed and m.group() not in cited: return True
+    for m in NPC_PRIVATE.finditer(text):
+        if m.group() not in cited:return True
+    return False
+class PresentationError(ValueError):pass
+
+def safe_error(exc):
+    """No raw exception strings, model body, credentials or header details leave here."""
+    if isinstance(exc,HTTPError):
+        return {400:'provider_bad_request',401:'provider_auth',402:'provider_balance',403:'provider_forbidden',404:'provider_model_missing',429:'provider_rate_limit'}.get(exc.code,'provider_unavailable' if 500<=exc.code<=599 else 'provider_http')
+    if isinstance(exc,(TimeoutError,socket.timeout)):return 'provider_timeout'
+    if isinstance(exc,URLError):
+        return 'provider_timeout' if isinstance(exc.reason,(TimeoutError,socket.timeout)) else 'provider_network'
+    kind=type(exc).__name__
+    if kind=='BudgetError':return 'provider_budget'
+    if kind=='ResponseUsageError':
+        reason=getattr(exc,'reason_code',None)
+        return reason if reason in ('provider_empty','provider_truncated','provider_filtered','provider_format','provider_invalid_finish') else 'provider_format_or_empty'
+    if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)):return 'provider_format'
+    if isinstance(exc,OSError):return 'provider_network'
+    return 'provider_failure'
+
+def _ids(x):
+    if isinstance(x,str):x=re.split(r'[,，、\s]+',x.strip())
+    if not isinstance(x,list) or any(not isinstance(i,str) or not ID.fullmatch(i.strip()) for i in x):return None
+    return list(dict.fromkeys(i.strip() for i in x))
+
+def _plain_refs(text):
+    refs=[]
+    # Only citation-shaped brackets stripped; other prose punctuation preserved.
+    def take(m):
+        ids=_ids(m.group(1))
+        if ids is None or not ids:return m.group(0)
+        refs.extend(ids);return ''
+    text=re.sub(r'[〔\[]\s*((?:[EBIS]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBIS]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
+    return text.strip(),list(dict.fromkeys(refs))
+
+def _plain(text,truncated):
+    text=text.strip()
+    items=[]
+    for p in re.split(r'\n\s*\n',text):
+        p=p.strip()
+        if not p or re.fullmatch(r'(?:#{1,6}\s*)?(?:正文|小说正文|文本|改写|小说片段|开篇)(?:[：:]?)',p):continue
+        para,refs=_plain_refs(p)
+        if para:items.append({'refs':refs,'text':para,'refs_inferred':not bool(refs)})
+    if truncated and items and not re.search(r'[。！？」』）]$',items[-1]['text']):
+        items.pop()
+    return items
+
+def _recover_json_prefix(text,field='paragraphs'):
+    """Only complete objects in an explicitly labelled paragraphs array."""
+    m=re.search(r'[" ]'+re.escape(field)+r'"\s*:\s*\[',text)
+    if not m:return []
+    i=m.end();parsed=[];dec=json.JSONDecoder()
+    while i<len(text) and len(parsed)<40:
+        while i<len(text) and text[i] in ' \r\n\t,':i+=1
+        if i>=len(text) or text[i]==']':break
+        if text[i]!='{':break
+        try:obj,end=dec.raw_decode(text,i)
+        except (ValueError,RecursionError):break
+        if not isinstance(obj,dict):break
+        parsed.append(obj);i=end
+    return parsed
+
+def normalize_response(raw):
+    """Return canonical paragraph candidates + transport flags.
+    Never reveal content from reasoning/debug fields or malformed JSON tail.
+    """
+    flags={'truncated':False,'format':'json','invalid_rows':0}
+    def normalize(x,depth=0):
+        if depth>5:raise PresentationError('draft_shape')
+        if isinstance(x,dict):
+            if 'choices' in x and 'paragraphs' not in x:
+                try:
+                    choice=x['choices'][0];return normalize({'content':choice['message']['content'],'finish_reason':choice.get('finish_reason','stop')},depth+1)
+                except (IndexError,KeyError,TypeError):raise PresentationError('provider_empty') from None
+            if 'content' in x and ('finish_reason' in x or set(x)<= {'content','metadata'}):
+                finish=x.get('finish_reason','stop')
+                if finish not in ('stop','length',None):raise PresentationError('provider_filtered')
+                if finish=='length':flags['truncated']=True
+                return normalize(x['content'],depth+1)
+            if isinstance(x.get('paragraphs'),list):return x['paragraphs']
+            if isinstance(x.get('paragraphs'),str):return normalize(x['paragraphs'],depth+1)
+            if isinstance(x.get('text'),str):
+                return [x] if 'refs' in x else _plain(x['text'],flags['truncated'])
+            for k in ('result','output','data','response','chapter','draft'):
+                if k in x and isinstance(x[k],(dict,list,str)):return normalize(x[k],depth+1)
+            raise PresentationError('draft_shape')
+        if isinstance(x,list):return x
+        if not isinstance(x,str) or not x.strip():raise PresentationError('provider_empty')
+        if len(x)>MAX_RAW:raise PresentationError('provider_format')
+        x=x.strip().lstrip('\ufeff')
+        fenced=FENCED.fullmatch(x)
+        if fenced:x=fenced.group(1).strip();flags['format']='markdown_json'
+        elif x.startswith('```'):
+            x=re.sub(r'^```(?:json|markdown|md|text)?\s*','',x,count=1,flags=re.I)
+            x=re.sub(r'\s*```$','',x,count=1);flags['format']='markdown'
+        if re.match(r'^\[[EBIS]\d+(?:\.\d+)*\]',x):
+            flags['format']='plaintext';return _plain(x,flags['truncated'])
+        if x.startswith(('{','[','"')) or ('"paragraphs"' in x and '{' in x[:100]):
+            # Allow a harmless heading before a JSON object; no trailing content accepted.
+            if not x.startswith(('{','[','"')):x=x[x.index('{'):]
+            try:return normalize(json.loads(x),depth+1)
+            except (json.JSONDecodeError,RecursionError):
+                partial=_recover_json_prefix(x)
+                if partial:flags['truncated']=True;flags['format']='json_prefix';return partial
+                raise PresentationError('provider_truncated' if flags['truncated'] else 'provider_format') from None
+        flags['format']='plaintext';return _plain(x,flags['truncated'])
+    rows=normalize(raw)
+    out=[]
+    for item in rows[:40]:
+        if isinstance(item,str):
+            out.extend(_plain(item,False));continue
+        if not isinstance(item,dict):flags['invalid_rows']+=1;continue
+        t=item.get('text',item.get('paragraph',item.get('content')))
+        refs=item.get('refs',item.get('references',item.get('sources',[])))
+        if not isinstance(t,str) or not t.strip():flags['invalid_rows']+=1;continue
+        ids=_ids(refs)
+        if ids is None:flags['invalid_rows']+=1;continue
+        t,inline=_plain_refs(t);ids=list(dict.fromkeys(ids+inline))
+        if t:out.append({'refs':ids,'text':t,'refs_inferred':not bool(ids)})
+    if not out:raise PresentationError('draft_shape')
+    return out,flags
+
+def _trigrams(t):
+    segments=re.findall(r'[\u3400-\u9fff]{3,}',t)
+    return {seg[i:i+3] for seg in segments for i in range(len(seg)-2)}
+
+def infer_refs(text,source):
+    """Heuristic source links only, NOT proof of semantics. Never links to unknown state."""
+    grams=_trigrams(text);scores=[]
+    for f in source:
+        quote=f.get('quote');q=quote if isinstance(quote,str) else ''
+        fact=str(f.get('text',''))
+        if q and q in text:scores.append((100,f['id']));continue
+        overlap=len(grams&_trigrams(fact))
+        if overlap>=2:scores.append((overlap,f['id']))
+        elif len(fact)>=4 and fact.rstrip('。') in text:scores.append((5,f['id']))
+    return [i for _,i in sorted(scores,key=lambda p:(-p[0],p[1]))[:6]]
+
+def _replace_exact_quotes(text,known,refs):
+    def substitute(m):
+        q=next(x for x in m.groups() if x is not None)
+        matches=[i for i,f in known.items() if f.get('quote')==q]
+        if len(matches)!=1:raise PresentationError('unrecorded_direct_speech')
+        i=matches[0]
+        if i not in refs:refs.append(i)
+        return '{{Q:'+i+'}}'
+    return QUOTED.sub(substitute,text)
+
+def _echoes_unconfirmed_notes(bare,cited,notes):
+    for note in notes:
+        pieces=re.findall(r'[\u3400-\u9fff]{12,}|[A-Za-z0-9_-]{10,}',note)
+        for part in pieces:
+            if part.isascii():
+                if part in bare and part not in cited:return True
+            else:
+                if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
+    return False
+
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
+    """Drop only invalid paragraphs; identify omissions for factual patching."""
+    known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
+    used_quote=set();used_current=set();accepted=[];bad=[];last=-1;texts=set();total=0
+    for ix,p in enumerate(rows):
+        try:
+            refs=list(p['refs']);t=p['text'].strip()
+            if not t or len(t)>3200 or len(refs)>24 or any(i not in known for i in refs):raise PresentationError('source_ref')
+            # Recover explicit exact quotes even if markup omitted their reference.
+            t=_replace_exact_quotes(t,known,refs)
+            qs=Q.findall(t)
+            for q in qs:
+                if q not in known or 'quote' not in known[q]:raise PresentationError('quote_ref')
+                if q not in refs:refs.append(q)
+            if not refs:refs=infer_refs(t,source)
+            if not refs:raise PresentationError('unlinked_prose')
+            bare=Q.sub('',t)
+            if re.search(r'[「」『』“”"{}\x00-\x08\x0e-\x1f]',bare):raise PresentationError('new_direct_quote_or_control')
+            if re.search(r'(?:说道|答道|问道|应道|回答|说|问)[：:](?!\s*\{\{Q:)',t):raise PresentationError('unrecorded_direct_speech')
+            if len(qs)!=len(set(qs)) or any(q in used_quote for q in qs):raise PresentationError('duplicate_quote')
+            cited=' '.join(str(known[i].get('text',''))+' '+str(known[i].get('quote','')) for i in refs)
+            allowed_nums=set(NUM.findall(cited))
+            if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
+            if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
+            if _unsupported_transition(bare,[known[i] for i in refs],cited):raise PresentationError('unsupported_transition')
+            if _echoes_unconfirmed_notes(bare,cited,protected_notes):raise PresentationError('author_note_not_evidence')
+            pos=sorted({cur[i] for i in refs if i in cur})
+            if pos and pos[0]<last:raise PresentationError('source_order')
+            rendered=Q.sub(lambda m:'「'+known[m[1]]['quote']+'」',t)
+            if rendered in texts:raise PresentationError('duplicate_paragraph')
+            count=len(re.findall(r'[\u3400-\u9fff]',rendered))
+            if total+count>target[1]+max(300,target[1]//3):raise PresentationError('length_over_budget')
+            if pos:last=max(last,pos[-1])
+            refs=list(dict.fromkeys(refs));used_current.update(i for i in refs if i in cur);used_quote.update(qs)
+            total+=count;texts.add(rendered)
+            accepted.append({'refs':refs,'text':rendered,'review_text':t,'quotes':qs,'provenance':'linked_editorial','original_index':ix,'refs_inferred':bool(p['refs_inferred'])})
+        except PresentationError as exc:bad.append({'paragraph':ix,'reason':str(exc)})
+    return accepted,bad,used_current,used_quote
+
+def parse_review(reply,paragraphs):
+    """Keep individually approved reviewer rows even from complete prefix."""
+    def unpack(x,depth=0):
+        if depth>4:return {}
+        if isinstance(x,str):
+            f=FENCED.fullmatch(x)
+            if f:x=f.group(1)
+            try:return unpack(json.loads(x),depth+1)
+            except (ValueError,TypeError,RecursionError):return {'checks':_recover_json_prefix(x,'checks')}
+        if not isinstance(x,dict):return {}
+        if isinstance(x.get('checks'),list):return x
+        if 'choices' in x:
+            try:return unpack(x['choices'][0]['message']['content'],depth+1)
+            except (KeyError,IndexError,TypeError):return {}
+        for p in ('content','result','output','data','response'):
+            if p in x:return unpack(x[p],depth+1)
+        return {}
+    reply=unpack(reply)
+    if not isinstance(reply.get('checks'),list):return [],list(range(len(paragraphs)))
+    checks={};duplicates=set()
+    for row in reply['checks']:
+        if not isinstance(row,dict) or type(row.get('index'))!=int:continue
+        i=row['index']
+        if i in checks:duplicates.add(i)
+        checks[i]=row
+    good=[];bad=[]
+    for i,p in enumerate(paragraphs):
+        r=checks.get(i)
+        if i not in duplicates and isinstance(r,dict) and set(r.get('refs',[]) if isinstance(r.get('refs'),list) and all(isinstance(x,str) for x in r['refs']) else [])==set(p['refs']) and r.get('pass') is True and r.get('issues')==[]:good.append(p)
+        else:bad.append(i)
+    return good,bad

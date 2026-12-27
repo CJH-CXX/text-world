@@ -38,6 +38,8 @@ _META_REQUIRED = _META_KEYS - {'world_context', 'relation_evidence', 'model_init
 _CFG_KEYS = {'schema', 'family', 'subgenre', 'template', 'actor', 'entry', 'resolved_entry',
              'entry_note', 'difficulty', 'difficulty_effect', 'tags', 'system', 'random_seed',
              'character_fields', 'source_sha256', 'genre_pending', 'provenance'}
+_SYSTEM_LEGACY_KEYS = {'enabled','owner','station'}
+_SYSTEM_V2_KEYS = _SYSTEM_LEGACY_KEYS | {'generation','quest_profile','quest_group'}
 _MODEL_KEYS = {'schema', 'status', 'response_sha256', 'proposal_sha256'}
 _ENVELOPE = {'format', 'version', 'engine', 'genesis_schema', 'mode',
              'revision', 'events', 'chain_sha256', 'sha256'}
@@ -131,6 +133,38 @@ def _equal(expected, actual):
     return expected == actual
 
 
+def _system_metadata(root, cfg):
+    """Two exact system generations, not a permissive schema relaxation.
+
+    Old three-field root bindings must remain byte-for-byte unchanged, and
+    use the legacy claim/exchange implementation during replay. A new root
+    encodes only the program-owned, immutable generation-2 quest selection.
+    """
+    sy = cfg['system']
+    need(isinstance(sy, dict) and set(sy) in (_SYSTEM_LEGACY_KEYS,_SYSTEM_V2_KEYS)
+         and type(sy['enabled']) is bool and sy['owner'] == cfg['actor']
+         and sy['station'] == root['world']['positions'][cfg['actor']],
+         '世界系统绑定不一致')
+    if set(sy) == _SYSTEM_LEGACY_KEYS:
+        return
+    need(sy['enabled'] is True and type(sy['generation']) is int and sy['generation'] == 2
+         and sy['quest_profile'] in ('common','sect_founder'), '世界系统代际或主线类型无效')
+    from genesis_system.system_quests import sect_title
+    profile, group = sy['quest_profile'], sy['quest_group']
+    founder = sect_title(cfg, root)
+    need((profile == 'sect_founder') == founder, '世界主线与初始身份不一致')
+    if profile == 'common':
+        need(group is None, '通用主线不得绑定私有宗门')
+    else:
+        need(isinstance(group,str) and _ASSET_ID.fullmatch(group), '宗门主线绑定无效')
+        groups = root['civilization']['groups']
+        candidates = [gid for gid,g in groups.items() if g.get('founder') == sy['owner']
+                      and g.get('place') == sy['station'] and g.get('type') == 'religious']
+        need(candidates == [group] and groups[group].get('members',{}).get(sy['owner']) == 'founder',
+             '宗门主线必须绑定玩家拥有的唯一初始宗门')
+
+
+
 def _metadata(root, *, exporting=False):
     m = root.get('textworld_genesis')
     need(isinstance(m, dict) and _META_REQUIRED <= m.keys() <= _META_KEYS, '世界元数据缺失或版本不支持')
@@ -149,10 +183,7 @@ def _metadata(root, *, exporting=False):
     need(isinstance(cfg['family'], str) and cfg['family'] and isinstance(cfg['subgenre'], str)
          and cfg['subgenre'] and cfg['template'] in ('urban','cultivation','future','general'),
          '世界题材元数据无效')
-    sy = cfg['system']
-    need(isinstance(sy, dict) and set(sy) == {'enabled','owner','station'} and type(sy['enabled']) is bool
-         and sy['owner'] == cfg['actor'] and sy['station'] == root['world']['positions'][cfg['actor']],
-         '世界系统绑定不一致')
+    _system_metadata(root, cfg)
     # The original model-genesis metadata included provider token accounting;
     # those values do not participate in M9 state. Strip them only after
     # checking the original database hash chain, then reseal the backup chain.

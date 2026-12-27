@@ -157,6 +157,9 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
        'tags':tags,'system':{'enabled':flag,'owner':who,'station':place},'random_seed':seed,
        'character_fields':charfacts,'source_sha256':m['source']['sha256'],'genre_pending':f['pending'],
        'provenance':{k:(provenance_for(given,k,given[k]) if k in given else 'system_assumption') for k in ('family','subgenre','title','entry','difficulty','system','tags')}}
+    from .system_quests import configure_offline_sect,configure_system
+    configure_offline_sect(m)
+    configure_system(m)
     return m
 
 
@@ -176,6 +179,8 @@ def validate(m):
         need(cfg['schema']==VERSION and cfg['source_sha256']==m['source']['sha256'],'invalid TextWorld source or schema')
         need(type(sy['enabled']) is bool and sy['owner']==a and sy['station']==p,'invalid system binding')
         if sy['enabled']:need(sc['civilization']['reserves'][p][MERIT]==12,'system reserve not funded at genesis')
+        from .system_quests import validate_system
+        validate_system(sc,sy,cfg)
     except (KeyError,TypeError,ValueError) as e:report['errors'].append(str(e))
     report['ok']=not report['errors']
     return report
@@ -241,7 +246,7 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
     cmd=dict(operation=operation,item=item,quantity=quantity);k=w.kernel
     with k.db:
         k.db.execute('BEGIN IMMEDIATE')
-        rows=k.system_event_rows() if hasattr(k,'system_event_rows') else k.records();sy=metadata(w)['textworld']['system']
+        rows=k.system_event_rows() if hasattr(k,'system_event_rows') else k.records();meta=metadata(w);sy=meta['textworld']['system']
         need(sy['enabled'],'system not enabled');need(actor==sy['owner'],'private system; actor not bound')
         prev=_ops(rows,actor)
         prior=next((r for r in prev if r['request_id']==request_id),None)
@@ -254,12 +259,14 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
         place=sy['station'];need(s['world']['positions'][actor]==place and actor not in s['world']['busy'],'必须到达补给站')
         vault=c['reserves'][place];inv=c['inventories'][actor];evidence=None
         if operation=='claim':
-            need(item==TASK and quantity==1,'unknown quest')
-            need(not any(r['command']['operation']=='claim' and r['command']['item']==TASK for r in prev),'reward already claimed')
-            evidence=_water_evidence(rows,actor);need(evidence,'无已结算的本人取水记录')
-            cost=4;need(vault.get(MERIT,0)>=cost,'insufficient reward reserve')
-            civilization.add(vault,MERIT,-cost);civilization.add(inv,MERIT,cost)
-            delta={MERIT:cost}
+            need(quantity==1,'unknown quest')
+            from .system_quests import root_of,quest_snapshot
+            card=quest_snapshot(root_of(k),meta,s,rows,actor,item=item)[0]
+            need(card['available'],card['status']+'：'+card['title'])
+            evidence=card['progress']['evidence'];delta=copy.deepcopy(card['rewards'])
+            need(all(type(n) is int and n>=0 and vault.get(r,0)>=n for r,n in delta.items()),'insufficient reward reserve')
+            for resource,amount in delta.items():
+                civilization.add(vault,resource,-amount);civilization.add(inv,resource,amount)
         else:
             need(item in GOODS,'unknown offer')
             _,resource,price=GOODS[item];cost=quantity*price
@@ -312,7 +319,9 @@ def panels(w, actor):
             {'label':s['actors'][other].get('name',other),'interactions':rel['interactions'],'source':'自己的交往记录或已确认开局关系'}
             for other,rel in v['relations'].items() if other in s['actors']]))
         ps.append(_panel('organizations','organization','身边的组织',[
-            {'label':gid,'status':g['status'],'own_role':g.get('members',{}).get(actor),
+            {'label':('初建宗门' if gid=='opening_sect' else '绑定宗门' if gid==sy.get('quest_group') else gid),
+             'id':gid,'status':g['status'],'status_text':{'proposed':'初建','active':'已形成'}.get(g['status'],g['status']),
+             'own_role':g.get('members',{}).get(actor),
              'known_members':len(g.get('members',{})),'goal':g.get('goal','')}
             for gid,g in v['groups'].items()]))
         ps.append(_panel('jobs','tasks','当地工作',[{'label':job['label'],'item':jid,
@@ -322,14 +331,14 @@ def panels(w, actor):
             ps.append(_panel('learning','stats','已掌握的技艺',[
                 _line(topic,k['understanding']) for topic,k in v['knowledge'].items()]))
         if show_system:
-            prev=_ops(rows,actor);proof=_water_evidence(rows,actor);here=loc==sy['station']
-            paid=any(r['command']['operation']=='claim' and r['command']['item']==TASK for r in prev)
+            from .system_quests import quest_snapshot,root_of
+            here=loc==sy['station']
+            tasks=[{**card,'label':card['title'],'reward':card['rewards'].get(MERIT,0),'evidence':card['progress'].get('evidence'),'action':'claim'}
+                   for card in quest_snapshot(root_of(k),meta,s,rows,actor) if card['kind']!='binding']
             stock=s['civilization']['reserves'][sy['station']]
             ps.extend([_panel('system.account','stats','专属系统',[_line('绑定人物',p['profile'].get('name',actor)),
                       _line('贡献点',v['inventory'].get(MERIT,0)),_line('补给站',placenames[sy['station']])],'system'),
-                    _panel('system.tasks','tasks','系统委托',[{'item':TASK,'label':'亲自取水一次','reward':4,'evidence':proof,
-                       'status':'已领取' if paid else ('可领取' if proof and here else '返回补给站' if proof else '尚未完成'),
-                       'action':'claim','available':bool(proof and not paid and here and stock.get(MERIT,0)>=4)}],'system'),
+                    _panel('system.tasks','tasks','系统任务',tasks,'system'),
                     _panel('system.shop','shop','补给兑换',[{'item':sku,'label':label,'price':price,'currency':'贡献点',
                        'stock':stock.get(res,0),'action':'buy','available':here and stock.get(res,0)>0 and v['inventory'].get(MERIT,0)>=price}
                        for sku,(label,res,price) in GOODS.items()],'system')])

@@ -15,6 +15,8 @@ USAGE={'prompt_tokens':20,'prompt_cache_hit_tokens':12,'prompt_cache_miss_tokens
 class Episodes(unittest.TestCase):
  def setUp(self):
   self.t=tempfile.TemporaryDirectory();self.addCleanup(self.t.cleanup);self.d=Path(self.t.name);self.calls=[]
+  presentation=patch.object(mobile.DeepSeek,'presentation',lambda provider,i,p,n:provider(i,p,n));presentation.start();self.addCleanup(presentation.stop)
+  self.q('set_episode_settings',settings={'review_mode':'严格'})
  def q(self,op,**kw):return mobile.handle({'root':str(self.d),'op':op,**kw})
  def live(self,**kw):return dict(online=True,key='MOBILE_FIXTURE_ONLY',model='deepseek-flash',**kw)
  def new(self,opening=False):
@@ -153,7 +155,7 @@ class Episodes(unittest.TestCase):
   i=self.scheduled_world()['id'];r=self.q('read',id=i);self.assertEqual(r['revision'],2)
   with closing(Studio(self.d/'reader.db')) as st,closing(LiteWorld(self.d/(i+'.sqlite'),offline=True)) as w:
    with patch.object(mobile.DeepSeek,'__call__',side_effect=self.provider):
-    old=render_episode(st,w.kernel,i,mobile.PLAYER,'a',after=0,through=1,provider=mobile.Meter(self.d,'MOBILE_FIXTURE_ONLY'))
+    old=render_episode(st,w.kernel,i,mobile.PLAYER,'a',after=0,through=1,provider=mobile.Meter(self.d,'MOBILE_FIXTURE_ONLY'),config={'review_mode':'严格','max_calls':2})
    self.assertEqual(old['literary_status'],'reviewed')
    # This is the previous released layout: a real generated opening stored at
    # seq=1 even if initialization committed a second schedule row.

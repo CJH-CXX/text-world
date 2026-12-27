@@ -8,15 +8,15 @@ from ane_engine import Studio
 from ane_engine.longform import EpisodeConfig,render_episode
 from performance import revision,record
 from engine import narrative
-DEFAULT={'enabled':True,'length':'自动','suggestions':'按需'}
+DEFAULT={'enabled':True,'length':'自动','suggestions':'按需','review_mode':'按需'}
 LENGTHS=('自动','短','中','长','超长')
 PACE=('慢节奏','均衡','快节奏')
-TOKENS={'自动':2600,'短':1000,'中':1800,'长':3600,'超长':6000}
+TOKENS={'自动':4200,'短':1000,'中':2200,'长':4200,'超长':6000}
 def dumps(x):return json.dumps(x,ensure_ascii=False,allow_nan=False,separators=(',',':'))
 def strict(x):
  if not isinstance(x,dict) or set(x)-set(DEFAULT):raise ValueError('无效的叙事设置')
  p={**DEFAULT,**x}
- if type(p['enabled']) is not bool or p['length'] not in LENGTHS or p['suggestions'] not in ('展开','按需'):raise ValueError('无效的叙事篇幅或行动提示设置')
+ if type(p['enabled']) is not bool or p['length'] not in LENGTHS or p['suggestions'] not in ('展开','按需') or p['review_mode'] not in ('按需','关闭','严格'):raise ValueError('无效的叙事篇幅或行动提示设置')
  return p
 def setup(s):
  s.db.executescript("""
@@ -67,7 +67,7 @@ def load(s,world,k,seq):
  if row[0]=='started':return {'literary_status':'fallback','literary_reason':'interrupted_no_retry','provider_calls':0,'text':''}
  result=json.loads(row[1])
  return result if isinstance(result,dict) else {}
-def ok(r):return r.get('literary_status') in ('reviewed','verified') and bool(r.get('text'))
+def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial') and bool(r.get('text'))
 def episode(s,w,world,owner,seq,client,*,force=False):
  """One bounded presentation attempt after settlement, or explicit rewrite.
  No attempt is ever initiated by a plain read. A failure keeps a successful
@@ -82,18 +82,19 @@ def episode(s,w,world,owner,seq,client,*,force=False):
  # explicit regeneration completes; pending auto has no previous good result.
  if not ok(previous):
   with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_episode_cache VALUES(?,?,?,?,?)',(world,seq,fp,'started','{}'))
- cfg=EpisodeConfig(enabled=p['enabled'],length=p['length'],generation_tokens=TOKENS[p['length']],review_tokens=1000,max_calls=2)
+ cfg=EpisodeConfig(enabled=p['enabled'],length=p['length'],generation_tokens=TOKENS[p['length']],review_tokens=1000,max_calls=2 if p['review_mode']=='严格' else 1,review_mode=p['review_mode'])
  try:
   is_opening=seq==initial_revision(w.kernel)
-  result=render_episode(s,w.kernel,world,owner,'a',after=0 if is_opening else seq-1,through=seq,provider=client,config=cfg,force=force,opening=is_opening)
+  from world_editor import author_context
+  result=render_episode(s,w.kernel,world,owner,'a',after=0 if is_opening else seq-1,through=seq,provider=client,config=cfg,force=force,opening=is_opening,author_context=author_context(__import__('pathlib').Path(s.db.execute('PRAGMA database_list').fetchone()[2]).parent,world))
  except Exception:
   result={'literary_status':'fallback','literary_reason':'local_presentation_failure','text':'','provider_calls':0}
  # Cache only user-visible presentation fields. Never raw provider packets,
  # private NPC context, key, review prompts, or sources beyond player scope.
- result={k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls')}
+ result={k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls','output_format','partial_reason','rejected_paragraphs','factual_patch_count')}
  if ok(result) or not ok(previous):
   with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_episode_cache VALUES(?,?,?,?,?)',(world,seq,fp,'completed',dumps(result)))
  return result
 def summary(r):
- return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'))}
+ return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'),('output_format',''),('partial_reason',''),('rejected_paragraphs',[]),('factual_patch_count',0),('provider_calls',0))}
 
