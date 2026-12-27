@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite*
+*.p12
+*.jks
+*.keystore
+.env*
+**/cache/
+**/built/
+**/dist/
+**/evidence/
+!mobile_integration/evidence/runtime-sha256.txt

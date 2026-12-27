@@ -1,0 +1,12 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS ane_profile (player TEXT PRIMARY KEY, settings TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ane_skill (name TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'proposal', PRIMARY KEY(name,version));
+CREATE TABLE IF NOT EXISTS ane_active (name TEXT PRIMARY KEY, version INTEGER NOT NULL, FOREIGN KEY(name,version) REFERENCES ane_skill(name,version));
+CREATE TABLE IF NOT EXISTS ane_skill_log (id INTEGER PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS ane_example (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, body TEXT NOT NULL, category TEXT NOT NULL, genre TEXT NOT NULL, scene TEXT NOT NULL, relation TEXT NOT NULL, emotion TEXT NOT NULL, perspective TEXT NOT NULL, style TEXT NOT NULL, quality INTEGER NOT NULL CHECK(quality BETWEEN 0 AND 5), strengths TEXT NOT NULL, weaknesses TEXT NOT NULL, source TEXT NOT NULL, rights TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')), reviewer TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '', external_key TEXT UNIQUE);
+CREATE INDEX IF NOT EXISTS ane_example_scope ON ane_example(owner,state,scope);
+CREATE TABLE IF NOT EXISTS ane_passage (id TEXT PRIMARY KEY, owner TEXT NOT NULL, world TEXT NOT NULL, scope TEXT NOT NULL, source_hash TEXT NOT NULL, scene TEXT NOT NULL, result TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS ane_feedback (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, passage TEXT NOT NULL REFERENCES ane_passage(id), label TEXT NOT NULL, note TEXT NOT NULL, original TEXT NOT NULL, revised TEXT NOT NULL, issues TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS ane_weight (owner TEXT NOT NULL, dimension TEXT NOT NULL, value TEXT NOT NULL, weight INTEGER NOT NULL, PRIMARY KEY(owner,dimension,value));
+CREATE TABLE IF NOT EXISTS ane_migration(version INTEGER PRIMARY KEY, applied TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, description TEXT NOT NULL);
+INSERT OR IGNORE INTO ane_migration(version, description) VALUES (1,'首次安装 ANE 独立叙事侧库；不修改 M9 世界数据库');

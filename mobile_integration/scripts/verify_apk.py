@@ -1,0 +1,19 @@
+from pathlib import Path
+from zipfile import ZipFile
+import io,tempfile,re,hashlib,json,subprocess,sys
+p=Path(__file__).resolve().parents[1]
+with ZipFile(p/'dist/TextWorld_M9_0.2.0.apk') as apk:
+ assert apk.testzip() is None
+ assert not [k for k in apk.namelist() if re.search(r'\.(db|sqlite|p12|jks|pem|keystore)$',k,re.I)]
+ with ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
+  for required in ('engine/acwk.py','engine/narrative.py','lite.py','mobile.py','genesis_system/catalog.json','ane_engine/schema.sql','ane_engine/skills/perspective_control.md','notices/CPython-LICENSE.txt'):assert required in game.namelist(),required
+  for abi in ('arm64-v8a','x86_64'):
+   assert apk.read('lib/'+abi+'/libtwbridge.so')[:4]==b'\x7fELF'
+   assert apk.read('lib/'+abi+'/libpython3.14.so')[:4]==b'\x7fELF'
+   with ZipFile(io.BytesIO(apk.read('assets/'+abi+'.zip'))) as d:assert any(x.startswith('_sqlite3.') for x in d.namelist()) and any(x.startswith('_ssl.') for x in d.namelist())
+  with tempfile.TemporaryDirectory() as t:
+   t=Path(t);game.extractall(t)
+   tests=(p/'tests/test_mobile.py').read_text().replace("sys.path[:0]=[str(base/'assets'),str(base.parent),str(base.parent/'lite_engine')]","sys.path.insert(0,"+repr(str(t))+")")
+   (t/'test_packaged.py').write_text(tests,encoding='utf8')
+   subprocess.run([sys.executable,'-B',str(t/'test_packaged.py')],check=True)
+print("Verified the actual APK's assets, ABI libraries, independent archived M9/WGS/ANE game data on host Python. Does not replace device install/launch.")

@@ -1,0 +1,166 @@
+"""V4.1 experimental discrete-event kernel. Trusted host owns database; agents receive packets only."""
+import sqlite3, json, hashlib, math
+from pathlib import Path
+from . import cognition as cog
+from . import world
+from . import memory, social
+from . import civilization as civ
+from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+
+def dump(x): return json.dumps(x, ensure_ascii=False, sort_keys=True, allow_nan=False)
+def check(ok, msg):
+    if not ok: raise ValueError(msg)
+
+class Kernel:
+    def __init__(self, path):
+        self.db=sqlite3.connect(path)
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.executescript('''CREATE TABLE IF NOT EXISTS log(seq INTEGER PRIMARY KEY, body TEXT NOT NULL, hash TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS no_update BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT,'append only'); END;
+        CREATE TRIGGER IF NOT EXISTS no_delete BEFORE DELETE ON log BEGIN SELECT RAISE(ABORT,'append only'); END;''')
+    def records(self): return [json.loads(r[0]) for r in self.db.execute('SELECT body FROM log ORDER BY seq')]
+    def append(self, event):
+        prev=self.db.execute('SELECT hash FROM log ORDER BY seq DESC LIMIT 1').fetchone()
+        body=dump(event); digest=hashlib.sha256(((prev[0] if prev else '')+body).encode()).hexdigest()
+        self.db.execute('INSERT INTO log(body,hash) VALUES(?,?)',(body,digest))
+    def init(self, actors, resources, secret=None, world_state=None, civilization=None):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE'); check(not self.records(),'already initialized')
+            check(all(isinstance(v,int) and v>=0 for v in resources.values()),'invalid resources')
+            root=dict(kind='root',actors=actors,resources=resources,secret=secret,world=world.initialize(world_state,actors) if world_state is not None else None)
+            if civilization is not None:
+                check(root['world'] is not None,'civilization requires a spatial world')
+                root['civilization']=civ.initialize(civilization,actors,root['world'])
+            self.append(root)
+    def state(self,through=None):
+        rows=self.records();
+        if through is not None:
+            check(type(through) is int and 1<=through<=len(rows),"invalid history point");rows=rows[:through]
+        check(rows and rows[0]['kind']=='root','missing root')
+        root=rows[0]; s=dict(time=0, actors=root['actors'], resources=root['resources'], inbox={a:[] for a in root['actors']}, beliefs={a:{} for a in root['actors']}, pending=[], history={a:[] for a in root['actors']})
+        s['world']=root.get('world')
+        if 'civilization' in root:s['civilization']=root['civilization']
+        s['social']={a:social.initial(p) for a,p in s['actors'].items()}
+        s['memory']={a:memory.initial() for a in s['actors']}
+        s['cognition']={a:cog.initial(p) for a,p in s['actors'].items()}
+        for e in rows[1:]:
+            if e['kind']=='schedule': s['pending'].append(e)
+            elif e['kind'] in ('civ_shock','civ_upgrade'):s['civilization']=e['civilization']
+            elif e['kind']=='batch':
+                if 'civilization' in e:s['civilization']=e['civilization']
+                s['social'].update(e.get('social',{})); s['world']=e.get('world',s['world']); s['time']=e['time']; s['cognition'].update(e.get('cognition',{})); ids=set(e['consumed']); s['pending']=[p for p in s['pending'] if p['id'] not in ids]
+                for p in e['observations']:
+                    obs={'id':p['id'],'text':p['text']}; s['inbox'][p['actor']].append(obs); memory.observe(s['memory'][p['actor']],obs,e['time'])
+                for r in e['results']:
+                    a=r['actor']; s['history'][a].append(r)
+                    for b in r['beliefs']:
+                        s['beliefs'][a][b['claim']]=b; memory.revise(s['memory'][a],b,e['time'])
+                    s['memory'][a]['cursor']=e.get('memory_cursors',{}).get(a,s['memory'][a]['cursor'])
+                    if r['status']=='accepted' and r['action']['kind'] in ('take','eat'): s['resources'][r['action']['resource']]-=1
+                    if r['status']=='accepted' and r['action']['kind']=='say':
+                        for target in r['action']['targets']:
+                            obs={'id':r['id'],'text':r['action']['text'],'speaker':a}; s['inbox'][target].append(obs); memory.observe(s['memory'][target],obs,e['time'])
+        return s
+    def schedule(self, time, actor, text):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE'); s=self.state(); check(actor in s['actors'] and isinstance(time,int) and time>=s['time'] and isinstance(text,str),'invalid event')
+            self.append(dict(kind='schedule',id='e'+str(len(self.records())),time=time,actor=actor,text=text))
+    def memory_delta(self,a,after=0):
+        return memory.delta(self.state()['memory'][a],after)
+    def packet(self,s,a):
+        packet=dict(social=deepcopy(s['social'][a]), memory_delta=memory.delta(s['memory'][a],s['memory'][a]['cursor']), recall=memory.recall(s['memory'][a]), world=world.view(s['world'],a) if s['world'] is not None else None,actor=a,time=s['time'],profile=s['actors'][a],observations=s['inbox'][a],beliefs=s['beliefs'][a],history=s['history'][a], cognition=cog.advance(s['cognition'][a],s['time']), drives=cog.drives(cog.advance(s['cognition'][a],s['time'])))
+        if 'civilization' in s:
+            packet['civilization']=civ.view(s['civilization'],a,packet['world'])
+            packet['cognition']['hunger']=packet['civilization']['drives']['hunger'];packet['drives']['eat']=packet['civilization']['drives']['hunger']
+            # M8 bounded actor context; full private history retained in kernel and inspector.
+            packet['observations']=packet['observations'][-30:];packet['history']=packet['history'][-20:]
+            for field in ('episodes','beliefs'):
+                packet['memory_delta'][field]=packet['memory_delta'][field][-20:]
+            goals=packet['civilization'].get('goals',[])
+            query=' '.join(str(x)[:96] for x in goals)[:1000]
+            packet['recall']=memory.recall(s['memory'][a],query,limit=12)
+        return packet
+    def shock(self,place,resource,amount):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE');s=self.state();check('civilization' in s,'not a civilization world')
+            civ.shock(s['civilization'],place,resource,amount,s['time'])
+            self.append(dict(kind='civ_shock',time=s['time'],place=place,resource=resource,amount=amount,civilization=s['civilization']))
+    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None):
+        s=self.state(); base=self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]; check(s['pending'] or autonomous or force_actor is not None or (s['world'] and s['world']['busy']),'no pending events'); wakes={a:max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0) for a,c in s['cognition'].items()} if autonomous else {}
+        if force_actor is not None:
+            check(force_actor in s['actors'],'unknown interactive actor')
+            # Lite interactive action joins next naturally occurring batch rather than
+            # looping repeatedly at the current instant and starving distant NPCs.
+            if batch_decide is not None and autonomous:
+                next_times=list(wakes.values())+[p['time'] for p in s['pending']]
+                if s['world'] is not None:next_times += [b['until'] for b in s['world']['busy'].values()]
+                wakes[force_actor]=min(next_times)
+            else:wakes[force_actor]=s['time']
+        t=min([p['time'] for p in s['pending']]+list(wakes.values())+[b['until'] for b in s['world']['busy'].values()] if s['world'] is not None else [p['time'] for p in s['pending']]+list(wakes.values())); s['time']=t
+        if s['world'] is not None: world.complete(s['world'],t)
+        if 'civilization' in s:civ.advance(s['civilization'],t)
+        due=[p for p in s['pending'] if p['time']==t]; actors=sorted({p['actor'] for p in due}|{a for a,w in wakes.items() if w==t})
+        for p in due:
+            obs={'id':p['id'],'text':p['text']}; s['inbox'][p['actor']].append(obs); memory.observe(s['memory'][p['actor']],obs,t)
+        frozen_civ=deepcopy(s.get("civilization"));frozen_world=deepcopy(s["world"]) if frozen_civ is not None else None
+        packets=[self.packet(s,a) for a in actors]
+        if batch_decide is not None:
+            replies=batch_decide(deepcopy(packets))
+            check(isinstance(replies,list) and len(replies)==len(packets),"invalid batch replies")
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool: replies=list(pool.map(decide,packets))
+        results=[]; cognition={}
+        for a,r in zip(actors,replies):
+            if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
+            check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS),'invalid action')
+            if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS,'legacy economic action unavailable in M8 world')
+            check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'}})[kind],'invalid action fields')
+            known={x['id'] for x in s['inbox'][a]}; check(isinstance(r['beliefs'],list),'invalid beliefs')
+            for b in r['beliefs']:
+                check(set(b)=={'claim','confidence','evidence'} and isinstance(b['claim'],str) and isinstance(b['confidence'],(float,int)) and math.isfinite(b['confidence']) and 0<=b['confidence']<=1 and isinstance(b['evidence'],list) and b['evidence'] and set(b['evidence'])<=known,'invalid belief evidence')
+            status='accepted';reason=None
+            if kind=='say': check(isinstance(action['text'],str) and isinstance(action['targets'],list) and set(action['targets'])<=set(s['actors']) and a not in action['targets'],'invalid recipients')
+            if kind=='goal': check(any(g['id']==action['goal'] and not g.get('done') for g in s['cognition'][a]['goals']),'unknown or completed goal')
+            if kind=='eat': check(action['resource']=='food:'+a,'not actor food')
+            if 'civilization' in s and kind in civ.FIELDS:
+                candidate_civ=deepcopy(s['civilization'])
+                try:
+                    civ.apply(deepcopy(frozen_civ),a,action,t,frozen_world)
+                    civ.apply(candidate_civ,a,action,t,s['world'])
+                except (ValueError,TypeError,KeyError) as error:status='conflict';reason=str(error)[:200] if isinstance(error,ValueError) else "invalid civilization data"
+                else:s['civilization']=candidate_civ
+                if status=='conflict':civ.on_conflict(s['civilization'],a,kind,reason,t)
+            elif s['world'] is not None:
+                candidate=deepcopy(s['world'])
+                try: world.apply(candidate,a,action,t)
+                except ValueError: status='conflict'
+                else: s['world']=candidate
+            if kind in ('take','eat') and status=='accepted':
+                check(action['resource'] in s['resources'],'unknown resource')
+                if s['resources'][action['resource']]>0: s['resources'][action['resource']]-=1
+                else: status='conflict'
+            phys_action={'kind':'eat'} if kind=='civ_consume' and action.get('resource')=='food' else action
+            cognition[a]=cog.settle(cog.advance(s['cognition'][a],t),phys_action,status)
+            if 'civilization' in s:cognition[a]['hunger']=s['civilization']['people'][a]['drives']['hunger']
+            results.append(dict(id=f'b{base}:{a}',actor=a,action=action,beliefs=r['beliefs'],status=status))
+            if reason is not None:results[-1]['reason']=reason
+            if observer: observer('validated',deepcopy(results[-1]))
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE'); check(self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]==base,'stale batch')
+            event=dict(kind='batch',time=t,consumed=[p['id'] for p in due],observations=due,results=results,cognition=cognition,social=social.settle(s['social'],results,t),world=s['world'],memory_cursors={a:s['memory'][a]['revision'] for a in actors})
+            if 'civilization' in s:event['civilization']=s['civilization']
+            self.append(event)
+        return results
+    def verify(self):
+        prev=''
+        for body,h in self.db.execute('SELECT body,hash FROM log ORDER BY seq'):
+            check(hashlib.sha256((prev+body).encode()).hexdigest()==h,'hash mismatch'); prev=h
+        s=self.state()
+        if 'civilization' in s:check(civ.conservation(s['civilization'])['ok'],'civilization ledger mismatch')
+        return s
+    def fork(self,path,through=None):
+        check(not Path(path).exists(),'destination exists'); rows=self.records(); n=len(rows) if through is None else through; check(1<=n<=len(rows),'invalid fork point'); child=type(self)(path)
+        with child.db:
+            for e in rows[:n]: child.append(e)
+        return child
