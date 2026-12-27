@@ -389,25 +389,48 @@ public final class MainActivity extends Activity {
     }
     private void applyImeVisibility(boolean visible){
         imeVisible=visible;
-        if(nav!=null&&game(page))nav.setVisibility(visible?View.GONE:View.VISIBLE);
+        if(nav!=null&&game(page)){
+            int target=visible?View.GONE:View.VISIBLE;
+            if(nav.getVisibility()!=target)nav.setVisibility(target);
+        }
+    }
+    private void measureIme(LinearLayout layout){
+        if(root!=layout||!layout.isAttachedToWindow())return;
+        boolean insetIme=false;
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsets insets=layout.getRootWindowInsets();
+            insetIme=insets!=null&&insets.isVisible(WindowInsets.Type.ime());
+        }
+        // On the actual Android 30 adjustResize emulator, the decor consumed
+        // keyboard insets (isVisible=false) while the focused editor's content
+        // shrank from the 800px window to 439px. Compare this window's real
+        // decor/visible bounds as a fallback, not full-device screen metrics.
+        // Requiring the EditText focus prevents ordinary multiwindow changes
+        // or system bars from hiding navigation when no one is typing.
+        View decor=getWindow().getDecorView();View editing=layout.findFocus();
+        Rect frame=new Rect();layout.getWindowVisibleDisplayFrame(frame);
+        int[] origin=new int[2];decor.getLocationOnScreen(origin);
+        int height=decor.getHeight(),bottom=origin[1]+height;
+        if(Build.VERSION.SDK_INT>=30){
+            Rect window=getWindowManager().getCurrentWindowMetrics().getBounds();
+            height=Math.max(height,window.height());bottom=Math.max(bottom,window.bottom);
+        }
+        int obscured=Math.max(bottom-frame.bottom,height-layout.getHeight());
+        boolean resizedForIme=editing instanceof EditText&&height>0&&frame.height()>0
+                &&obscured>Math.max(dp(112),(int)(height*.17f));
+        applyImeVisibility(insetIme||resizedForIme);
     }
     private void installImeInsets(LinearLayout layout){
-        // adjustResize handles the composer; only the bottom navigation is
-        // hidden while typing. Do not rebuild content or touch the EditText.
+        // Inset and global-layout signals complement each other. Changing
+        // only nav visibility preserves live composer text, focus and scroll.
         if(Build.VERSION.SDK_INT>=30){
             layout.setOnApplyWindowInsetsListener((v,insets)->{
-                if(root==layout)applyImeVisibility(insets.isVisible(WindowInsets.Type.ime()));
+                if(root==layout)layout.post(()->measureIme(layout));
                 return insets;
             });
-            layout.post(()->{if(root==layout){WindowInsets current=layout.getRootWindowInsets();if(current!=null)applyImeVisibility(current.isVisible(WindowInsets.Type.ime()));layout.requestApplyInsets();}});
-        }else{
-            layout.getViewTreeObserver().addOnGlobalLayoutListener(()->{
-                if(root!=layout)return;
-                Rect visible=new Rect();layout.getWindowVisibleDisplayFrame(visible);
-                int full=Math.max(layout.getRootView().getHeight(),getResources().getDisplayMetrics().heightPixels);
-                applyImeVisibility(full-visible.bottom>Math.max(dp(120),(int)(full*.17f)));
-            });
         }
+        layout.getViewTreeObserver().addOnGlobalLayoutListener(()->measureIme(layout));
+        layout.post(()->{if(root==layout){measureIme(layout);layout.requestApplyInsets();}});
     }
     void tab(String target,String title,String mark) {
         boolean active=page.equals(target);
