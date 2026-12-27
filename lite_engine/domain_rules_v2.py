@@ -43,7 +43,7 @@ def validate_reserves(seed):
 
 def validate_rule(seed,r):
     d=_d();t=r['trigger'];kind=t['kind']
-    d.need(seed['schema']==VERSION and not r['once'],'V2 triggers are explicit repeatable mechanics')
+    d.need(seed['schema'] in (VERSION,'TW-domain-3') and not r['once'],'V2 triggers are explicit repeatable mechanics')
     if kind=='exchange':
         d.need(set(t)=={'kind'},'invalid exchange trigger')
         _schematic_effects(seed,r['effects'],'exchange')

@@ -72,7 +72,7 @@ preview DTO包含 source_type/format/digest,title,player_name,major_people(≤8)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lite_engine:. python -B -m unittest discover -s portable_engine/tests -p 'test_portable.py' -v
 ```
 
-公开测试仅合成数据，包括真实内存M9根与领域V1/V2执行、未知/重复字段/原文切片篡改、外部原始数据保持/标准往返、缺章声明、源哈希与重封篡改、独立NPC空间封闭、现有交易及奖励库存守恒。V2真实磁盘SQLite兑换2次、有限抽取3次与M9等待后，借原生 world_backup 导出、重演到全新存档、核对事件链/状态、再导出完全一致；伪造并重封的领域规则拒绝且不创建文件。可选 host JSON Schema validator 验证正式Schema与合成例。实际用户档案的验证必须在私有文件环境完成，仅汇报数量/布尔结果，不纳入公开代码仓库或示例。
+公开测试仅合成数据，包括真实内存M9根与领域V1/V2执行、未知/重复字段/原文切片篡改、外部原始数据保持/标准往返、缺章声明、源哈希与重封篡改、独立NPC空间封闭、现有交易及奖励库存守恒。可选 host JSON Schema validator 验证正式Schema与合成例。实际用户档案的验证必须在私有文件环境完成，仅汇报数量/布尔结果，不纳入公开代码仓库或示例。
 
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
 

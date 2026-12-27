@@ -147,11 +147,12 @@ def _snapshot(world):
     # place and certainly none of the root's secret/history/profile payloads.
     initial = rows[0]
     places = (initial.get('world') or {}).get('places', {})
-    actors = initial.get('actors', {})
+    from actor_projection import actor_labels,actor_label
+    actors = actor_labels(world,view,initial)
     def place(pid):
         return {'id': pid, 'name': _clip(places.get(pid, {}).get('label', pid), 100)}
     people = [
-        {'id': aid, 'name': _clip(actors.get(aid, {}).get('name', aid), 100)}
+        {'id': aid, 'name': _clip(actor_label(actors,aid), 100)}
         for aid in visible.get('nearby', []) if aid != player
     ]
     routes = [{'destination': place(r['to']), 'minutes': r['minutes']}

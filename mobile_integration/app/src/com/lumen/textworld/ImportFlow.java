@@ -104,6 +104,28 @@ final class ImportFlow {
         sheet.footer.addView(a.btn("取消",sheet.dialog::dismiss),-1,-2);sheet.open();
     }
 
+    /** Optional Android file-manager share/VIEW route. Still the same
+     * explicit source selection, locked verified preview and confirmation. */
+    boolean showShared(Uri uri){
+        if(a.busy||operation!=null||(currentDialog!=null&&currentDialog.isShowing())
+            ||!SharedDocumentActivity.granted(a,uri))return false;
+        Sheet sheet=new Sheet("导入已分享文档","文件应用已授予单个文档读取权限");
+        sheet.description("尚未读取、上传或导入。请选择文档类型，先在本机核对；旧世界不会覆盖。自然语言的 AI 解析仍需另行授权。");
+        for(ImportProtocol.SourceMode mode:ImportProtocol.SourceMode.values()){
+            LinearLayout row=a.col();a.pad(row,13,11);row.setBackground(a.ripple(a.CARD,13));
+            row.addView(a.label(mode.title,16,a.TEXT));
+            a.margin(row,a.text(mode.description,13,a.MUTED),3,1);
+            row.setContentDescription(mode.title+"，核对已分享文档");row.setMinimumHeight(a.dp(68));
+            a.click(row,()->{sheet.dialog.dismiss();
+                if(!SharedDocumentActivity.granted(a,uri)){a.toast("文件读取权限已失效，请重新分享。");return;}
+                if(mode==ImportProtocol.SourceMode.NATURAL)naturalPermission(uri);
+                else begin(mode,uri,false);
+            });
+            a.margin(sheet.body,row,3,5);
+        }
+        sheet.footer.addView(a.btn("取消",sheet.dialog::dismiss),-1,-2);sheet.open();return true;
+    }
+
     private void pick(ImportProtocol.SourceMode mode){
         if(a.busy||operation!=null)return;
         try{

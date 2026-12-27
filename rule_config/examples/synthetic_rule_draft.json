@@ -1,0 +1,11 @@
+{
+  "author_note": "这是合成作者待确认的有限库存兑换方案。",
+  "title": "示例手册兑换",
+  "kind": "exchange",
+  "fields": {
+    "costs": [{"asset": "balances:contribution", "quantity": 2}],
+    "rewards": [{"asset": "inventory:guide", "quantity": 1}],
+    "conditions": []
+  },
+  "funding": [{"asset": "inventory:guide", "quantity": 2, "source": "owner"}]
+}

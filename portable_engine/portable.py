@@ -427,18 +427,19 @@ def _legacy(p):
     # Executable domain rules are a separate, explicitly authored machine
     # configuration. Story descriptions, incomplete odds tables and natural
     # extraction output MUST NOT turn into any executable payout or draw.
-    domain_version="TW-domain-1";domain_reserves={}
+    domain_version="TW-domain-1";domain_reserves={};m9_reserves={}
     configured=raw.get("domain_config")
     if configured is not None:
         if isinstance(raw.get("source_document"),dict):
             issue("/domain_config","unverified_model_domain","语义提取不能自行配置领域规则或奖励储备；原文保留，未注册执行。")
         else:
-            need(isinstance(configured,dict) and set(configured)=={"schema","rules","reserves"}
-                 and configured.get("schema") in ("TW-domain-1","TW-domain-2")
+            need(isinstance(configured,dict) and configured.get("schema") in ("TW-domain-1","TW-domain-2","TW-domain-3")
+                 and set(configured)==({"schema","rules","reserves","m9_reserves"} if configured.get("schema")=="TW-domain-3" else {"schema","rules","reserves"})
                  and isinstance(configured.get("rules"),list) and len(configured["rules"])<=128 and isinstance(configured.get("reserves"),dict),
                  "invalid_domain_config","明确领域配置须含支持版本、规则列表与真实储备。")
             domain_version=configured["schema"];domain_reserves=deepcopy(configured["reserves"])
-            need(domain_version=="TW-domain-2" or not domain_reserves,"invalid_domain_config","V1不能携带V2领域储备。")
+            need(domain_version in ("TW-domain-2","TW-domain-3") or not domain_reserves,"invalid_domain_config","V1不能携带V2领域储备。")
+            if domain_version=="TW-domain-3":m9_reserves=deepcopy(configured["m9_reserves"])
             for i,d in enumerate(configured["rules"]):
                 need(isinstance(d,dict) and _str(d.get("title"),240),"invalid_domain_config","明确领域规则缺有效标题或结构。")
                 rules.append({"kind":"domain_rule","text":d["title"],"source_path":_path("domain_config","rules",i),
@@ -458,7 +459,7 @@ def _legacy(p):
         "characters":charlist,"relationships":relationships,"organizations":organizations,
         "locations":list(places.values()),"rules":rules,"systems":systems,
         "resources":{"balances":balances,"currency_rules":deepcopy(_map(world.get("currency"))),"stocks":[],
-                     "domain_version":domain_version,"domain_reserves":domain_reserves},
+                     "domain_version":domain_version,"domain_reserves":domain_reserves,**({"m9_reserves":m9_reserves} if domain_version=="TW-domain-3" else {})},
         "inventory":items,
         "historical_archive":{"kind":"summary_only" if archived and all(x["kind"]=="summary_only" for x in archived) else "mixed" if archived else "unknown",
                               "entries":archived,"coverage":"unknown"},
@@ -591,8 +592,13 @@ def _validate(p):
         check(o.get("location_id") is None or o.get("location_id") in locids,"组织地点引用无效。")
     domain_version=p["resources"].get("domain_version","TW-domain-1")
     domain_reserves=p["resources"].get("domain_reserves",{})
-    check(domain_version in ("TW-domain-1","TW-domain-2") and isinstance(domain_reserves,dict)
-          and (domain_version=="TW-domain-2" or not domain_reserves),"领域账本版本或储备配置无效。")
+    check(domain_version in ("TW-domain-1","TW-domain-2","TW-domain-3") and isinstance(domain_reserves,dict)
+          and (domain_version in ("TW-domain-2","TW-domain-3") or not domain_reserves),"领域账本版本或储备配置无效。")
+    m9_reserves=p["resources"].get("m9_reserves",{})
+    check((domain_version=="TW-domain-3" and isinstance(m9_reserves,dict)) or (domain_version!="TW-domain-3" and "m9_reserves" not in p["resources"]),"M9召唤储备仅限明确V3配置。")
+    if isinstance(m9_reserves,dict):
+        for loc,stock in m9_reserves.items():
+            check(loc in locids and isinstance(stock,dict) and all(isinstance(k,str) and k!="tw_merit" and _integer(v) is not None for k,v in stock.items()),"M9储备地点或物资数量无效。")
     for rule in p["rules"]:
         if not isinstance(rule,dict):errors.append("规则必须是对象。");continue
         if rule.get("kind")=="domain_rule":
@@ -601,7 +607,7 @@ def _validate(p):
         else:
             check(rule.get("execution") in ("not_implemented","preference_only","pending") and isinstance(rule.get("text"),str)
                   and "definition" not in rule,"来源描述不能声明为可执行规则。")
-    if isinstance(_map(p["extensions"].get("original")).get("source_document"),dict) and (domain_reserves or any(isinstance(r,dict) and r.get("kind")=="domain_rule" for r in p["rules"])):
+    if isinstance(_map(p["extensions"].get("original")).get("source_document"),dict) and (domain_reserves or m9_reserves or any(isinstance(r,dict) and r.get("kind")=="domain_rule" for r in p["rules"])):
         errors.append("自然语义提取原档不能自动生成可执行领域奖池或规则。")
     balances=p["resources"].get("balances")
     check(isinstance(balances,list),"货币余额必须列表。")
@@ -712,7 +718,7 @@ def domain_seed(p):
     # machine definitions are strictly checked by domain_ledger at preview
     # and again before the actual root write.
     seed={"schema":version,"owner":"a","attributes":attrs,"balances":balances,"inventory":inventory,"entities":entities,"rules":machine}
-    if version=="TW-domain-2":seed["reserves"]=deepcopy(cfg.get("domain_reserves",{}))
+    if version in ("TW-domain-2","TW-domain-3"):seed["reserves"]=deepcopy(cfg.get("domain_reserves",{}))
     return seed
 
 
@@ -796,6 +802,7 @@ def _make_manifest(p):
     # generic M9 ledgers are not claims of zero spirit stones or food.
     civ={"cash":dict.fromkeys(actors,0),"inventories":{a:{} for a in actors},"stocks":{},"reserves":{},"regeneration":{},
          "knowledge":{},"recipes":{},"experiments":{},"jobs":{},"relations":{},"groups":{}}
+    if p["resources"].get("domain_version")=="TW-domain-3":civ["reserves"]=deepcopy(p["resources"].get("m9_reserves",{}))
     for r in p["relationships"]:
         metrics=r.get("metrics")
         if isinstance(metrics,dict) and set(metrics)=={"trust","affinity","interactions"} and all(type(metrics[k]) in (int,float) and math.isfinite(metrics[k]) and 0<=metrics[k]<=1 for k in ("trust","affinity")) and _integer(metrics["interactions"]) is not None:
@@ -883,8 +890,9 @@ def compile(portable):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):raise PortableError("natural_source_integrity","自然语义档案的来源章节与原始文本不一致。") from None
     manifest,warnings=_make_manifest(portable)
     seed=domain_seed(portable)
-    # Domain validation is mandatory to confirm a candidate; parsing alone
-    # can inspect a source without an installed ledger.
+    # Domain validator exists in integrated V029; when absent the standalone
+    # parser/compiler still produces the explicit typed candidate (actual
+    # initialize below refuses to attach without domain validation).
     try:
         import domain_ledger
     except ImportError:raise PortableError("domain_not_ready","领域账本验证模块未安装，不能确认迁移。") from None

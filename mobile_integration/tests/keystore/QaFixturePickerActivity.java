@@ -27,6 +27,21 @@ public final class QaFixturePickerActivity extends Activity {
             Log.i("TWQAPick","companion explicitly activated");return;
         }
 
+        if(emulator&&"com.lumen.textworld.qafixture.QA_SHARE".equals(getIntent().getAction())
+                &&calling==null&&("share-send-qa".equals(variant)||"share-view-qa".equals(variant))){
+            Button share=new Button(this);share.setAllCaps(false);share.setText("Share synthetic "+variant+" document");setContentView(share);
+            share.setOnClickListener(v->{
+                Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
+                Intent chosen=new Intent("share-view-qa".equals(variant)?Intent.ACTION_VIEW:Intent.ACTION_SEND);
+                chosen.setClassName("com.lumen.textworld.next","com.lumen.textworld.SharedDocumentActivity");
+                if("share-view-qa".equals(variant))chosen.setDataAndType(uri,"application/json");
+                else chosen.setType("application/json").putExtra(Intent.EXTRA_STREAM,uri);
+                chosen.setClipData(ClipData.newRawUri("Synthetic QA share",uri));
+                chosen.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Log.i("TWQAPick","actual companion SHARE/VIEW single content URI, granting real read");
+                startActivity(chosen);finish();
+            });return;
+        }
         if(!emulator||!"com.lumen.textworld.next".equals(calling)||
            !ACT.equals(getIntent().getAction())||!("native-qa".equals(variant)||"external-qa".equals(variant))){
             Log.w("TWQAPick","rejected unexpected caller/source");setResult(RESULT_CANCELED);finish();return;

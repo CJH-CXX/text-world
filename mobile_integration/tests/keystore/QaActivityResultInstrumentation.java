@@ -106,6 +106,31 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
         }
         need(view.getJSONObject("usage").optInt("calls")==0,"Unexpected model call in QA");
     }
+    private void runShared(MainActivity a,String variant)throws Exception{
+        final int count=shelf().length();final String old=a.current;
+        Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
+        need(getTargetContext().checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)
+             !=PackageManager.PERMISSION_GRANTED,"Share control unexpectedly already has permission");
+        main(()->a.startActivity(new Intent("com.lumen.textworld.qafixture.QA_SHARE")
+                 .setClassName("com.lumen.textworld.qafixture","com.lumen.textworld.QaFixturePickerActivity")
+                 .putExtra("variant",variant)));
+        click("Share synthetic "+variant+" document");
+        until(()->exact(getUiAutomation().getRootInActiveWindow(),"导入已分享文档")!=null,"Actual file-share source sheet absent");
+        need(shelf().length()==count,"Share gateway implicitly created a world");
+        need(getTargetContext().checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)
+             ==PackageManager.PERMISSION_GRANTED,"Framework transfer did not preserve actual read URI grant");
+        click("外部 JSON 档案，核对已分享文档");
+        until(()->exact(getUiAutomation().getRootInActiveWindow(),"核对即将导入的世界")!=null,"Actual shared document preview missing");
+        need(shelf().length()==count,"Preview implicitly committed");
+        click("确认导入并继续");
+        until(()->!a.busy&&"reader".equals(a.page)&&a.current.matches("[0-9a-f]{32}")&&!a.current.equals(old),"Shared document did not produce independent save");
+        need(shelf().length()==count+1,"Shared import replaced or duplicated a save");
+        JSONObject view=PythonBridge.invoke(getTargetContext(),obj("op","read","id",a.current));
+        need("V029合成导入验收".equals(view.optString("title"))&&view.optInt("revision")==2&&view.optBoolean("portable_world"),"Shared file exact title/revision mismatch");
+        JSONObject history=PythonBridge.invoke(getTargetContext(),obj("op","portable_history","id",a.current,"offset",0,"limit",20));
+        need(history.toString().contains("这是合成档案的原文句子。此段必须逐字保留。"),"Shared file original chapter changed");
+        need(view.getJSONObject("usage").optInt("calls")==0,"Share test unexpectedly called paid model");
+    }
     @Override public void onStart(){
         MainActivity a=null;Bundle report=new Bundle();int code=Activity.RESULT_CANCELED;
         try{
@@ -117,6 +142,12 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
             boolean portable=GithubUpdate.CURRENT>=12;
             runFixture(a,"native-qa",portable?1431:GameBackup.OPEN,portable,"旧系统存档");
             if(portable)runFixture(a,"external-qa",1432,true,"V029合成导入验收");
+            if(GithubUpdate.CURRENT>=13){
+                runShared(a,"share-send-qa");
+                runShared(a,"share-view-qa");
+                report.putString("real_share_view_grant","PASS: separate companion SEND and VIEW, real non-preexisting individual content grants via production gateway, no write before preview/confirm, exact archive/title/revision/new IDs.");
+            }
+
             report.putString("real_uri_grant","PASS: real external QA Activity selection, Android framework result and content URI grant; production ContentResolver + native replay"+(portable?" + external preview/explicit confirm + exact archive":"")+", independent world. Does NOT establish Downloads/DocumentsUI selection.");
             code=Activity.RESULT_OK;
         }catch(Exception|LinkageError e){report.putString("real_uri_grant","FAIL: "+e.getMessage());}

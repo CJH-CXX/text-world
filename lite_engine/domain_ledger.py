@@ -9,6 +9,8 @@ from hashlib import sha256
 import json,math,re
 SCHEMA='TW-domain-1'
 SCHEMA_V2='TW-domain-2'
+SCHEMA_V3='TW-domain-3'
+SPAWN_EVENT='actor_spawn'
 EVENT='domain_tx'
 LIMIT=10**12
 class DomainError(ValueError):pass
@@ -46,8 +48,8 @@ def _accounts(rows):
     for k,a in rows.items():need(key(k) and isinstance(a,dict) and set(a)=={'label','amount'} and txt(a['label']) and (a['amount'] is None or integer(a['amount'])),'invalid quantity or unknown marker')
 def initialize(seed):
     base={'schema','owner','attributes','balances','inventory','entities','rules'}
-    need(isinstance(seed,dict) and seed.get('schema') in (SCHEMA,SCHEMA_V2) and set(seed)==(base|{'reserves'} if seed.get('schema')==SCHEMA_V2 else base) and key(seed['owner']),'invalid domain seed')
-    if seed['schema']==SCHEMA_V2:
+    need(isinstance(seed,dict) and seed.get('schema') in (SCHEMA,SCHEMA_V2,SCHEMA_V3) and set(seed)==(base|{'reserves'} if seed.get('schema') in (SCHEMA_V2,SCHEMA_V3) else base) and key(seed['owner']),'invalid domain seed')
+    if seed['schema'] in (SCHEMA_V2,SCHEMA_V3):
         import domain_rules_v2 as v2
         v2.validate_reserves(seed)
     _attrs(seed['attributes']);_accounts(seed['balances']);_accounts(seed['inventory'])
@@ -67,10 +69,13 @@ def initialize(seed):
             elif tr.get('action')=='give':need(set(tr)=={'kind','action','item','target'} and key(tr['item']) and key(tr['target']),'gift requires actual item and target')
             else:raise DomainError('unsupported action trigger; no inferred consent')
         elif tr.get('kind')=='practice_result':need(set(tr)=={'kind','topic','group'} and isinstance(tr['topic'],str) and len(tr['topic'])<=120 and key(tr['group']),'practice trigger must specify topic and member group')
-        elif seed['schema']==SCHEMA_V2 and tr.get('kind') in v2.KINDS:
+        elif seed['schema'] in (SCHEMA_V2,SCHEMA_V3) and tr.get('kind') in v2.KINDS:
             v2.validate_rule(seed,r)
+        elif seed['schema']==SCHEMA_V3 and tr.get('kind')=='summon':
+            import domain_spawn
+            domain_spawn.validate_rule(seed,r)
         else:raise DomainError('unsupported domain trigger')
-        extended=seed['schema']==SCHEMA_V2 and tr.get('kind') in v2.KINDS
+        extended=seed['schema'] in (SCHEMA_V2,SCHEMA_V3) and (tr.get('kind') in v2.KINDS or tr.get('kind')=='summon')
         need(isinstance(r['conditions'],list) and len(r['conditions'])<=16 and isinstance(r['effects'],list) and (len(r['effects'])<=32 if extended else 1<=len(r['effects'])<=16),'invalid rule limits')
         for q in r['conditions']:
             need(isinstance(q,dict) and set(q)=={'target','key','op','value'} and q['target'] in ('balances','inventory','attributes') and q['key'] in seed[q['target']] and q['op'] in ('eq','gte') and scalar(q['value']) and q['value'] is not None,'invalid rule condition')
@@ -80,7 +85,7 @@ def initialize(seed):
                 need(seed['attributes'][e['key']]['type'] in ('integer','number') and e['cap'] is not None,'bounded numeric attributes only')
     need(len(canon(seed).encode())<=524288,'domain seed too large')
     state={**deepcopy(seed),'claims':[],'evidence_used':[],'receipts':[]}
-    if seed['schema']==SCHEMA_V2:state.update(draw_counts={},active_training={})
+    if seed['schema'] in (SCHEMA_V2,SCHEMA_V3):state.update(draw_counts={},active_training={})
     return state
 def validate_seed(seed):
     initialize(seed)
@@ -150,9 +155,12 @@ def _actual_evidence(rows,tr,ev,owner):
 def _transition(s,rows,cmd):
     need(isinstance(cmd,dict) and set(cmd)=={'actor','request_id','rule','evidence'} and key(cmd['actor']) and key(cmd['request_id']) and key(cmd['rule']),'invalid domain command/owner')
     r=next((r for r in s['rules'] if r['id']==cmd['rule']),None);need(r is not None,'unregistered rule')
-    if s['schema']==SCHEMA_V2:
+    if s['schema'] in (SCHEMA_V2,SCHEMA_V3):
         import domain_rules_v2 as v2
         if r['trigger']['kind'] in v2.KINDS:return v2.transition(s,rows,cmd,r)
+        if s['schema']==SCHEMA_V3 and r['trigger']['kind']=='summon':
+            import domain_spawn
+            return domain_spawn.transition(s,rows,cmd,r)
     need(cmd['actor']==s['owner'],'invalid domain owner')
     need(not r['once'] or r['id'] not in s['claims'],'rule already claimed')
     evidence=_actual_evidence(rows,r['trigger'],cmd['evidence'],s['owner'])
@@ -177,13 +185,19 @@ def replay(rows):
     need(isinstance(rows,list) and rows and rows[0].get('kind')=='root','invalid domain history')
     seed=seed_at(rows[0])
     if seed is None:
-        need(not any(e.get('kind')==EVENT for e in rows[1:]),'orphan domain transaction')
+        need(not any(e.get('kind') in (EVENT,SPAWN_EVENT) for e in rows[1:]),'orphan domain transaction')
         return None
     state=initialize(seed);need(state['owner'] in rows[0]['actors'],'invalid domain owner');_currency_check(rows[0],state)
     seen=set()
     for i,event in enumerate(rows[1:],1):
-        if event.get('kind')!=EVENT:continue
-        need(set(event)=={'kind','version','time','command','previous','next','receipt'} and event['version']==state['schema'] and event['previous']==digest(state),'invalid domain event/hash')
+        if event.get('kind') not in (EVENT,SPAWN_EVENT):continue
+        cmd=event.get('command') or {};r=next((r for r in state['rules'] if r['id']==cmd.get('rule')),None)
+        spawning=bool(r and r['trigger']['kind']=='summon')
+        fields={'kind','version','time','command','previous','next','receipt'}|({'spawn'} if spawning else set())
+        need(set(event)==fields and event['kind']==(SPAWN_EVENT if spawning else EVENT) and event['version']==state['schema'] and event['previous']==digest(state),'invalid domain event/hash')
+        if spawning:
+            import domain_spawn
+            need(event['spawn']==domain_spawn.spec(state,rows[:i],cmd,r),'spawn profile/supply/identity mismatch')
         cmd=event['command'];need(cmd.get('request_id') not in seen,'duplicate domain request')
         at=next((e['time'] for e in reversed(rows[:i]) if e.get('kind')=='batch'),0)
         need(event['time']==at,'domain time mismatch')
@@ -248,13 +262,17 @@ def view(kernel,actor):
     for eid,e in s['entities'].items():
         visible={k:deepcopy(v) for k,v in e['attributes'].items() if v['scope']=='public'}
         if visible:es[eid]={'label':e['label'],'kind':e['kind'],'attributes':visible}
-    if s['schema']==SCHEMA_V2:
+    if s['schema'] in (SCHEMA_V2,SCHEMA_V3):
         import domain_rules_v2 as v2
         rules=[v2.public_rule(s,r) if r['trigger']['kind'] in v2.KINDS else {'id':r['id'],'title':r['title'],'trigger':r['trigger']['kind'],'claimed':r['id'] in s['claims']} for r in s['rules']]
     else:rules=[{'id':r['id'],'title':r['title'],'trigger':r['trigger']['kind'],'claimed':r['id'] in s['claims']} for r in s['rules']]
     for row,r in zip(rules,s['rules']):
         row['source']=r['source'];row['conditions']=_readable_conditions(s,r)
-        if row['trigger'] not in ('training','exchange','draw'):
+        if row['trigger']=='summon':
+            try:
+                _,preview=_transition(s,rows,{'actor':s['owner'],'request_id':'read-only-preview','rule':r['id'],'evidence':None});row['available']=True;row['reason']='';row['arrival_preview']={k:deepcopy(preview['spawned'][k]) for k in ('name','place','source')};row['arrival_preview']['status']='not_executed';row['costs']=[{'key':e['key'],'label':s['balances'][e['key']]['label'],'amount':-e['amount'],'owned':s['balances'][e['key']]['amount']} for e in r['effects'] if e['target']=='balances' and e['amount']<0]
+            except DomainError:row['available']=False;row['reason']='召唤费用、地点、次数或供给条件不满足'
+        elif row['trigger'] not in ('training','exchange','draw'):
             row['eligible_evidence']=_eligible_receipts(s,rows,r);row['available']=bool(row['eligible_evidence']);row['reason']='' if row['available'] else '无可用的已结算凭证或条件未满足'
     # Training rows are private to the executing resident; only actual owner
     # feedback/commerce transactions appear in the player's receipt history.
@@ -272,12 +290,17 @@ def _apply(kernel,actor,request_id,expected_revision,rule,evidence=None,*,bound_
         need(s is not None,'domain unavailable')
         if actor!=s['owner']:
             selected=next((r for r in s['rules'] if r['id']==rule),{})
-            need(bound_training and s['schema']==SCHEMA_V2 and selected.get('trigger',{}).get('kind')=='training' and selected['trigger']['actor']==actor,'other actor not authorized')
+            need(bound_training and s['schema'] in (SCHEMA_V2,SCHEMA_V3) and selected.get('trigger',{}).get('kind')=='training' and selected['trigger']['actor']==actor,'other actor not authorized')
         prior=next((r for r in s['receipts'] if r['request_id']==request_id),None)
         if prior is not None:need(prior['command']==cmd,'request ID reused');return deepcopy(prior)
         need(expected_revision==len(rows),'stale domain revision')
         nxt,receipt=_transition(s,rows,cmd)
-        kernel.append({'kind':EVENT,'version':s['schema'],'time':kernel.state()['time'],'command':cmd,'previous':digest(s),'next':digest(nxt),'receipt':receipt})
+        event={'kind':EVENT,'version':s['schema'],'time':kernel.state()['time'],'command':cmd,'previous':digest(s),'next':digest(nxt),'receipt':receipt}
+        selected=next(r for r in s['rules'] if r['id']==rule)
+        if s['schema']==SCHEMA_V3 and selected['trigger']['kind']=='summon':
+            import domain_spawn
+            event.update(kind=SPAWN_EVENT,spawn=domain_spawn.spec(s,rows,cmd,selected))
+        kernel.append(event)
         kernel.verify()
         return deepcopy(receipt)
 

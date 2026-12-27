@@ -880,7 +880,8 @@
         "domain_version": {
           "enum": [
             "TW-domain-1",
-            "TW-domain-2"
+            "TW-domain-2",
+            "TW-domain-3"
           ]
         },
         "domain_reserves": {
@@ -906,6 +907,29 @@
             },
             "additionalProperties": false
           }
+        },
+        "m9_reserves": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+          },
+          "maxProperties": 200,
+          "additionalProperties": {
+            "type": "object",
+            "maxProperties": 128,
+            "propertyNames": {
+              "not": {
+                "const": "tw_merit"
+              },
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000
+            }
+          }
         }
       },
       "required": [
@@ -913,7 +937,33 @@
         "currency_rules",
         "stocks"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "domain_version": {
+                "const": "TW-domain-3"
+              }
+            },
+            "required": [
+              "domain_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "m9_reserves"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "m9_reserves"
+              ]
+            }
+          }
+        }
+      ]
     },
     "historyEntry": {
       "type": "object",
