@@ -82,7 +82,10 @@ final class ChoiceSheet {
         close.setContentDescription("取消选择并关闭");
         head.addView(close,new LinearLayout.LayoutParams(a.dp(60),a.dp(48)));
         panel.addView(head,new LinearLayout.LayoutParams(-1,-2));
-        a.margin(panel,a.space(1),5,8);
+        // A bare View with WRAP_CONTENT resolves AT_MOST to all remaining height.
+        // The old shared margin helper reset our spacer's fixed size, starving
+        // the weighted list and even the footer on the actual Android launcher.
+        panel.addView(new View(a),new LinearLayout.LayoutParams(-1,a.dp(13)));
 
         area=a.col();
         LinearLayout.LayoutParams areaParams=new LinearLayout.LayoutParams(-1,0,1f);
@@ -92,8 +95,10 @@ final class ChoiceSheet {
         confirm=a.primary("确定",()->{});
         confirm.setTypeface(Typeface.DEFAULT_BOLD);
         footer.addView(confirm,new LinearLayout.LayoutParams(-1,a.dp(50)));
-        a.margin(panel,footer,9,0);
-        dialog.setContentView(panel);
+        LinearLayout.LayoutParams footerParams=new LinearLayout.LayoutParams(-1,a.dp(50));
+        footerParams.topMargin=a.dp(9);
+        panel.addView(footer,footerParams);
+        dialog.setContentView(panel,new android.view.ViewGroup.LayoutParams(-1,-1));
     }
 
     private void open() {

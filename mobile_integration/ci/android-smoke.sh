@@ -37,7 +37,12 @@ timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
 "$ADB" install -r dist/TextWorld_M9_0.2.6.apk
+# These are independent real-device groups. Run both even when a UI locator
+# or an instrumentation assertion fails; preserve failure status, never mask it.
+QA_RESULT=0
+if ! bash tests/keystore/ci_device.sh;then echo 'Android instrumentation group FAILED';QA_RESULT=1;fi
+"$ADB" shell am force-stop com.lumen.textworld.next
 "$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity | tee evidence/ci-start.txt
-python -B tests/v026_device_flow.py
-# SAF external file picker is an independent device acceptance, not part of this offline core smoke.
-bash tests/keystore/ci_device.sh
+if ! python -B tests/v026_device_flow.py;then echo 'Android UI group FAILED';QA_RESULT=1;fi
+# SAF external file picker is a separate device acceptance, not part of this offline smoke.
+exit "$QA_RESULT"
