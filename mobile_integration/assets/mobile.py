@@ -1,7 +1,10 @@
 """Local-only JNI entry: player identity is fixed by WGS, never trusted from a UI action."""
 import json,os,re,sqlite3,time,uuid,threading
 from pathlib import Path
-from lite import LiteWorld,DeepSeek
+from lite import LiteWorld,DeepSeek,ResponseUsageError
+from performance import FastWorld,VerifiedWorldPool,revision,record,collect,narrative_rows
+WORLD_POOL=VerifiedWorldPool(2)
+from billing import budget_settings,set_budget,reserve,settle,totals
 from genesis_system import catalogue,propose,validate,initialize,panels,system_command
 from genesis_system.adapter import metadata
 from ane_engine import Studio
@@ -16,7 +19,7 @@ def j(x):return json.dumps(x,ensure_ascii=False,allow_nan=False)
 def book(w,id):
  m=metadata(w);return dict(id=id,title=m['title'],genre=m['textworld']['family'],mode=w.mode)
 def offer_actions(w):
- p=w.view('a'); v=p['civilization']; raw=w.kernel.records()[0]; names={k:o.get('name',k) for k,o in raw['actors'].items()}
+ p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
  aa=[]
  def add(label,kind,**kwargs):aa.append({'label':label,'action':dict(kind=kind,**kwargs)})
@@ -49,44 +52,40 @@ def action_preview(w,opt):
   if current==a:return row['label']
  # All values shown are from the strict parser's already-validated, actor-visible option.
  return opt['label']+(' · '+' / '.join(map(str,opt['args'].values())) if opt.get('args') else '')
-def accounting(root):
- con=sqlite3.connect(root/'usage.db',timeout=5)
- con.execute('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY,day TEXT,status TEXT,input INTEGER,output INTEGER)');con.commit();return con
-def totals(root):
- with closing(accounting(root)) as c:
-  r=c.execute("SELECT count(*),coalesce(sum(input),0),coalesce(sum(output),0),sum(CASE WHEN status!='ok' THEN 1 ELSE 0 END) FROM usage WHERE day=date('now','localtime')").fetchone()
-  return dict(calls=r[0],input=r[1],output=r[2],unconfirmed=r[3] or 0)
 from contextlib import closing
+# Official published context maximum is 1M; allow for the binary interpretation.
+# Tokenizer estimates are explicitly not a billable upper bound. Reserve actual
+# requested output cap plus all context at the most expensive input tariff.
+OFFICIAL_INPUT_CEILING=1048576
 class Meter:
- def __init__(self,root,key,maxcalls,model='deepseek-flash'):
-  require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-chat'),'未验证的模型 ID')
-  self.root=root;self.real=DeepSeek(key,model=model);self.cap=maxcalls
+ def __init__(self,root,key,model='deepseek-flash',turn=None):
+  require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro','deepseek-chat'),'未验证的模型 ID')
+  self.root=root;self.model=model;self.turn=turn or uuid.uuid4().hex;self.real=DeepSeek(key,model=model)
  def __call__(self,inst,pk,limit):
-  # Reserve before sending, including failed requests, separately across NPC threads.
-  with closing(accounting(self.root)) as c:
-   c.execute('BEGIN IMMEDIATE');n=c.execute("SELECT count(*) FROM usage WHERE day=date('now','localtime')").fetchone()[0]
-   if n>=self.cap:raise ValueError('今日请求已达上限，世界未结算')
-   ref=c.execute("INSERT INTO usage(day,status) VALUES(date('now','localtime'),'unknown')").lastrowid;c.commit()
-   result,usage=self.real(inst,pk,limit)
-   usage=usage if isinstance(usage,dict) else {};a=usage.get('prompt_tokens');b=usage.get('completion_tokens')
-   a=a if type(a) is int and a>=0 else None;b=b if type(b) is int and b>=0 else None
-   c.execute('UPDATE usage SET status=?,input=?,output=? WHERE id=?',('ok' if a is not None and b is not None else 'partial',a,b,ref));c.commit();return result,usage
+  require(type(limit) is int and 0<limit<=393216,'无法确定输出上界，未发送请求')
+  req=reserve(self.root,self.model,self.turn,OFFICIAL_INPUT_CEILING,limit)
+  try:reply,usage=self.real(inst,pk,limit)
+  except ResponseUsageError as exc:
+   settle(self.root,req,exc.usage);raise
+  except Exception:
+   settle(self.root,req,None);raise
+  settle(self.root,req,usage);return reply,usage
 def read(w,id,root):
- m=metadata(w); panel=panels(w,'a'); aa,people=offer_actions(w);rows=w.kernel.records();after=len(rows)-1 if rows[-1]['kind']=='batch' else len(rows);output={'text':'','status':'insufficient'}
- if after<len(rows):
+ m=metadata(w); panel=panels(w,'a'); aa,people=offer_actions(w);total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'}
+ if after<total:
   with closing(Studio(root/'reader.db')) as s:
    cfgkey=j(s.settings(PLAYER).__dict__) if hasattr(s,'settings') else ''
    s.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
-   saved=s.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,len(rows),cfgkey)).fetchone()
+   saved=s.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,total,cfgkey)).fetchone()
    if saved:output=json.loads(saved[0])
    else:
     output=s.render(w.kernel,id,PLAYER,'a',after=after)
-    with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,len(rows),cfgkey,j(output)))
+    with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,total,cfgkey,j(output)))
  if not output.get('text'):
   chapter=w.story('a');fallback=chapter.get('text','').strip()
   text=fallback if fallback else m['opening']['text']
  else:text=output['text']
- return {**book(w,id),'revision':len(rows),'text':text,'source':('当前回合 · 限知事实' if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')),'passage':output.get('passage_id',''),'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
+ return {**book(w,id),'revision':total,'text':text,'source':('当前回合 · 限知事实' if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')),'passage':output.get('passage_id',''),'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -101,16 +100,23 @@ def brief(m):
  return {'places':names(raw.get('places')),'people':names(raw.get('people')),'organizations':names(raw.get('organizations')),'history':names(raw.get('history')),'rules':names(raw.get('constraints')),'warnings':names(raw.get('warnings'))}
 def handle(q):
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
+ if op=='backup_export':
+  from world_backup import export_world
+  return export_world(root,q['id'])
+ if op=='backup_import':
+  from world_backup import import_world
+  return import_world(root,q.get('content'))
  if op=='catalog':return catalogue()
  if op=='usage':return totals(root)
+ if op=='budget_settings':return budget_settings(root)
+ if op=='set_budget':return set_budget(root,q['settings'])
  if op=='preview':
   source=q['source'];require(isinstance(source,str) and 0<len(source)<=4000,'请输入 1–4000 字设定')
   use_model=q.get('engine','rules')=='model'
   if use_model:
    require(q.get('online') is True,'请先在设置验证 DeepSeek；未生成世界，也没有切换为模板。')
    from genesis_system import propose_with_model,review_summary
-   cap=q.get('daily_limit',20);require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
-   m=propose_with_model(source,q['config'],Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')))
+   m=propose_with_model(source,q['config'],Meter(root,q.get('key',''),q.get('model','deepseek-flash')))
   else:m=propose(source,q['config'])
   v=validate(m);require(v['ok'],'；'.join(v['errors']))
   from genesis_system import review_summary
@@ -125,17 +131,25 @@ def handle(q):
  if op=='shelf':
   result=[]
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
-   with closing(LiteWorld(p,offline=True)) as w:result.append(book(w,p.stem))
+   with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
+    revision(w.kernel);result.append(book(w,p.stem))
   return {'worlds':result}
  id=q['id'];p=wpath(root,id)
- offline=not q.get('online',False);cap=q.get('daily_limit',20)
- require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
- client=Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')) if not offline else None
- with closing(LiteWorld(p,model_client=client,offline=offline)) as w:
+ offline=not q.get('online',False)
+ turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
+ client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn) if not offline else None
+ if op in ('advisor_history','advisor_clear'):
+  from world_advisor import history,clear
+  return (history if op=='advisor_history' else clear)(root,id)
+ with closing(FastWorld(p,model_client=client,offline=offline,pool=WORLD_POOL)) as w:
+  if op=='world_advisor':
+   from world_advisor import ask
+   require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
+   return {**ask(root,id,w,q.get('question'),client),'usage':totals(root)}
   if op=='propose_action':
    require(not offline and client is not None,'AI 行动解析需先验证 DeepSeek；还没有执行行动。')
    from intent import IntentParser
-   rev=len(w.kernel.records());require(type(q.get('revision')) is int and q['revision']==rev,'世界已变化，请刷新后再解析')
+   rev=revision(w.kernel);require(type(q.get('revision')) is int and q['revision']==rev,'世界已变化，请刷新后再解析')
    text=q.get('intent');require(isinstance(text,str) and 0<len(text.strip())<=500,'请写 1–500 字当前意图')
    prop=IntentParser(client).propose(w.view('a'),text.strip(),rev)
    token='';opts=prop.get('options',[])
@@ -154,7 +168,7 @@ def handle(q):
    return {k:r.get(k,'') for k in ('text','status','literary_status','passage_id','literary_reason','through')}
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
-   rev=q['revision'];require(type(rev) is int and rev==len(w.kernel.records()),'世界已变化，请刷新后再行动')
+   rev=q['revision'];require(type(rev) is int and rev==revision(w.kernel),'世界已变化，请刷新后再行动')
    aa,people=offer_actions(w)
    if 'proposal_token' in q:
     from intent import validate_selected
@@ -192,11 +206,11 @@ def handle(q):
   elif op=='system':system_command(w,'a',q['request'],q['revision'],q['operation'],q['item'])
   elif op=='history':
    # Render past facts actually observed, never observer's omniscient packets.
-   rows=w.kernel.records();end=min(int(q.get('end',len(rows))),len(rows));start=max(0,end-10);out=[]
+   total=revision(w.kernel);end=max(0,min(int(q.get('end',total)),total));start=max(0,end-10);rows=narrative_rows(w.kernel,start,end);out=[]
    from engine import narrative
    for seq in range(start,end):
     if rows[seq]['kind']!='batch':continue
-    c=narrative.render(narrative.collect(w.kernel,'actor','a',after=seq,through=seq+1),title=metadata(w)['title'])
+    c=narrative.render(collect(w.kernel,'actor','a',after=seq,through=seq+1),title=metadata(w)['title'])
     if c.get('text'):out.append(c['text'])
    return {'lines':out,'before':start,'end':end}
   elif op=='feedback':

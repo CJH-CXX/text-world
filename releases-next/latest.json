@@ -1,0 +1,103 @@
+{
+  "schema": "TW-release-1",
+  "package": "com.lumen.textworld.next",
+  "versionCode": 5,
+  "versionName": "0.2.2-m9",
+  "abi": "arm64-v8a",
+  "apk": "releases-next/TextWorld_M9_0.2.2_arm64.apk",
+  "size": 18253045,
+  "sha256": "ca8e1d9f7dfb9e8192df472d504aef5c3526b9f90678dbdf0eae538bed44be44",
+  "notes": "V0.2.2 独立新版：聊天界面、世界意识、系统条件页、人民币预算、设备Key加密、性能优化、存档备份。旧版不可覆盖，之后使用独立通道。",
+  "chunks": [
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part001",
+      "size": 1048576,
+      "sha256": "6893923d9371e0fd8ab11b2b178e1d769624f1984eb8d937a46c8d36ab5f3728"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part002",
+      "size": 1048576,
+      "sha256": "8bce0e724ac53181d77b9a6ca8bd353d9dd487321e2ff2c9d813b9f0bd62d5d0"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part003",
+      "size": 1048576,
+      "sha256": "feac97feada69b5c21e4a5408b9d91d0805787698b3e29590fdd8bf231d198ef"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part004",
+      "size": 1048576,
+      "sha256": "df90442912473e902a519aa3c40eec4dec2f803796fabda18265eb31d520cc01"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part005",
+      "size": 1048576,
+      "sha256": "63f524ea41b684be8127348cfcc051b5ed76ac253c6eab12f819bec1c84ad2a4"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part006",
+      "size": 1048576,
+      "sha256": "71ba6c96f49a981148ad8657993b7d50a28a3e1682d1644875ac2e4eb8483ac6"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part007",
+      "size": 1048576,
+      "sha256": "36edc65e16bf8e5e83b6286f48b0cc41e9f8d2e5d67f00e2b0ad97f402a44421"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part008",
+      "size": 1048576,
+      "sha256": "3649231938bbc63c8652eda67711fe424361308aa563cb7177919c079ebdf7f7"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part009",
+      "size": 1048576,
+      "sha256": "da9c021503dabb7d01861f00ed2e150cfcb09602a8928a30bfd697e1dbf62bc8"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part010",
+      "size": 1048576,
+      "sha256": "c530f2c94d2b5d0cfa195004010e4f5e7c6ec5dfc9554483d61085a54da0b68e"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part011",
+      "size": 1048576,
+      "sha256": "7ec9aec6169ee10692f636307bf3139d9fc548c833ef718d762238d38a5108a4"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part012",
+      "size": 1048576,
+      "sha256": "884dba644f7abfbcb9ec569653c64fc77fe006c1f85df556692421511d276882"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part013",
+      "size": 1048576,
+      "sha256": "194150ce5f74d8fe6ee285f631edc045c13836f207f3f17b141a89468e309b8c"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part014",
+      "size": 1048576,
+      "sha256": "dde6b1347904af47a7eedf886d43a9a42f618d8b27a5185b3a8e29e67b211fa3"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part015",
+      "size": 1048576,
+      "sha256": "2ab2e13a3de8c04beb9a2e925202aa497480442efc1c7d9292a02e0a0183e867"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part016",
+      "size": 1048576,
+      "sha256": "fbc020021b2f15cd5a8ee75081b34e5e08ca51e16c7f83fcd46a94f1f3ef5785"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part017",
+      "size": 1048576,
+      "sha256": "2c535d053d48beb6e010542b19d9df09d27e481942df4fccf03738dcf66fbe21"
+    },
+    {
+      "path": "releases-next/TextWorld_M9_0.2.2_arm64.apk.part018",
+      "size": 427253,
+      "sha256": "e300ad3c23f763cc7996713874f9babb47e0b695b9bdbc396678cdbeb87a6bab"
+    }
+  ]
+}

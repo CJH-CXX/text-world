@@ -1,11 +1,11 @@
 package com.lumen.textworld;
 import java.io.*;import java.net.*;import java.nio.charset.StandardCharsets;import java.security.MessageDigest;import javax.net.ssl.HttpsURLConnection;import org.json.*;import android.content.*;import android.content.pm.*;import android.net.Uri;import android.util.Base64;import java.util.Arrays;
 public final class GithubUpdate {
- public static final String REPO="CJH-CXX/text-world",PREFIX="releases/",WEB="https://github.com/"+REPO;
- public static final int CURRENT=4; static final long CAP=100L*1024*1024;
+ public static final String REPO="CJH-CXX/text-world",PACKAGE="com.lumen.textworld.next",PREFIX="releases-next/",WEB="https://github.com/"+REPO;
+ public static final int CURRENT=5; static final long CAP=100L*1024*1024;
  interface Sink{void put(InputStream in,long length)throws Exception;}
  private static void read(String path,Sink sink)throws Exception{
-  if(!path.matches("releases/[A-Za-z0-9_.-]+")||path.contains(".."))throw new IllegalArgumentException("不合法的发布路径");
+  if(!path.matches(PREFIX+"[A-Za-z0-9_.-]+")||path.contains(".."))throw new IllegalArgumentException("不合法的发布路径");
   HttpsURLConnection c=(HttpsURLConnection)new URL("https://raw.githubusercontent.com/"+REPO+"/main/"+path).openConnection();
   c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(60000);
   c.setRequestProperty("User-Agent","TextWorld-Android");
@@ -15,7 +15,7 @@ public final class GithubUpdate {
  public static JSONObject check()throws Exception{ByteArrayOutputStream out=new ByteArrayOutputStream();read(PREFIX+"latest.json",(in,len)->copy(in,out,65536));JSONObject j=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));validate(j);return j;}
  public static void validate(JSONObject j)throws Exception{
   String path=j.getString("apk");long total=j.getLong("size");
-  if(!"TW-release-1".equals(j.getString("schema"))||!"com.lumen.textworld".equals(j.getString("package"))||j.getInt("versionCode")<1||!path.matches("releases/[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*[.]apk")||!j.getString("sha256").matches("[a-f0-9]{64}")||total<=0||total>CAP)throw new IOException("发布清单无效");
+  if(!"TW-release-1".equals(j.getString("schema"))||!PACKAGE.equals(j.getString("package"))||j.getInt("versionCode")<1||!path.matches(PREFIX+"[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*[.]apk")||!j.getString("sha256").matches("[a-f0-9]{64}")||total<=0||total>CAP)throw new IOException("发布清单无效");
   if(j.has("chunks")){JSONArray a=j.getJSONArray("chunks");if(a.length()<1||a.length()>128)throw new IOException("分块数量错误");long sum=0;for(int i=0;i<a.length();i++){JSONObject t=a.getJSONObject(i);int n=t.getInt("size");String want=path+".part"+String.format(java.util.Locale.ROOT,"%03d",i+1);
    if(!want.equals(t.getString("path"))||!t.getString("sha256").matches("[a-f0-9]{64}")||n<1||n>2*1024*1024)throw new IOException("分块清单无效");sum+=n;}if(sum!=total)throw new IOException("分块总大小不符");}
  }
@@ -32,5 +32,5 @@ public final class GithubUpdate {
    if(apk.exists()&&!apk.delete())throw new IOException("旧更新包无法清理");if(!part.renameTo(apk))throw new IOException("无法保存已验证的安装包");return apk;
   }finally{if(part.exists())part.delete();}
  }
- public static Intent installer(Context c){return new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://com.lumen.textworld.update/update.apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);}
+ public static Intent installer(Context c){return new Intent(Intent.ACTION_VIEW).setDataAndType(new Uri.Builder().scheme("content").authority(c.getPackageName()+".update").path("/update.apk").build(),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);}
 }

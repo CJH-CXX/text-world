@@ -238,7 +238,7 @@ def system_command(w, actor, request_id, expected_revision, operation, item, qua
     cmd=dict(operation=operation,item=item,quantity=quantity);k=w.kernel
     with k.db:
         k.db.execute('BEGIN IMMEDIATE')
-        rows=k.records();sy=metadata(w)['textworld']['system']
+        rows=k.system_event_rows() if hasattr(k,'system_event_rows') else k.records();sy=metadata(w)['textworld']['system']
         need(sy['enabled'],'system not enabled');need(actor==sy['owner'],'private system; actor not bound')
         prev=_ops(rows,actor)
         prior=next((r for r in prev if r['request_id']==request_id),None)
@@ -290,7 +290,7 @@ def panels(w, actor):
     k=w.kernel
     with k.db:
         k.db.execute('BEGIN')
-        rows=k.records();meta=metadata(w);cfg=meta['textworld'];need(actor==cfg['actor'],'wrong player binding')
+        rows=k.system_event_rows() if hasattr(k,'system_event_rows') else k.records();meta=metadata(w);cfg=meta['textworld'];need(actor==cfg['actor'],'wrong player binding')
         s=k.state();p=k.packet(s,actor);v=p['civilization'];loc=p['world']['place']; sy=cfg['system']
         show_system=sy['enabled'] and sy['owner']==actor
         placenames={pid:str(data.get('label',pid)) for pid,data in s['world']['places'].items()}

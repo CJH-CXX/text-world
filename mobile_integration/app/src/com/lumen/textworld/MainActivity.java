@@ -1,104 +1,501 @@
 package com.lumen.textworld;
-import android.app.*;import android.os.*;import android.content.Context;import android.graphics.Color;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.text.InputType;import android.view.*;import android.widget.*;import org.json.*;import java.util.*;import java.util.concurrent.*;
-public final class MainActivity extends Activity {
- final int BG=Color.rgb(24,28,29),CARD=Color.rgb(38,45,46),TEXT=Color.rgb(236,234,225),MUTED=Color.rgb(169,182,179),ACCENT=Color.rgb(144,213,180);
- LinearLayout root,body,nav;ScrollView scroll; ExecutorService worker=Executors.newSingleThreadExecutor(); boolean busy=false,useApi=false;String key="",modelId="deepseek-flash",current="",page="discover",family="东方仙侠",subtype="凡人修仙";int readSize=19,limit=20;JSONObject availableRelease,catalog,view;WorldDb legacy;
- static JSONObject obj(Object... kv){JSONObject o=new JSONObject();try{for(int i=0;i<kv.length;i+=2)o.put((String)kv[i],kv[i+1]);}catch(Exception e){throw new IllegalArgumentException(e);}return o;}
- interface Done{void run(JSONObject r)throws Exception;}
- static String[] strs(JSONArray a){String[] x=new String[a.length()];for(int i=0;i<x.length;i++)x[i]=a.optString(i);return x;}
- @Override public void onCreate(Bundle b){super.onCreate(b);legacy=new WorldDb(this);if(b!=null)current=b.getString("world","");readSize=getPreferences(0).getInt("font",19);limit=getPreferences(0).getInt("limit",20);screen("boot");}
- @Override public void onSaveInstanceState(Bundle b){b.putString("world",current);super.onSaveInstanceState(b);}
- void req(JSONObject q,Done result){if(busy){toast("正在结算，请稍候。");return;}busy=true;Context app=getApplicationContext();worker.execute(()->{try{JSONObject data=PythonBridge.invoke(app,q);runOnUiThread(()->{busy=false;if(isFinishing()||isDestroyed())return;try{result.run(data);}catch(Exception e){toast("显示遇到问题，请重新打开此世界。");}});}catch(Exception|UnsatisfiedLinkError e){runOnUiThread(()->{busy=false;if(isFinishing()||isDestroyed())return;new AlertDialog.Builder(this).setTitle("这一步没有完成").setMessage(e.getMessage()).setPositiveButton("知道了",null).show();});}});}
- int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+.5f);}
- GradientDrawable bg(int c,int radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
- LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
- LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
- TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setLineSpacing(dp(4),1.08f);t.setIncludeFontPadding(true);return t;}
- void margin(LinearLayout l,View v,int top,int bot){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(top),0,dp(bot));l.addView(v,p);}
- void heading(String s){TextView t=text(s,25,TEXT);t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);margin(body,t,8,4);}
- void caption(String s){margin(body,text(s,13,MUTED),0,10);}
- Button btn(String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(TEXT);b.setTextSize(14);b.setBackground(bg(CARD,10));b.setMinHeight(dp(48));b.setPadding(dp(12),dp(5),dp(12),dp(5));b.setOnClickListener(v->{if(!busy)r.run();else toast("当前请求处理中，请稍候");});return b;}
- void add(String s,Runnable r){margin(body,btn(s,r),4,4);}
- EditText input(String hint,String val,boolean multi){EditText e=new EditText(this);e.setText(val);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setTextSize(15);e.setPadding(dp(12),dp(12),dp(12),dp(12));e.setBackground(bg(CARD,8));if(!multi)e.setSingleLine(true);else{e.setMinLines(3);e.setGravity(Gravity.TOP);}margin(body,e,4,7);return e;}
- Spinner choose(String label,String[] vals,String v){margin(body,text(label,13,MUTED),5,0);Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,vals){@Override public View getView(int p,View x,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,x,g);t.setTextColor(TEXT);t.setPadding(dp(12),dp(12),dp(12),dp(12));return t;}};
- a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setBackground(bg(CARD,8));for(int i=0;i<vals.length;i++)if(vals[i].equals(v))s.setSelection(i);margin(body,s,4,7);return s;}
- String value(Spinner s){return String.valueOf(s.getSelectedItem());}
- void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
- void screen(String p){
- page=p;root=col();root.setBackgroundColor(BG);root.setPadding(dp(16),dp(8),dp(16),dp(8));setContentView(root);
- TextView brand=text("文字世界   TEXTWORLD",13,ACCENT);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);margin(root,brand,2,8);
- scroll=new ScrollView(this);scroll.setFillViewport(true);body=col();scroll.addView(body,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
- nav=row();String[] names={"发现","我的世界","创建世界","设置"};String[] pages={"discover","saves","create","settings"};for(int i=0;i<pages.length;i++){final String pp=pages[i];Button b=btn(names[i],()->screen(pp));if(pp.equals(p))b.setTextColor(ACCENT);LinearLayout.LayoutParams x=new LinearLayout.LayoutParams(0,dp(46),1);x.setMargins(dp(2),0,dp(2),0);nav.addView(b,x);}root.addView(nav);
- if("boot".equals(p)){heading("文字世界");caption("正在准备本机世界内核，首次启动需要解包。无需电脑。");add("重新加载内核",()->boot());boot();return;}
- try{switch(p){case "discover":discover();break;case "saves":saves();break;case "create":create();break;case "settings":settings();break;case "reader":reader();break;case "system":panels(true);break;case "panel":panels(false);break;case "history":history(-1);break;default:discover();}}catch(Exception ex){caption("界面读取失败，请重新打开世界。");}}
- void boot(){req(obj("op","catalog"),r->{catalog=r;if(!current.isEmpty())open(current);else screen("discover");});}
- void discover(){heading("走进故事");caption("你不再阅读故事，而是进入故事。");for(String[] f:new String[][]{{"东方仙侠","凡人修仙","外门院落，坊市，药田。修行从眼前的日子开始。"},{"东方仙侠","宗门收徒","带系统的宗门开局。以行动完成任务，再兑换补给。"},{"都市脑洞","穿书反派","你记得书中写过的事，却不能决定别人怎么想。"},{"科幻","人工智能","一个在变化的社会，三条各自继续的生活轨迹。"}}){margin(body,text(f[1],22,TEXT),15,1);caption(f[2]);add("进入设定 · "+f[1],()->{family=f[0];subtype=f[1];screen("create");});}add("浏览全部题材",()->screen("create"));}
- void saves(){heading("我的世界");req(obj("op","shelf"),r->{JSONArray worlds=r.getJSONArray("worlds");if(worlds.length()==0)caption("书架还是空的，创建一个世界，之后每次行动都会自动保存。");for(int i=0;i<worlds.length();i++){JSONObject item=worlds.getJSONObject(i);add(item.getString("title")+"   ·   "+item.getString("genre"),()->open(item.optString("id")));}add("新建世界",()->screen("create"));JSONArray old=legacy.list();if(old.length()>0){caption("框架版旧档保留只读，不冒充 M9 世界。");for(int i=0;i<old.length();i++){JSONObject oldw=old.getJSONObject(i);add("旧档 · "+oldw.optString("title"),()->{try{JSONArray es=legacy.events(oldw.optString("id"));StringBuilder t=new StringBuilder(oldw.optString("opening"));for(int k=0;k<es.length();k++){JSONObject e=es.optJSONObject(k);t.append("\n\n").append(e.optString("narrative",e.optString("text")));}new AlertDialog.Builder(this).setTitle(oldw.optString("title")).setMessage(t).setPositiveButton("返回",null).show();}catch(Exception ex){toast("无法读取旧档");}});}}});}
- void open(String id){current=id;req(obj("op","read","id",id),r->{view=r;screen("reader");});}
- void create()throws Exception{
- heading("创建世界");caption("先预览系统提出的开篇，再决定是否进入。");
- JSONObject ff=catalog.getJSONObject("families");ArrayList<String> fam=new ArrayList<>();ff.keys().forEachRemaining(fam::add);
- Spinner f=choose("世界分类",fam.toArray(new String[0]),family);
- Spinner sub=choose("题材",strs(ff.getJSONObject(family).getJSONArray("subgenres")),subtype);
- f.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?>p){}public void onItemSelected(AdapterView<?>p,View v,int i,long l){String f2=value(f);if(f2.equals(family))return;family=f2;String[] items=strs(ff.optJSONObject(f2).optJSONArray("subgenres"));ArrayAdapter<String> a=new ArrayAdapter<>(MainActivity.this,android.R.layout.simple_spinner_dropdown_item,items);sub.setAdapter(a);}});
- EditText name=input("你的角色姓名（也可以留空随机）","",false),title=input("世界书名（选填）","",false),source=input("自由设定世界开端，不指定结局","",true);
- Spinner entry=choose("进入方式",strs(catalog.getJSONArray("entry")),subtype.equals("穿书反派")?"穿书":"原住民"); EditText detail=input("若选穿书：原著记忆；若选重生：时间节点","",false);
- Spinner difficulty=choose("难度",strs(catalog.getJSONArray("difficulty")),"普通");
- Spinner mode=choose("世界运行模式",new String[]{"标准 · 单总代理","真实 · 独立 NPC"},"标准 · 单总代理");
- CheckBox sys=new CheckBox(this);sys.setText("带系统的世界（开放任务、贡献和补给兑换）");sys.setTextColor(TEXT);sys.setChecked("宗门收徒".equals(subtype));body.addView(sys);
 
- final LinearLayout detailArea=col();detailArea.setVisibility(View.GONE);
- add("更多角色设定与剧情标签",()->detailArea.setVisibility(detailArea.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));body.addView(detailArea);
- final String[] fields={"gender","age","appearance","personality","background","identity","talents","extra"};final String[] labels={"性别","年龄（整数）","外貌","性格","出身背景","初始身份","天赋与能力","自定义补充设定"};final EditText[] editors=new EditText[fields.length];
- for(int i=0;i<fields.length;i++){EditText e=new EditText(this);e.setHint(labels[i]);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setSingleLine(i<2);if(i==1)e.setInputType(InputType.TYPE_CLASS_NUMBER);margin(detailArea,e,2,3);editors[i]=e;}
- ArrayList<CheckBox> tgs=new ArrayList<>();margin(detailArea,text("标签只影响创世倾向，不替人物决定。",14,MUTED),5,2);JSONArray available=catalog.optJSONArray("tags");if(available!=null)for(int i=0;i<available.length();i++){String tx=available.optString(i);if(tx.equals("系统"))continue;CheckBox c=new CheckBox(this);c.setText(tx);c.setTextColor(TEXT);detailArea.addView(c);tgs.add(c);}
- final java.util.function.Consumer<Boolean> preview=withAi->{try{
- String g=value(f),subt=value(sub),en=value(entry),txt=source.getText().toString().trim(),n=name.getText().toString().trim(),d=detail.getText().toString().trim();if(txt.isEmpty())txt="我想进入一个"+subt+"世界。";
- JSONObject cf=obj("family",g,"subgenre",subt,"system",sys.isChecked(),"difficulty",value(difficulty),"entry",en,"random_profile",n.isEmpty());JSONObject ch=obj();
- if(!n.isEmpty())ch.put("name",n);for(int i=0;i<fields.length;i++){String raw=editors[i].getText().toString().trim();if(raw.isEmpty())continue;if(raw.length()>500){toast(labels[i]+"过长");return;}if(fields[i].equals("age")){try{ch.put("age",Integer.parseInt(raw));}catch(Exception x){toast("年龄请输入整数");return;}}else ch.put(fields[i],raw);}
- cf.put("character",ch);JSONArray ts=new JSONArray();for(CheckBox c:tgs)if(c.isChecked())ts.put(c.getText().toString());cf.put("tags",ts);
- if(title.length()>0)cf.put("title",title.getText().toString());if("穿书".equals(en))cf.put("book_memory",d);if("重生".equals(en))cf.put("rebirth_at",d);
- JSONObject qq=obj("op","preview","source",txt,"config",cf,"engine",withAi?"model":"rules");if(withAi&&!online(qq))return;
- String m=mode.getSelectedItemPosition()==0?"ultra":"multi";
- req(qq,r->{String msg=r.optString("generator")+"\n\n"+r.getString("opening")+"\n\n"+previewDetails(r.optJSONObject("details"))+"这是候选设定，尚未写入世界。";JSONArray warn=r.optJSONArray("warnings");if(warn!=null&&warn.length()>0)msg+="\n"+warn.optString(0);
- new AlertDialog.Builder(this).setTitle(r.getString("title")).setMessage(msg).setNegativeButton("修改",null).setPositiveButton("确认进入",(dlg,v)->req(obj("op","create","token",r.optString("token"),"mode",m),created->open(created.getString("id")))).show();});
- }catch(Exception ex){toast("请检查设定："+ex.getMessage());}};
- add("预览开篇 · 本机规则",()->preview.accept(false));add("用 AI 构建并预览（1 次请求）",()->{if(!useApi){toast("请先在设置中验证 DeepSeek。离线预览不需要密钥。");return;}new AlertDialog.Builder(this).setTitle("使用一次模型调用？").setMessage("只向 DeepSeek 发送本次输入的设定并生成候选，不开始游戏。失败不会自动换成模板。").setNegativeButton("取消",null).setPositiveButton("生成候选",(d,v)->preview.accept(true)).show();});}
- boolean online(JSONObject q){if(!useApi||key.isEmpty()){toast("请先在设置验证 DeepSeek；没有发起模型请求。");return false;}try{q.put("online",true).put("key",key).put("daily_limit",limit).put("model",modelId);return true;}catch(Exception e){return false;}}
+import android.app.*;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.*;
+import android.text.TextUtils;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+/** Portrait navigation shell. All engine IO (including the local engine) is serialized. */
+public final class MainActivity extends Activity {
+    final int BG=0xff121617, CARD=0xff202627, TEXT=0xffedf0eb, MUTED=0xffa4afad,
+            ACCENT=0xff99dfc8, EDGE=0xff313a3a, TINT=0xff233f39, BAR=0xff171c1d;
+    LinearLayout root, body, nav, dock;
+    ScrollView scroll;
+    TextView progress,clock;
+    final ExecutorService worker=Executors.newSingleThreadExecutor();
+    boolean busy, useApi;
+    String key="", modelId="deepseek-flash", current="", page="boot";
+    String pendingBackupWorld="";
+    int readSize, leading;
+    JSONObject availableRelease, catalog, view;
+    WorldDb legacy;
+    CreateFlow create;
+    SettingsFlow settings;
+    StoryFlow story;
+    WorldPanels panels;
+    Dialog drawer;
+    String restore;
+
+    interface Done { void run(JSONObject result) throws Exception; }
+    static JSONObject obj(Object... pairs) {
+        JSONObject o=new JSONObject();
+        try {
+            for(int i=0;i<pairs.length;i+=2) o.put((String)pairs[i],pairs[i+1]);
+            return o;
+        } catch(JSONException e) { throw new IllegalArgumentException(e); }
+    }
+    static String[] strs(JSONArray a) {
+        String[] x=new String[a.length()];
+        for(int i=0;i<x.length;i++) x[i]=a.optString(i);
+        return x;
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        legacy=new WorldDb(this);
+        story=new StoryFlow(this);
+        panels=new WorldPanels(this);
+        create=new CreateFlow(this);
+        settings=new SettingsFlow(this);
+        SharedPreferences prefs=getPreferences(0);
+        readSize=prefs.getInt("font",18);
+        leading=prefs.getInt("leading",7);
+        // Restore only local, previously validated device configuration. No request is sent.
+        worker.execute(()->{
+            if(!prefs.getBoolean("remember_key",true)||!prefs.getBoolean("restore_online",true))return;
+            Bundle stored=DeviceKeyStore.load(getApplicationContext());if(stored==null)return;
+            String secret=stored.getString("key",""),model=stored.getString("model","");
+            if(secret.isEmpty()||!java.util.Arrays.asList("deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat").contains(model))return;
+            runOnUiThread(()->{if(!isDestroyed()&&!isFinishing()){key=secret;modelId=model;useApi=true;}});
+        });
+        current=prefs.getString("last_world","");
+        if(state!=null) {
+            current=state.getString("world",current);pendingBackupWorld=state.getString("export_world","");
+            restore=state.getString("page","");
+            create.restore(state);
+            story.restore(state);
+        }
+        screen("boot");
+    }
+    @Override public void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("world",current);state.putString("export_world",pendingBackupWorld);
+        state.putString("page",page);
+        create.save(state);
+        story.save(state);
+    }
+    @Override public void onDestroy() {
+        if(drawer!=null) drawer.dismiss();
+        worker.execute(()->{legacy.close();story.log.close();});
+        worker.shutdown();
+        super.onDestroy();
+    }
+    void boot() {
+        req(obj("op","catalog"),data->{
+            catalog=data;
+            if(!current.isEmpty()) {open(current);return;}
+            req(obj("op","shelf"),s->{
+                JSONArray list=s.getJSONArray("worlds");
+                if(list.length()>0) open(list.getJSONObject(0).getString("id"));
+                else destination("empty");
+            });
+        });
+    }
+    void destination(String fallback) {
+        String requested=restore;
+        restore=null;
+        if("create".equals(requested)||"settings".equals(requested)||"discover".equals(requested)
+                ||(view!=null && ("advisor".equals(requested)||"system".equals(requested)))) screen(requested);
+        else screen(fallback);
+    }
+    void open(String id) {
+        runJob("正在载入存档…",()->{
+            JSONObject result=PythonBridge.invoke(getApplicationContext(),obj("op","read","id",id));
+            story.load(result);
+            return result;
+        },r->{
+            story.switchTo(id);
+            current=id;
+            view=r;
+            getPreferences(0).edit().putString("last_world",id).apply();
+            destination("reader");
+        },reason->{
+            if("boot".equals(page)){
+                current="";
+                restore=null;
+                screen("empty");
+            }
+            problem(reason);
+        });
+    }
+    void req(JSONObject q,Done done) {
+        String op=q.optString("op");
+        String status="preview".equals(op)?"正在准备开篇…":"create".equals(op)?"正在建立世界…":
+                "system".equals(op)?"正在核对任务与物资…":q.optBoolean("online")?"正在等待 DeepSeek…":"正在读取…";
+        runJob(status,()->PythonBridge.invoke(getApplicationContext(),q),done,null);
+    }
+    void runJob(String status,Callable<JSONObject> task,Done done,Consumer<String> fail) {
+        if(busy){toast("请等当前操作完成");return;}
+        busy=true;
+        progress.setText(status);
+        progress.setVisibility(View.VISIBLE);
+        worker.execute(()->{
+            try {
+                JSONObject data=task.call();
+                runOnUiThread(()->{
+                    if(!finishJob()) return;
+                    try{done.run(data);}
+                    catch(Exception e){problem("结果显示失败，请重新打开存档核对进度。");}
+                });
+            } catch(Exception|LinkageError e) {
+                String msg=e.getMessage()==null?"读取失败，请重试。":e.getMessage();
+                runOnUiThread(()->{
+                    if(!finishJob()) return;
+                    if(fail==null) problem(msg); else fail.accept(msg);
+                });
+            }
+        });
+    }
+    boolean finishJob() {
+        busy=false;
+        if(isFinishing()||isDestroyed()) return false;
+        progress.setVisibility(View.GONE);
+        return true;
+    }
+    void problem(String message) {
+        new AlertDialog.Builder(this).setTitle("这一步没有完成").setMessage(message)
+                .setPositiveButton("知道了",null).show();
+    }
+    void toast(String s){ Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
+    void hideKeyboard(){
+        if(root!=null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
+    }
+
+    // Controls shared by the four surfaces. Sizes are dp, text sizes sp.
+    int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    void pad(View v,int h,int y){ v.setPadding(dp(h),dp(y),dp(h),dp(y)); }
+    View space(int h){ View v=new View(this);v.setLayoutParams(new LinearLayout.LayoutParams(dp(h),dp(h)));return v; }
+    GradientDrawable bg(int color,int radius){
+        GradientDrawable d=new GradientDrawable(); d.setColor(color);d.setCornerRadius(dp(radius));return d;
+    }
+    Drawable ripple(int color,int radius){
+        return new RippleDrawable(ColorStateList.valueOf(0x3299dfc8),bg(color,radius),bg(Color.WHITE,radius));
+    }
+    void click(View v,Runnable r) {
+        v.setOnClickListener(t->{if(!busy)r.run();else toast("当前操作正在进行");});
+    }
+    LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+    void flex(LinearLayout parent,View v){parent.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    void margin(LinearLayout l,View v,int top,int bot){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
+        p.setMargins(0,dp(top),0,dp(bot));l.addView(v,p);
+    }
+    void line(LinearLayout l) {View v=space(0);v.setBackgroundColor(EDGE);l.addView(v,-1,Math.max(1,dp(.65f)));}
+    TextView text(String s,int size,int color){
+        TextView t=new TextView(this);
+        t.setText(s);t.setTextSize(size);t.setTextColor(color);
+        t.setIncludeFontPadding(false);t.setLineSpacing(dp(3),1f);return t;
+    }
+    TextView label(String s,int size,int color){TextView t=text(s,size,color);t.setTypeface(Typeface.DEFAULT_BOLD);return t;}
+    void heading(String s){margin(body,label(s,24,TEXT),12,6);}
+    void caption(String s){margin(body,text(s,14,MUTED),2,10);}
+    void section(String s){margin(body,label(s,17,TEXT),19,8);}
+    Button btn(String s,Runnable r) {
+        Button b=new Button(this);
+        b.setAllCaps(false);b.setText(s);b.setTextColor(TEXT);b.setTextSize(15);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
+        b.setStateListAnimator(null);b.setElevation(0);b.setBackground(ripple(CARD,14));pad(b,12,8);
+        click(b,r);return b;
+    }
+    Button primary(String s,Runnable r) {
+        Button b=btn(s,r);b.setTextColor(0xff102c25);b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(ripple(ACCENT,15));return b;
+    }
+    void add(String s,Runnable r){margin(body,btn(s,r),4,4);}
+    EditText input(String hint,String val,boolean multi){
+        EditText e=new EditText(this);e.setText(val);e.setHint(hint);e.setHintTextColor(MUTED);
+        e.setTextColor(TEXT);e.setTextSize(16);pad(e,14,13);e.setBackground(bg(CARD,13));e.setMinimumHeight(dp(50));
+        if(!multi)e.setSingleLine(true);else{e.setMinLines(3);e.setGravity(Gravity.TOP);}
+        margin(body,e,5,8);return e;
+    }
+    Spinner choose(String title,String[] vals,String selected) {
+        margin(body,text(title,14,MUTED),6,0);
+        Spinner s=new Spinner(this,Spinner.MODE_DIALOG);s.setPrompt(title);
+        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,vals) {
+            @Override public View getView(int p,View x,ViewGroup g) {
+                TextView t=(TextView)super.getView(p,x,g);t.setTextColor(TEXT);pad(t,13,12);
+                t.setCompoundDrawablesWithIntrinsicBounds(null,null,new Marks("down",MUTED,dp(20)),null);
+                return t;
+            }
+        };
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);s.setBackground(ripple(CARD,12));s.setMinimumHeight(dp(50));
+        for(int i=0;i<vals.length;i++) if(vals[i].equals(selected))s.setSelection(i);
+        margin(body,s,4,7);return s;
+    }
+    String value(Spinner s){return String.valueOf(s.getSelectedItem());}
+    ImageButton icon(String mark,String description,int color,Runnable run){
+        ImageButton b=new ImageButton(this);b.setContentDescription(description);
+        b.setImageDrawable(new Marks(mark,color,dp(23)));
+        b.setBackground(ripple(Color.TRANSPARENT,24));pad(b,12,12);
+        b.setMinimumHeight(dp(48));b.setMinimumWidth(dp(48));click(b,run);return b;
+    }
+    void screen(String next){
+        if(busy) return;
+        story.remember();
+        hideKeyboard();
+        if("system".equals(next)&&!systemEnabled())next="reader";
+        if(game(next)&&view==null)next="empty";
+        page=next;
+        root=col();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
+        setContentView(root);root.requestFocus();
+        if(!"boot".equals(page))toolbar();
+        progress=text("",13,ACCENT);progress.setGravity(Gravity.CENTER);pad(progress,10,5);
+        progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        progress.setVisibility(View.GONE);root.addView(progress,-1,-2);
+        scroll=new ScrollView(this);scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        body=col();body.setPadding(dp(20),dp(6),dp(20),dp(20));scroll.addView(body,-1,-2);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        dock=col();root.addView(dock,-1,-2);
+        nav=row();
+        if(game(page))navigation();
+        try {
+            switch(page) {
+                case "boot":
+                    body.setGravity(Gravity.CENTER);
+                    heading("文字世界");caption("正在准备本机世界，首次启动需要解包。");
+                    add("重新载入",this::boot);boot();break;
+                case "empty":empty();break;
+                case "discover":discover();break;
+                case "saves":shelf();break;
+                case "create":create.render();break;
+                case "settings":settings.render();break;
+                case "reader":story.render();break;
+                case "advisor":story.advisor();break;
+                case "system":panels.render(true);break;
+                case "panel":panels.render(false);break;
+                case "history":panels.history(-1);break;
+            }
+        } catch(Exception e){caption("未能显示本页，请从侧栏重新打开。");}
+    }
+    boolean game(String s){return "reader".equals(s)||"system".equals(s)||"advisor".equals(s);}
+    boolean systemEnabled(){return view!=null&&view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled");}
+    void toolbar(){
+        boolean child="panel".equals(page)||"history".equals(page);
+        LinearLayout t=row();pad(t,6,5);
+        t.addView(child?icon("back","返回剧情",TEXT,()->screen("reader")):icon("menu","打开侧边栏",TEXT,this::drawer));
+        LinearLayout center=col();flex(t,center);
+        String title;
+        switch(page){
+            case "create":title="新建世界";break;
+            case "saves":title="书架";break;
+            case "discover":title="发现题材";break;
+            case "settings":title="设置";break;
+            case "panel":title="人物与世界";break;
+            case "history":title="已知事件";break;
+            default:title=view==null?"文字世界":view.optString("title");
+        }
+        TextView name=label(title,17,TEXT);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+        center.addView(name);
+        if(game(page)){
+            TextView info=text("",12,MUTED);clock=info;updateClock();
+            info.setSingleLine(true);info.setEllipsize(TextUtils.TruncateAt.END);margin(center,info,2,0);
+            click(center,()->screen("panel"));
+            if("reader".equals(page)){
+                Button aa=btn("Aa",this::readStyle);aa.setContentDescription("字号与行距");
+                aa.setTextSize(17);aa.setBackground(ripple(Color.TRANSPARENT,24));pad(aa,4,2);
+                t.addView(aa,dp(48),-2);
+            }
+            t.addView(icon("details","状态、关系与背包",TEXT,()->screen("panel")));
+        }else if(!child&&view!=null)t.addView(icon("story","返回剧情",ACCENT,()->screen("reader")));
+        root.addView(t,-1,-2);line(root);
+    }
+    void updateClock(){
+        String place=panels.location();
+        clock.setText(clockTime(view.optInt("worldtime"))+(place.isEmpty()?"":"  ·  "+place)+(useApi?"  ·  在线":""));
+    }
+    void navigation() {
+        line(root);nav.setBackgroundColor(BAR);
+        tab("reader","剧情互动","story");
+        if(systemEnabled())tab("system","系统","system");
+        tab("advisor","世界意识","spark");
+        root.addView(nav,-1,-2);
+    }
+    void tab(String target,String title,String mark) {
+        boolean active=page.equals(target);
+        int color=active?ACCENT:MUTED;
+        TextView tab=text(title,12,color);
+        tab.setCompoundDrawablesWithIntrinsicBounds(null,new Marks(mark,color,dp(23)),null,null);
+        tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);
+        tab.setSelected(active);tab.setBackground(ripple(Color.TRANSPARENT,12));pad(tab,3,9);
+        click(tab,()->{if(!active)screen(target);else if("reader".equals(page))story.latest();});
+        flex(nav,tab);
+    }
+    void empty(){
+        body.setGravity(Gravity.CENTER);
+        View art=new View(this);art.setBackground(new Landscape(0,false));body.addView(art,-1,dp(164));
+        TextView title=label("从哪里开始？",25,TEXT);title.setGravity(Gravity.CENTER);margin(body,title,26,9);
+        TextView sub=text("选择一个世界，写下你的第一步。",15,MUTED);sub.setGravity(Gravity.CENTER);
+        margin(body,sub,0,27);
+        margin(body,primary("新建世界",()->screen("create")),0,10);
+        margin(body,btn("发现题材",()->screen("discover")),0,20);
+    }
+    void discover(){
+        String[][] worlds={{"东方仙侠","凡人修仙","从外门院落出发，去药田，或去坊市。"},
+                {"东方仙侠","宗门收徒","山门初开，你要收下怎样的弟子？"},
+                {"都市脑洞","穿书反派","你还记得书里的剧情，故事却有了变数。"},
+                {"科幻","人工智能","在变化的城市里，寻找新的生活。"}};
+        for(int i=0;i<worlds.length;i++){
+            String[] f=worlds[i];
+            FrameLayout card=new FrameLayout(this);
+            card.setBackground(new Landscape(i,true));
+            LinearLayout labels=col();pad(labels,18,17);
+            labels.addView(text(f[0],12,0xffcbdbd7));
+            margin(labels,label(f[1],22,TEXT),6,14);labels.addView(text(f[2],14,TEXT));
+            card.addView(labels,-1,-2);
+            card.setForeground(ripple(Color.TRANSPARENT,18));
+            click(card,()->{create.preset(f[0],f[1]);screen("create");});
+            margin(body,card,9,4);
+        }
+        add("查看全部分类",()->screen("create"));
+    }
+    void drawerEntry(LinearLayout target,String mark,String text,Runnable action) {
+        Button b=btn(text,()->{drawer.dismiss();action.run();});
+        b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setBackground(ripple(Color.TRANSPARENT,10));
+        b.setCompoundDrawablesWithIntrinsicBounds(new Marks(mark,TEXT,dp(21)),null,null,null);
+        b.setCompoundDrawablePadding(dp(14));margin(target,b,1,1);
+    }
+    void drawer(){
+        hideKeyboard();
+        drawer=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);
+        LinearLayout panel=col();panel.setBackgroundColor(BAR);pad(panel,14,14);
+        LinearLayout head=row();TextView title=label("文字世界",20,TEXT);pad(title,12,4);flex(head,title);
+        head.addView(icon("close","关闭侧边栏",MUTED,()->drawer.dismiss()));panel.addView(head);
+        drawerEntry(panel,"plus","新建世界",()->screen("create"));
+        drawerEntry(panel,"compass","发现题材",()->screen("discover"));
+        drawerEntry(panel,"book","书架",()->screen("saves"));
+        if(view!=null) drawerEntry(panel,"details","状态、关系与背包",()->screen("panel"));
+        panel.addView(space(10));line(panel);
+        TextView recent=text("最近的世界",13,MUTED);pad(recent,12,14);panel.addView(recent);
+        ScrollView list=new ScrollView(this);LinearLayout items=col();list.addView(items,-1,-2);
+        panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        line(panel);drawerEntry(panel,"settings","设置",()->screen("settings"));
+        drawer.setContentView(panel);
+        Window w=drawer.getWindow();w.setGravity(Gravity.START|Gravity.TOP);
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.setDimAmount(.54f);drawer.setCanceledOnTouchOutside(true);drawer.show();
+        w.setLayout(Math.min(dp(340),Math.round(getResources().getDisplayMetrics().widthPixels*.86f)),-1);
+        Dialog showing=drawer;
+        TextView loading=text("正在读取…",14,MUTED);pad(loading,12,6);items.addView(loading);
+        // Loading a large shelf should never block the menu.
+        worker.execute(()->{
+            try{
+                JSONArray worlds=PythonBridge.invoke(getApplicationContext(),obj("op","shelf")).getJSONArray("worlds");
+                runOnUiThread(()->{
+                    if(!showing.isShowing()||isDestroyed())return;
+                    if(worlds.length()==0){loading.setText("新建后，世界会出现在这里。");return;}
+                    items.removeAllViews();
+                    for(int i=0;i<worlds.length();i++)book(items,worlds.optJSONObject(i),showing);
+                });
+            }catch(Exception ex){runOnUiThread(()->loading.setText("无法读取，点书架重试。"));}
+        });
+    }
+    void book(LinearLayout parent,JSONObject entry,Dialog sheet) {
+        String id=entry.optString("id");
+        LinearLayout book=col();pad(book,12,12);
+        boolean active=current.equals(id);
+        book.setBackground(ripple(active?TINT:sheet==null?CARD:Color.TRANSPARENT,13));
+        book.addView(label(entry.optString("title"),16,active?ACCENT:TEXT));
+        margin(book,text(entry.optString("genre")+"  ·  "+("ultra".equals(entry.optString("mode"))?"标准":"真实"),13,MUTED),5,0);
+        click(book,()->{if(sheet!=null)sheet.dismiss();if(active&&view!=null)screen("reader");else open(id);});
+        margin(parent,book,1,6);
+    }
+    void shelf(){
+        req(obj("op","shelf"),r->{
+            JSONArray worlds=r.getJSONArray("worlds");
+            if(worlds.length()==0)caption("书架还是空的。确认开篇后，世界会自动保存在这里。");
+            for(int i=0;i<worlds.length();i++)book(body,worlds.getJSONObject(i),null);
+            margin(body,primary("新建世界",()->screen("create")),8,8);
+            add("从文件导入世界",this::startImport);
+            runJob("读取旧档…",()->obj("old",legacy.list()),oldResult->{
+                JSONArray old=oldResult.getJSONArray("old");
+                if(old.length()>0)section("旧存档 · 只读");
+                for(int i=0;i<old.length();i++){
+                    JSONObject oldw=old.getJSONObject(i);
+                    add(oldw.optString("title"),()->runJob("正在读取…",()->{
+                        JSONArray es=legacy.events(oldw.optString("id"));
+                        StringBuilder t=new StringBuilder(oldw.optString("opening"));
+                        for(int k=0;k<es.length();k++){
+                            JSONObject e=es.optJSONObject(k);
+                            t.append("\n\n").append(e.optString("narrative",e.optString("text")));
+                        }
+                        return obj("text",t.toString());
+                    },result->new AlertDialog.Builder(this).setTitle(oldw.optString("title"))
+                        .setMessage(result.optString("text")).setPositiveButton("返回",null).show(),null));
+                }
+            },null);
+        });
+    }
+ void startImport(){
+  new AlertDialog.Builder(this).setTitle("从备份新建存档？").setMessage("请选择你自己导出的文字世界 JSON。原有世界不会被覆盖，导入不调用 AI。")
+   .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,v)->{try{startActivityForResult(GameBackup.source(),GameBackup.OPEN);}catch(Exception e){toast("此设备没有可用的系统文件选择器。");}}).show();
+ }
+ void startExport(){final String id=current;if(id==null||!id.matches("[0-9a-f]{32}"))return;
+  new AlertDialog.Builder(this).setTitle("导出完整世界备份？").setMessage("文件含所有人物的私密信息与隐藏剧情，请保存在你信任的位置，不要随意分享。不包含密钥、账单、偏好或助手聊天。")
+   .setNegativeButton("取消",null).setPositiveButton("选择位置",(d,v)->{try{pendingBackupWorld=id;startActivityForResult(GameBackup.destination(id),GameBackup.SAVE);}catch(Exception e){pendingBackupWorld="";toast("此设备没有可用的系统文件选择器。");}}).show();
+ }
+ @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+  super.onActivityResult(request,result,data);if(request!=GameBackup.OPEN&&request!=GameBackup.SAVE)return;
+  final String original=pendingBackupWorld;pendingBackupWorld="";if(result!=RESULT_OK||data==null||data.getData()==null)return;
+  final android.net.Uri u=data.getData();if(request==GameBackup.SAVE&&!original.matches("[0-9a-f]{32}")){toast("导出未开始，请重新选择当前世界。");return;}
+  busy=true;toast(request==GameBackup.OPEN?"正在核对并重放存档…":"正在导出世界…");
+  final Context app=getApplicationContext();worker.execute(()->{try{String id="";
+   if(request==GameBackup.OPEN)id=GameBackup.read(app,u);else GameBackup.write(app,u,original);
+   final String fresh=id;runOnUiThread(()->{busy=false;if(isFinishing()||isDestroyed())return;
+    if(request==GameBackup.OPEN){toast("已导入为独立存档。");open(fresh);}else toast("世界备份已写入所选位置。");});
+  }catch(Exception|UnsatisfiedLinkError e){runOnUiThread(()->{busy=false;if(!isFinishing()&&!isDestroyed())toast(request==GameBackup.OPEN?"无法导入：请核对文件完整性、格式和 16 MiB 上限。旧世界未被覆盖。":"导出失败；所选文件可能不完整，请重新选择位置。");});}});
+ }
+
+    void readStyle() {
+        LinearLayout c=col();pad(c,22,12);
+        String sample=view==null?"夜色落在窗前，远处传来脚步声。\n你放下手里的书，朝门外望去。":view.optString("text");
+        TextView preview=text(sample,readSize,TEXT);preview.setMaxLines(3);preview.setEllipsize(TextUtils.TruncateAt.END);
+        pad(preview,14,12);preview.setBackground(bg(BG,14));margin(c,preview,2,14);
+        int[] values={readSize,leading};
+        for(int i=0;i<2;i++){
+            int slot=i;
+            LinearLayout r=row();TextView display=text("",16,TEXT);flex(r,display);
+            Runnable update=()->{
+                display.setText((slot==0?"字号  ":"行距  ")+values[slot]+(slot==0?" sp":" dp"));
+                preview.setTextSize(values[0]);preview.setLineSpacing(dp(values[1]),1);
+            };
+            for(int sign:new int[]{-1,1}){
+                Button b=btn(sign<0?"−":"＋",()->{
+                    values[slot]=Math.max(slot==0?14:2,Math.min(slot==0?28:16,values[slot]+sign));
+                    update.run();
+                });
+                b.setContentDescription((sign<0?"减小":"增大")+(slot==0?"字号":"行距"));
+                r.addView(space(10));r.addView(b,dp(48),-2);
+            }
+            update.run();margin(c,r,3,3);
+        }
+        new AlertDialog.Builder(this).setTitle("阅读排版").setView(c)
+            .setNegativeButton("取消",null).setPositiveButton("应用",(d,x)->{
+                readSize=values[0];leading=values[1];
+                getPreferences(0).edit().putInt("font",readSize).putInt("leading",leading).apply();
+                if("reader".equals(page))story.restyle();else toast("排版已保存");
+            }).show();
+    }
+    @Override public void onBackPressed(){
+        if(busy){toast("请等当前操作完成");return;}
+        if("create".equals(page)&&create.back())return;
+        if("reader".equals(page)||"empty".equals(page)||"boot".equals(page))super.onBackPressed();
+        else screen(view!=null?"reader":"empty");
+    }
+ boolean online(JSONObject q){if(!useApi||key.isEmpty()){toast("请先在设置验证 DeepSeek；没有发起模型请求。");return false;}try{q.put("online",true).put("key",key).put("model",modelId);return true;}catch(Exception e){return false;}}
  String previewDetails(JSONObject d){if(d==null)return "";StringBuilder sb=new StringBuilder();String[] keys={"places","people","organizations","history","rules","warnings"};String[] labels={"地点","人物","势力","历史","规则","提醒"};for(int i=0;i<keys.length;i++){JSONArray a=d.optJSONArray(keys[i]);if(a==null||a.length()==0)continue;ArrayList<String> out=new ArrayList<>();for(int k=0;k<Math.min(4,a.length());k++){JSONObject it=a.optJSONObject(k);String val=it==null?a.optString(k):it.optString("name",it.optString("label",it.optString("text","")));if(!val.isEmpty())out.add(val);}if(!out.isEmpty())sb.append(labels[i]).append("：").append(android.text.TextUtils.join("、",out)).append("\n");}return sb.toString();}
  String literaryReason(String reason){if(reason.equals("provider_or_protocol_failure"))return "模型未返回可用的改写，可能是网络、可用额度或返回格式问题；不自动重试。";if(reason.equals("input_budget"))return "本段材料超出上下文上限，没有发送。";if(reason.equals("quality_regression"))return "表达质量检查未通过。";if(reason.equals("observer_style_not_supported"))return "这段改写只支持角色限知视角。";return "没有足够可核对的依据，保留事实版本。";}
  String clockTime(int m){return String.format(Locale.ROOT,"第 %d 天   %02d:%02d",1+m/1440,m%1440/60,m%60);}
- void reader()throws Exception{
- if(view==null){screen("saves");return;}heading(view.getString("title"));JSONObject p=view.getJSONObject("panel");String place="";for(int i=0;i<p.getJSONArray("panels").length();i++){JSONObject panel=p.getJSONArray("panels").getJSONObject(i);if(panel.optString("id").equals("status"))for(int j=0;j<panel.getJSONArray("rows").length();j++){JSONObject row=panel.getJSONArray("rows").getJSONObject(j);if(row.optString("label").equals("地点"))place=row.optString("value");}}
- caption(clockTime(view.optInt("worldtime"))+"   ·   "+place+"\n"+(view.optString("mode").equals("ultra")?"标准世界":"真实世界")+"  /  "+(useApi?"DeepSeek 决策":"离线规则，不调用模型"));
- margin(body,text(view.optString("text"),readSize,TEXT),8,8);caption(view.optString("source"));
- add("查看人物、关系与物资",()->screen("panel"));if(p.optBoolean("system_enabled"))add("系统 · 任务与兑换",()->screen("system"));add("回顾已知事件",()->screen("history"));
- margin(body,text("此刻做什么？",20,ACCENT),16,4);JSONArray actions=view.getJSONArray("actions");
- for(int i=0;i<actions.length();i++){final int idx=i;add(actions.getJSONObject(i).getString("label"),()->act(obj("choice",idx)));}
- JSONArray near=view.getJSONArray("people");if(near.length()>0){String[] names=new String[near.length()];for(int i=0;i<near.length();i++)names[i]=near.getJSONObject(i).getString("name");Spinner who=choose("身边的人",names,names[0]);EditText say=input("自由说话（不替对方决定回应）","",true);add("开口说话",()->act(obj("target",near.optJSONObject(who.getSelectedItemPosition()).optString("id"),"say",say.getText().toString())));}
- EditText want=input("自定义当下动作，如“取水”“去药田”","",false);add("尝试行动",()->act(obj("intent",want.getText().toString())));
- add("用 AI 解析这句话（1 次，先预览）",()->{String t=want.getText().toString().trim();if(t.isEmpty()){toast("请先写下当下想做什么");return;}JSONObject q=obj("op","propose_action","revision",view.optInt("revision"),"id",current,"intent",t);if(!online(q))return;req(q,r->{JSONArray ls=r.getJSONArray("options");if(ls.length()==0){toast(r.optString("clarification","未识别可执行动作，世界没有推进。"));return;}String[] text=new String[ls.length()];for(int i=0;i<ls.length();i++){JSONObject item=ls.getJSONObject(i);text[i]=item.optString("display",item.optString("label"));}new AlertDialog.Builder(this).setTitle("只执行你确认的一项").setItems(text,(d,i)->act(obj("proposal_token",r.optString("token"),"index",i))).setNegativeButton("暂不行动",null).show();});});
- add("用 AI 润色本段（1 次，不改事实）",()->{JSONObject q=obj("op","literary","revision",view.optInt("revision"),"id",current);if(!online(q))return;req(q,r->{boolean ok="verified".equals(r.optString("literary_status"));new AlertDialog.Builder(this).setTitle(ok?"已核对引用的文学版本":"未采用模型改写 · 事实正文").setMessage(r.optString("text")+(ok?"":"\n\n"+literaryReason(r.optString("literary_reason")))).setPositiveButton("返回",null).show();});});
- add("阅读偏好",()->{String[] names={"我 · 第一人称","你 · 第二人称","他/她 · 第三人称限知","心理描写关闭","慢节奏","均衡节奏","快节奏"};String[] keys={"perspective","perspective","perspective","psychology","pace","pace","pace"};String[] vals={"第一人称","第二人称","第三人称限知","关闭","慢节奏","均衡","快节奏"};new AlertDialog.Builder(this).setTitle("阅读偏好 · 不改变人物决策").setItems(names,(d,i)->req(obj("op","pref","id",current,"settings",obj(keys[i],vals[i])),r->{view=r;screen("reader");})).show();});
- String passage=view.optString("passage");if(!passage.isEmpty())add("反馈这段叙事",()->{String[] labels={"喜欢这段文风","人机感严重","人物表现不合理","剧情推进过慢","剧情推进过快"};new AlertDialog.Builder(this).setItems(labels,(d,i)->req(obj("op","feedback","id",current,"label",labels[i],"passage",passage),r->toast("反馈已存，不改世界事实。"))).show();});
- add("切换到"+(view.optString("mode").equals("ultra")?"真实 · 独立 NPC":"标准 · 单总代理"),()->req(obj("op","mode","id",current,"mode",view.optString("mode").equals("ultra")?"multi":"ultra"),r->{view=r;screen("reader");}));}
- void act(JSONObject args){try{args.put("op","act").put("id",current).put("revision",view.getInt("revision")).put("online",useApi).put("daily_limit",limit);if(useApi)args.put("key",key).put("model",modelId);}catch(Exception ex){return;}req(args,r->{view=r;screen("reader");toast(r.optString("outcome"));});}
- void history(int end){if(end<0)heading("我经历的事");JSONObject q=obj("op","history","id",current);try{if(end>=0)q.put("end",end);}catch(Exception ignored){}req(q,r->{if(end>=0)body.removeAllViews();heading("历史回顾");JSONArray lines=r.getJSONArray("lines");for(int i=0;i<lines.length();i++)margin(body,text(lines.optString(i),readSize,TEXT),4,12);if(lines.length()==0)caption("这一页还没有可见的叙事事件。");int before=r.optInt("before");if(before>0)add("更早的记录",()->history(before));add("返回正文",()->screen("reader"));});}
- void panels(boolean system)throws Exception{heading(system?"系统":"人物与世界");JSONObject p=view.getJSONObject("panel");JSONArray ps=p.getJSONArray("panels");for(int i=0;i<ps.length();i++){JSONObject group=ps.getJSONObject(i);if(group.optString("scope").equals("system")!=system)continue;margin(body,text(group.optString("title"),19,ACCENT),11,4);JSONArray rows=group.getJSONArray("rows");if(rows.length()==0)caption("暂无记录");for(int j=0;j<rows.length();j++){JSONObject r=rows.getJSONObject(j);String t=r.optString("label","");if(r.has("value"))t+="   "+r.optString("value");if(r.has("max"))t+=" / "+r.optString("max");if(r.has("status"))t+="   "+r.optString("status");if(r.has("price"))t+="   "+r.optInt("price")+"贡献点 / 库存 "+r.optInt("stock");if(r.has("interactions"))t+="   已往来 "+r.optInt("interactions")+" 次";if(r.has("wage"))t+="   报酬 "+r.optInt("wage")+" / 剩余 "+r.optInt("remaining");margin(body,text(t,16,TEXT),2,3);
- if(system&&r.optBoolean("available")&&r.has("action"))add(r.optString("action").equals("claim")?"领取奖励":"兑换一份",()->req(obj("op","system","id",current,"revision",view.optInt("revision"),"request",UUID.randomUUID().toString(),"operation",r.optString("action"),"item",r.optString("item")),rr->{view=rr;screen("system");}));}}
- if(!system){JSONArray pend=p.optJSONArray("pending_rules");if(pend!=null)for(int i=0;i<pend.length();i++)caption(pend.optString(i));}add("返回正文",()->screen("reader"));}
- void settings(){heading("设置");caption("线上使用同一个 DeepSeek Key，真实模式按唤醒人数分请求；不在后台推演，不靠电脑开服务。");
- EditText k=input("DeepSeek API Key（仅本次会话）",key,false);k.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);k.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);k.setSaveEnabled(false);
- add("验证并启用 DeepSeek",()->{String val=k.getText().toString().trim();if(val.isEmpty()){toast("请输入 Key");return;}busy=true;worker.execute(()->{try{String chosen=verifyKey(val);runOnUiThread(()->{busy=false;useApi=true;key=val;modelId=chosen;toast("已验证 "+chosen+"。下一次明确使用时才请求模型。");});}catch(Exception e){runOnUiThread(()->{busy=false;useApi=false;key="";toast("未启用："+e.getMessage());});}});});add("回到离线规则并清空 Key",()->{useApi=false;key="";screen("settings");});caption("每日请求硬上限（含失败尝试，按本机日期）；输入、输出 token 仅统计返回的用量。");EditText n=input("1–200",""+limit,false);n.setInputType(InputType.TYPE_CLASS_NUMBER);add("保存每日请求上限",()->{try{int v=Integer.parseInt(n.getText().toString());if(v<1||v>200)throw new Exception();limit=v;getPreferences(0).edit().putInt("limit",v).apply();toast("已保存。");}catch(Exception ex){toast("请输入 1 至 200");}});
- add("查看今日用量",()->req(obj("op","usage"),r->new AlertDialog.Builder(this).setTitle("今日实际用量").setMessage("尝试请求："+r.optInt("calls")+"\n输入："+r.optInt("input")+" tokens\n输出："+r.optInt("output")+" tokens\n未获完整回执："+r.optInt("unconfirmed")).setPositiveButton("好",null).show()));
- add("正文字号："+readSize+" sp",()->{readSize=readSize==19?22:readSize==22?16:19;getPreferences(0).edit().putInt("font",readSize).apply();screen("settings");});githubSettings();}
- static String verifyKey(String key)throws Exception{javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL("https://api.deepseek.com/models").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setRequestProperty("Authorization","Bearer "+key);try{int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("HTTP "+code);java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=c.getInputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(o.size()+n>65536)throw new java.io.IOException("异常的模型列表");o.write(b,0,n);}}JSONArray a=new JSONObject(o.toString("UTF-8")).getJSONArray("data");for(String prefer:new String[]{"deepseek-flash","deepseek-v4-flash","deepseek-chat"})for(int i=0;i<a.length();i++)if(prefer.equals(a.getJSONObject(i).optString("id")))return prefer;throw new java.io.IOException("未找到支持的通用模型；没有启用付费调用");}finally{c.disconnect();}}
- void githubSettings(){
-   margin(body,text("GitHub 应用更新",19,ACCENT),16,7);
-   caption("CJH-CXX/text-world · 公开渠道，匿名检查更新，无需 GitHub Token。世界存档与模型密钥不会上传。");
-   add("打开开源项目",()->{try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(GithubUpdate.WEB)));}catch(Exception e){toast("无法打开浏览器");}});
-   add("检查 GitHub 版本",()->{busy=true;worker.execute(()->{try{JSONObject r=GithubUpdate.check();runOnUiThread(()->{busy=false;availableRelease=r;toast(r.optInt("versionCode")>GithubUpdate.CURRENT?"发现新版："+r.optString("versionName"):"当前已是最新版本："+r.optString("versionName"));screen("settings");});}catch(Exception ex){runOnUiThread(()->{busy=false;toast("检查失败："+ex.getMessage());});}});});
-   if(availableRelease!=null){caption("仓库版本 "+availableRelease.optString("versionName")+" · "+availableRelease.optString("notes"));if(availableRelease.optInt("versionCode")>GithubUpdate.CURRENT)add("下载并验证新版 APK",()->{final JSONObject r=availableRelease;busy=true;worker.execute(()->{try{GithubUpdate.download(this,r);runOnUiThread(()->{busy=false;new AlertDialog.Builder(this).setTitle("已验证更新包").setMessage("哈希、包名、版本及签名一致。是否打开系统安装器？").setNegativeButton("以后",null).setPositiveButton("打开安装器",(d,v)->{try{startActivity(GithubUpdate.installer(this));}catch(Exception e){toast("请在系统设置中允许本应用安装未知来源应用，再试。");}}).show();});}catch(Exception ex){runOnUiThread(()->{busy=false;toast("更新失败："+ex.getMessage());});}});});}
- }
- @Override public void onBackPressed(){if(busy){toast("请等当前操作完成");return;}if("reader".equals(page))screen("saves");else if("history".equals(page)||"panel".equals(page)||"system".equals(page))screen("reader");else if("boot".equals(page)||"discover".equals(page))super.onBackPressed();else screen("discover");}
+ static String verifyKey(String key)throws Exception{javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL("https://api.deepseek.com/models").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setRequestProperty("Authorization","Bearer "+key);try{int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("HTTP "+code);java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=c.getInputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(o.size()+n>65536)throw new java.io.IOException("异常的模型列表");o.write(b,0,n);}}JSONArray a=new JSONObject(o.toString("UTF-8")).getJSONArray("data");for(String prefer:new String[]{"deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat"})for(int i=0;i<a.length();i++)if(prefer.equals(a.getJSONObject(i).optString("id")))return prefer;throw new java.io.IOException("未找到支持的通用模型；没有启用付费调用");}finally{c.disconnect();}}
 }

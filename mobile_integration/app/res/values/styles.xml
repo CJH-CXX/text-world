@@ -1,1 +1,24 @@
-<resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">#151C1E</item><item name="android:navigationBarColor">#151C1E</item><item name="android:windowActionModeOverlay">true</item><item name="android:colorAccent">#8FCAB7</item><item name="android:windowBackground">#151C1E</item></style></resources>
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#121617</item>
+        <item name="android:navigationBarColor">#171C1D</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#99DFC8</item>
+        <item name="android:colorControlActivated">#99DFC8</item>
+        <item name="android:colorControlHighlight">#3399DFC8</item>
+        <item name="android:windowBackground">#121617</item>
+        <item name="android:colorBackground">#121617</item>
+        <item name="android:textColorPrimary">#EDF0EB</item>
+        <item name="android:textColorSecondary">#A4AFAD</item>
+        <item name="android:alertDialogTheme">@style/WorldDialog</item>
+    </style>
+    <style name="WorldDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#99DFC8</item>
+        <item name="android:colorBackground">#202627</item>
+        <item name="android:textColorPrimary">#EDF0EB</item>
+        <item name="android:textColorSecondary">#C0CECA</item>
+    </style>
+</resources>

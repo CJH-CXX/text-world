@@ -8,10 +8,13 @@ SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"; AVMAN="$ANDROID_
 export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 export ECJ_JAR="$RUNNER_TEMP/textworld-ecj.jar"; curl --fail --location --proto '=https' https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$ECJ_JAR"
 printf '%s  %s\n' 01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948 "$ECJ_JAR" | sha256sum -c -
-export TW_KEYSTORE="$RUNNER_TEMP/smoke-only.p12"; TW_KS_PASS="$(openssl rand -hex 24)"; export TW_KS_PASS
+export TW_QA_ONLY=1; export TW_KEYSTORE="$RUNNER_TEMP/smoke-only.p12"; TW_KS_PASS="$(openssl rand -hex 24)"; export TW_KS_PASS
 trap 'unset TW_KS_PASS; test ! -f "$TW_KEYSTORE" || shred -u "$TW_KEYSTORE"' EXIT
 keytool -genkeypair -alias unsigned-demo -keystore "$TW_KEYSTORE" -storetype PKCS12 -storepass:env TW_KS_PASS -keypass:env TW_KS_PASS -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral Android CI"
-python scripts/fetch_runtime.py; ./build.sh; python -B scripts/verify_apk.py
+python scripts/fetch_runtime.py; bash build.sh; python -B scripts/verify_apk.py
+DECODER="$RUNNER_TEMP/tw-decoder-qa";mkdir -p "$DECODER"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$DECODER" tests/GameBackupInputTest.java
+java -cp "$DECODER:built/class:$ANDROID_JAR" com.lumen.textworld.GameBackupInputTest
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tw-avd"; mkdir -p "$ANDROID_AVD_HOME"
@@ -24,6 +27,8 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.1.apk
-"$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld/.MainActivity | tee evidence/ci-start.txt
+"$ADB" install -r dist/TextWorld_M9_0.2.2.apk
+"$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity | tee evidence/ci-start.txt
 python -B tests/device_flow.py
+python -B tests/v022_device_flow.py
+bash tests/keystore/ci_device.sh

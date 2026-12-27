@@ -1,0 +1,458 @@
+package com.lumen.textworld;
+
+import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.function.Consumer;
+
+import static com.lumen.textworld.MainActivity.obj;
+import static com.lumen.textworld.MainActivity.strs;
+
+/** A draft belongs to the Activity. Only a confirmed preview token may create a save. */
+final class CreateFlow {
+    private static final String[] STEPS = {"选择题材", "角色设定", "预览开篇"};
+    private static final String[] FIELDS = {
+            "gender", "age", "appearance", "personality", "background", "identity", "talents", "extra"
+    };
+    private static final String[] LABELS = {
+            "性别", "年龄", "外貌", "性格", "出身背景", "初始身份", "天赋与能力", "补充设定"
+    };
+    private static final String[] MODES = {"标准 · 单总代理", "真实 · 独立 NPC"};
+
+    private final MainActivity a;
+    private Bundle draft = new Bundle();
+    private int step;
+    private JSONObject candidate;
+    private boolean expanded;
+
+    CreateFlow(MainActivity activity) {
+        a = activity;
+        preset("东方仙侠", "凡人修仙");
+    }
+
+    // Switching to a different recommendation keeps the player's authored text.
+    void preset(String family, String subtype) {
+        if (!subtype.equals(value("subgenre")) || !family.equals(value("family"))) {
+            draft.putString("family", family);
+            draft.putString("subgenre", subtype);
+            draft.putString("entry", "穿书反派".equals(subtype) ? "穿书" : "原住民");
+            draft.putBoolean("system", "宗门收徒".equals(subtype));
+        }
+        step = 0;
+        candidate = null;
+        expanded = false;
+    }
+
+    void save(Bundle state) {
+        state.putBundle("create.draft", new Bundle(draft));
+        // Tokens only live inside the current Python interpreter.
+        state.putInt("create.step", Math.min(step, 1));
+        state.putBoolean("create.expanded", expanded);
+    }
+
+    void restore(Bundle state) {
+        if (state == null || state.getBundle("create.draft") == null) return;
+        draft = state.getBundle("create.draft");
+        step = state.getInt("create.step");
+        expanded = state.getBoolean("create.expanded");
+        candidate = null;
+    }
+
+    private String value(String key) {
+        return draft.getString(key, "").trim();
+    }
+
+    private void go(int next) {
+        step = next;
+        if (next != 2) candidate = null;
+        a.screen("create");
+    }
+
+    boolean back() {
+        if (step == 0) return false;
+        go(step - 1);
+        return true;
+    }
+
+    void render() throws Exception {
+        LinearLayout progress = a.row();
+        progress.setContentDescription("第 " + (step + 1) + " 步，共 3 步");
+        for (int i = 0; i < STEPS.length; i++) {
+            View segment = new View(a);
+            segment.setBackground(a.bg(i <= step ? a.ACCENT : a.CARD, 2));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, a.dp(3), 1);
+            if (i > 0) p.leftMargin = a.dp(6);
+            progress.addView(segment, p);
+        }
+        a.margin(a.body, progress, 10, 14);
+        a.heading(STEPS[step]);
+        if (step == 0) world();
+        else if (step == 1) player();
+        else review();
+    }
+
+    private void label(LinearLayout parent, String title) {
+        a.margin(parent, a.text(title, 13, a.MUTED), 9, 4);
+    }
+
+    private void write(LinearLayout parent, String key, String title, String hint,
+                           boolean multi, int limit) {
+        label(parent, title);
+        EditText editor = new EditText(a);
+        editor.setHint(hint);
+        editor.setHintTextColor(a.MUTED);
+        editor.setTextColor(a.TEXT);
+        editor.setTextSize(16);
+        editor.setBackground(a.bg(a.CARD, 12));
+        a.pad(editor, 14, 12);
+        editor.setMinHeight(a.dp(48));
+        if ("age".equals(key)) editor.setInputType(InputType.TYPE_CLASS_NUMBER);
+        else if (multi) {
+            editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            editor.setMinLines("source".equals(key) ? 3 : 2);
+            editor.setGravity(Gravity.TOP | Gravity.START);
+        } else editor.setSingleLine(true);
+        // The bridge measures codepoints. Allow for UTF-16 surrogate pairs here.
+        editor.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit * 2)});
+        editor.setText(draft.getString(key, ""));
+        editor.setId(View.generateViewId());
+        editor.setSaveEnabled(false);
+        View caption = parent.getChildAt(parent.getChildCount() - 1);
+        caption.setLabelFor(editor.getId());
+        editor.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                draft.putString(key, s.toString());
+            }
+        });
+        a.margin(parent, editor, 0, 4);
+    }
+
+    private void select(LinearLayout parent, String title, String[] options, String selected,
+                          Consumer<String> onChoice) {
+        final Button button = a.btn("", () -> {});
+        Consumer<String> show = name -> {
+            button.setText(title + "     " + name);
+            button.setContentDescription(title + "，" + name + "，点按更改");
+            button.setTag(name);
+        };
+        show.accept(selected);
+        button.setCompoundDrawablesWithIntrinsicBounds(null, null, new Marks("down", a.MUTED, a.dp(18)), null);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        a.pad(button, 14, 10);
+        button.setOnClickListener(v -> {
+            if (a.busy) return;
+            int index = Arrays.asList(options).indexOf(button.getTag());
+            new AlertDialog.Builder(a).setTitle(title)
+                    .setSingleChoiceItems(options, index, (dialog, i) -> {
+                        dialog.dismiss();
+                        if (i == index) return;
+                        show.accept(options[i]);
+                        onChoice.accept(options[i]);
+                    }).setNegativeButton("取消", null).show();
+        });
+        a.margin(parent, button, 5, 4);
+    }
+
+    private void world() throws Exception {
+        JSONObject families = a.catalog.getJSONObject("families");
+        ArrayList<String> names = new ArrayList<>();
+        families.keys().forEachRemaining(names::add);
+        String family = value("family");
+        select(a.body, "分类", names.toArray(new String[0]), family, name -> {
+            preset(name, families.optJSONObject(name).optJSONArray("subgenres").optString(0));
+            go(0);
+        });
+
+        String[] genres = strs(families.getJSONObject(family).getJSONArray("subgenres"));
+        LinearLayout row = null;
+        for (int i = 0; i < genres.length; i++) {
+            if (i % 2 == 0) {
+                row = a.row();
+                a.margin(a.body, row, 4, 4);
+            }
+            String genre = genres[i];
+            boolean selected = value("subgenre").equals(genre);
+            Runnable choose = () -> {
+                if (selected) return;
+                preset(family, genre);
+                go(0);
+            };
+            Button button = a.btn(genre, choose);
+            if (selected) {
+                button.setBackground(a.ripple(a.TINT, 14));
+                button.setTextColor(a.ACCENT);
+                button.setCompoundDrawablesWithIntrinsicBounds(new Marks("check", a.ACCENT, a.dp(18)), null, null, null);
+            }
+            button.setSelected(selected);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % 2 != 0) p.leftMargin = a.dp(8);
+            row.addView(button, p);
+        }
+        write(a.body, "title", "书名", "选填，默认「" + value("subgenre") + "世界」", false, 80);
+        write(a.body, "source", "故事起点", "选填，写下故事发生的地方、时间和眼前的事…", true, 4000);
+        a.margin(a.body, a.primary("下一步 · 角色设定", () -> {
+            if (valid("title", "书名", 80) && valid("source", "故事起点", 4000)) go(1);
+        }), 18, 10);
+    }
+
+    private void player() throws Exception {
+        a.caption(value("family") + "   /   " + value("subgenre"));
+        write(a.body, "name", "角色姓名", "留空随机生成", false, 600);
+        select(a.body, "进入方式", strs(a.catalog.getJSONArray("entry")), value("entry"), entry -> {
+            draft.putString("entry", entry);
+            go(1);
+        });
+        if ("穿书".equals(value("entry"))) {
+            write(a.body, "book_memory", "原著记忆 · 必填", "你记得原著里发生过什么？", true, 800);
+        } else if ("重生".equals(value("entry"))) {
+            write(a.body, "rebirth_at", "重生时间 · 必填", "例如，离开家乡前一天", false, 80);
+        }
+
+        Switch system = new Switch(a);
+        system.setText("开启系统");
+        system.setTextSize(16);
+        system.setTextColor(a.TEXT);
+        system.setMinHeight(a.dp(48));
+        system.setChecked(draft.getBoolean("system"));
+        system.setOnCheckedChangeListener((button, checked) -> draft.putBoolean("system", checked));
+        a.margin(a.body, system, 4, 0);
+        a.caption("开启后可接任务、赚贡献点并兑换物资。");
+
+        LinearLayout extra = a.col();
+        Button more = a.btn("", () -> {});
+        Runnable refresh = () -> {
+            more.setText(expanded ? "收起更多设定  −" : "角色细节、剧情标签与运行设置  ＋");
+            extra.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        };
+        more.setOnClickListener(v -> {
+            if (a.busy) return;
+            expanded = !expanded;
+            refresh.run();
+        });
+        refresh.run();
+        a.margin(a.body, more, 4, 4);
+        a.margin(a.body, extra, 0, 4);
+        advanced(extra);
+        actions("上一步", "预览开篇", () -> preview(false));
+        a.margin(a.body, a.btn("用 AI 预览 · 1 次请求", () -> preview(true)), 3, 6);
+        a.caption("默认使用本机规则。确认进入后才会创建存档。");
+    }
+
+    private void advanced(LinearLayout extra) throws Exception {
+        select(extra, "难度", strs(a.catalog.getJSONArray("difficulty")), draft.getString("difficulty", "普通"),
+                difficulty -> draft.putString("difficulty", difficulty));
+        select(extra, "运行模式", MODES, MODES[draft.getInt("mode")],
+                mode -> draft.putInt("mode", mode.equals(MODES[1]) ? 1 : 0));
+        a.margin(extra, a.text("联网使用真实模式时，每名被唤醒的角色可能单独计费。", 13, a.MUTED), 0, 6);
+
+        JSONArray tags = a.catalog.optJSONArray("tags");
+        if (tags != null) {
+            ArrayList<String> choices = new ArrayList<>(Arrays.asList(strs(tags)));
+            choices.remove("系统");
+            Button pick = a.btn("", () -> {});
+            Runnable update = () -> pick.setText("剧情标签   " +
+                    (tags().isEmpty() ? "选填，可多选" : TextUtils.join("、", tags())) + "   ›");
+            update.run();
+            pick.setOnClickListener(v -> {
+                if (a.busy) return;
+                boolean[] marked = new boolean[choices.size()];
+                for (int i = 0; i < marked.length; i++) marked[i] = tags().contains(choices.get(i));
+                new AlertDialog.Builder(a).setTitle("剧情标签 · 仅影响创世倾向")
+                        .setMultiChoiceItems(choices.toArray(new String[0]), marked,
+                                (dialog, i, checked) -> marked[i] = checked)
+                        .setNegativeButton("取消", null).setPositiveButton("完成", (dialog, which) -> {
+                            ArrayList<String> selected = new ArrayList<>();
+                            for (int i = 0; i < marked.length; i++) if (marked[i]) selected.add(choices.get(i));
+                            draft.putStringArrayList("tags", selected);
+                            update.run();
+                        }).show();
+            });
+            a.margin(extra, pick, 3, 6);
+        }
+        for (int i = 0; i < FIELDS.length; i++) {
+            write(extra, FIELDS[i], LABELS[i], i == 1 ? "选填，0–2000 岁" : "选填", i >= 2, 500);
+        }
+    }
+
+    private ArrayList<String> tags() {
+        ArrayList<String> selected = draft.getStringArrayList("tags");
+        return selected == null ? new ArrayList<>() : selected;
+    }
+
+    private void actions(String backLabel, String nextLabel, Runnable next) {
+        LinearLayout row = a.row();
+        row.addView(a.btn(backLabel, this::back), new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 2);
+        p.leftMargin = a.dp(8);
+        row.addView(a.primary(nextLabel, next), p);
+        if (step == 2) {
+            a.pad(a.dock, 20, 10);
+            a.dock.setBackgroundColor(a.BAR);
+            a.margin(a.dock, row, 0, 0);
+        } else a.margin(a.body, row, 14, 6);
+    }
+
+    private boolean valid(String key, String label, int max) {
+        String s = value(key);
+        if (s.codePointCount(0, s.length()) <= max) return true;
+        a.toast(label + "请控制在 " + max + " 字以内");
+        return false;
+    }
+
+    private boolean validPlayer() {
+        if (!valid("name", "姓名", 600)) return false;
+        boolean book = "穿书".equals(value("entry"));
+        if (book || "重生".equals(value("entry"))) {
+            String key = book ? "book_memory" : "rebirth_at";
+            String label = book ? "原著记忆" : "重生时间";
+            if (value(key).isEmpty()) {
+                a.toast("请先填写" + label);
+                return false;
+            }
+            if (!valid(key, label, book ? 800 : 80)) return false;
+        }
+        for (int i = 0; i < FIELDS.length; i++) if (!valid(FIELDS[i], LABELS[i], 500)) return false;
+        if (!value("age").isEmpty()) {
+            try {
+                int age = Integer.parseInt(value("age"));
+                if (age < 0 || age > 2000) throw new NumberFormatException();
+            } catch (NumberFormatException e) {
+                a.toast("年龄请输入 0 到 2000 之间的整数");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private JSONObject request(boolean ai) throws Exception {
+        JSONObject character = obj();
+        String name = value("name");
+        if (!name.isEmpty()) character.put("name", name);
+        for (String key : FIELDS) {
+            String raw = value(key);
+            if (raw.isEmpty()) continue;
+            if (key.equals("age")) character.put(key, Integer.parseInt(raw));
+            else character.put(key, raw);
+        }
+        String entry = value("entry");
+        JSONObject config = obj("family", value("family"), "subgenre", value("subgenre"),
+                "system", draft.getBoolean("system"), "difficulty", draft.getString("difficulty", "普通"),
+                "entry", entry, "random_profile", name.isEmpty(), "character", character,
+                "tags", new JSONArray(tags()));
+        if (!value("title").isEmpty()) config.put("title", value("title"));
+        if ("穿书".equals(entry)) config.put("book_memory", value("book_memory"));
+        if ("重生".equals(entry)) config.put("rebirth_at", value("rebirth_at"));
+        String source = value("source");
+        if (source.isEmpty()) source = "我想进入一个" + value("subgenre") + "世界。";
+        return obj("op", "preview", "source", source, "config", config, "engine", ai ? "model" : "rules");
+    }
+
+    private void preview(boolean ai) {
+        if (!validPlayer()) return;
+        if (!ai) {
+            submit(false);
+            return;
+        }
+        if (!a.useApi) {
+            new AlertDialog.Builder(a).setTitle("先验证 DeepSeek")
+                    .setMessage("设置完成后可回到这里继续，已填写的内容会保留。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("去设置", (d, v) -> a.screen("settings")).show();
+            return;
+        }
+        new AlertDialog.Builder(a).setTitle("使用一次 DeepSeek 请求？")
+                .setMessage("将本次填写的世界和角色设定发送给 DeepSeek 生成开篇，可能产生费用。失败后不会自动重试或改用本机规则。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("生成预览", (d, v) -> submit(true)).show();
+    }
+
+    private void submit(boolean ai) {
+        try {
+            JSONObject query = request(ai);
+            String snapshot = query.toString();
+            if (ai && !a.online(query)) return;
+            a.req(query, result -> {
+                // Never attach a stale candidate to a draft edited during an asynchronous preview.
+                if (!validPlayer() || !snapshot.equals(request(ai).toString())) {
+                    a.toast("你修改了设定，请重新预览");
+                    return;
+                }
+                if (result.optString("token").isEmpty() || result.optString("opening").isEmpty()) {
+                    a.toast("没有收到完整开篇，请重新预览");
+                    return;
+                }
+                candidate = result;
+                go(2);
+            });
+        } catch (Exception e) {
+            a.toast("请检查输入的设定");
+        }
+    }
+
+    private void review() throws Exception {
+        a.caption(candidate.optString("generator"));
+        TextView title = a.text(candidate.optString("title"), 21, a.TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        a.margin(a.body, title, 10, 6);
+        TextView opening = a.text(candidate.optString("opening"), 18, a.TEXT);
+        opening.setLineSpacing(a.dp(6), 1.12f);
+        opening.setTextIsSelectable(true);
+        a.margin(a.body, opening, 6, 16);
+        JSONObject facts = candidate.optJSONObject("details");
+        // The bridge includes the same notices both in details and at the top level.
+        LinkedHashSet<String> warnings = new LinkedHashSet<>();
+        if (facts != null) {
+            String[] fields = {"places", "people", "organizations", "history", "rules"};
+            String details = a.previewDetails(new JSONObject(facts, fields)).trim();
+            if (!details.isEmpty()) a.margin(a.body, a.text(details, 15, a.MUTED), 0, 14);
+        }
+        for (JSONObject group : new JSONObject[]{candidate, facts}) {
+            if (group == null || group.optJSONArray("warnings") == null) continue;
+            warnings.addAll(Arrays.asList(strs(group.optJSONArray("warnings"))));
+        }
+        warnings.remove("");
+        if (!warnings.isEmpty()) {
+            a.caption("部分题材设定只影响叙事，具体限制请查看规则提醒。");
+            a.margin(a.body, a.btn("查看规则提醒（" + warnings.size() + "）", () ->
+                    new AlertDialog.Builder(a).setTitle("规则提醒")
+                            .setMessage(TextUtils.join("\n\n", warnings))
+                            .setPositiveButton("知道了", null).show()), 0, 14);
+        }
+        a.caption(MODES[draft.getInt("mode")] + "   ·   " + draft.getString("difficulty", "普通")
+                + (draft.getBoolean("system") ? "   ·   已开启系统" : ""));
+        a.caption("确认进入后，这个世界会保存在本机书架。");
+        actions("修改", "确认进入", () -> {
+            String mode = draft.getInt("mode") == 0 ? "ultra" : "multi";
+            a.req(obj("op", "create", "token", candidate.optString("token"), "mode", mode), result -> {
+                String id = result.getString("id");
+                draft = new Bundle();
+                preset("东方仙侠", "凡人修仙");
+                // If loading fails after creation, retry opening this save, never resubmit the token.
+                a.dock.removeAllViews();
+                a.margin(a.dock, a.primary("打开已创建的世界", () -> a.open(id)), 0, 0);
+                a.open(id);
+            });
+        });
+    }
+}

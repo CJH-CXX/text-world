@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'releases/latest.json'
+      - 'releases-next/latest.json'
       - '.github/workflows/publish-release.yml'
   workflow_dispatch:
 permissions:
@@ -24,16 +24,16 @@ jobs:
           git fetch --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-      - name: Reassemble and verify distribution
+      - name: Reassemble and verify NEW distribution
         shell: bash
         run: |
           set -euo pipefail
-          python - <<'PY'
+          python - <<'PY2'
           import hashlib, json, re
           from pathlib import Path
-          m=json.loads(Path('releases/latest.json').read_text())
-          assert m['schema']=='TW-release-1' and m['package']=='com.lumen.textworld'
-          assert re.fullmatch(r'releases/[A-Za-z0-9_.-]+\.apk',m['apk']) and '..' not in m['apk']
+          m=json.loads(Path('releases-next/latest.json').read_text())
+          assert m['schema']=='TW-release-1' and m['package']=='com.lumen.textworld.next'
+          assert re.fullmatch(r'releases-next/[A-Za-z0-9_.-]+\.apk',m['apk']) and '..' not in m['apk']
           assert re.fullmatch(r'[a-zA-Z0-9._-]+',m['versionName'])
           assert 0 < m['size'] <= 100*1024*1024
           def verify(data,item):
@@ -45,9 +45,7 @@ jobs:
               data=bytearray()
               for i,item in enumerate(chunks,1):
                   assert item['path']==m['apk']+f'.part{i:03d}'
-                  b=Path(item['path']).read_bytes()
-                  verify(b,item)
-                  data.extend(b)
+                  b=Path(item['path']).read_bytes(); verify(b,item); data.extend(b)
           else:
               data=Path(m['apk']).read_bytes()
           verify(data,m)
@@ -56,7 +54,7 @@ jobs:
           out.write_bytes(data)
           (Path('verified')/'tag.txt').write_text('v'+m['versionName'])
           print(f'AR: {out.name} {len(data)} bytes {m["sha256"]}')
-          PY
+          PY2
       - name: Publish immutable versioned asset
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,4 +66,4 @@ jobs:
             echo "Version already exists; refusing to overwrite published assets."
             exit 0
           fi
-          gh release create "$tag" verified/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TextWorld $tag" --notes "SHA-256 verified from the repository's release manifest. Install over the existing app; future Android updates are available inside TextWorld."
+          gh release create "$tag" verified/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TextWorld $tag NEW" --notes "Verified from the NEW independent release manifest; install alongside legacy TextWorld. Future updates inside the new app."

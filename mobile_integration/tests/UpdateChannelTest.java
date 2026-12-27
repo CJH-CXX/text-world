@@ -11,8 +11,10 @@ public final class UpdateChannelTest{
  static void need(boolean ok){if(!ok)throw new AssertionError();}
  public static void main(String[] args)throws Exception{
   URL.setURLStreamHandlerFactory(p->p.equals("https")?new URLStreamHandler(){protected URLConnection openConnection(URL u){return new H(u);}}:null);
-  String root="releases/demo.apk"; JSONObject j=new JSONObject().put("schema","TW-release-1").put("package","com.lumen.textworld").put("versionCode",4).put("apk",root).put("sha256","fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603").put("size",2);
-  reply=j.toString();GithubUpdate.check();need(last.getRequestProperty("Authorization")==null);need(last.getURL().toString().equals("https://raw.githubusercontent.com/CJH-CXX/text-world/main/releases/latest.json"));
+  String root="releases-next/demo.apk"; JSONObject j=new JSONObject().put("schema","TW-release-1").put("package","com.lumen.textworld.next").put("versionCode",4).put("apk",root).put("sha256","fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603").put("size",2);
+  JSONObject other=new JSONObject(j.toString()).put("package","com.lumen.textworld");try{GithubUpdate.validate(other);throw new AssertionError("accepted legacy package");}catch(IOException expected){}
+  JSONObject oldpath=new JSONObject(j.toString()).put("apk","releases/demo.apk");try{GithubUpdate.validate(oldpath);throw new AssertionError("cross-channel manifest");}catch(IOException expected){}
+  reply=j.toString();GithubUpdate.check();need(last.getRequestProperty("Authorization")==null);need(last.getURL().toString().equals("https://raw.githubusercontent.com/CJH-CXX/text-world/main/releases-next/latest.json"));
   ByteArrayOutputStream o=new ByteArrayOutputStream();GithubUpdate.readParts(j,o);need("ab".equals(o.toString("UTF-8")));
   JSONArray chunks=new JSONArray();String[] hashes={"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"};for(int i=0;i<2;i++)chunks.put(new JSONObject().put("size",1).put("sha256",hashes[i]).put("path",root+".part00"+(i+1)));
   j.put("chunks",chunks);o.reset();GithubUpdate.readParts(j,o);need("ab".equals(o.toString("UTF-8")));poison=true;

@@ -180,16 +180,25 @@ class Studio(Repository):
             if not isinstance(lenses,(list,tuple)) or not 1<=len(lenses)<=4 or len(set(lenses))!=len(lenses):raise ValueError('选择1至4个不同视角，每个独立编排')
             views=[checked(v,100) for v in lenses]
         else:views=[checked(viewer,100)]
-        n=_narrative();rows=kernel.records()
-        if not rows:raise ValueError('世界未初始化')
-        bound=len(rows) if through is None else through
+        n=_narrative()
+        if hasattr(kernel,'records_range'):
+            # Same verified sequence numbers and evidence IDs; no unrelated payloads.
+            from performance import narrative_rows
+            count=kernel.revision()
+            if not count:raise ValueError('世界未初始化')
+            bound=count if through is None else through
+            rows=narrative_rows(kernel,after,bound)
+        else:
+            rows=kernel.records()
+            if not rows:raise ValueError('世界未初始化')
+            bound=len(rows) if through is None else through
         meta=scene or {}
         if not isinstance(meta,dict) or not set(meta)<=set(('genre','scene','emotion','relation')):raise ValueError('invalid scene tags')
         meta={k:checked(v,60) for k,v in meta.items()}
         defaults={'genre':'自定义','scene':'日常','emotion':'平静','relation':'相识','style':st.style,'perspective':st.perspective}|meta
         sections=[];calls=0;allchecks=[];source=None;active=[]
         for lens in views:
-            bundle=n.collect(kernel,'actor' if lens else 'god',lens,after,bound)
+            bundle=kernel.collect('actor' if lens else 'god',lens,after,bound) if hasattr(kernel,'collect') else n.collect(kernel,'actor' if lens else 'god',lens,after,bound)
             source=bundle['source_hash'];scope='actor:'+lens if lens else 'god'
             picks=_select(bundle['facts']+_subjective_facts(rows,lens,after,bound,st.psychology),st)
             if not picks:continue
