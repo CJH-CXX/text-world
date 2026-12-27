@@ -103,6 +103,7 @@ actual_picker(){
  return 0
 }
 if ! actual_picker "$D/assets/qa-native.json" textworld-qa-native-accessibility.twbackup.json native '旧系统存档' 4;then SAF_RC=1;fi
-if ! actual_picker "$D/assets/qa-external.json" textworld-qa-external-accessibility.json external 'V029合成导入验收' 1;then SAF_RC=1;fi
+# This exact fixture has a validated root + one historical schedule event; expected real revision is 2.
+if ! actual_picker "$D/assets/qa-external.json" textworld-qa-external-accessibility.json external 'V029合成导入验收' 2;then SAF_RC=1;fi
 exit "$SAF_RC"
 
