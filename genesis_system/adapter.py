@@ -170,6 +170,8 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     from .system_quests import configure_offline_sect,configure_system
     configure_offline_sect(m)
     configure_system(m)
+    from .progression import configure as configure_progression
+    configure_progression(m)
     return m
 
 

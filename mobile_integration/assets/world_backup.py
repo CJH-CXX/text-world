@@ -33,8 +33,8 @@ _HASH = re.compile(r'[a-f0-9]{64}\Z')
 _ASSET_ID = re.compile(r'[A-Za-z0-9_.\-]{1,80}\Z')
 _META_KEYS = {'textworld', 'title', 'source', 'constraints', 'pending', 'assumptions',
               'opening', 'historical_archive', 'time_origin', 'scenario_origin',
-              'world_context', 'relation_evidence', 'model_initialization'}
-_META_REQUIRED = _META_KEYS - {'world_context', 'relation_evidence', 'model_initialization'}
+              'world_context', 'relation_evidence', 'model_initialization', 'portable_world'}
+_META_REQUIRED = _META_KEYS - {'world_context', 'relation_evidence', 'model_initialization', 'portable_world'}
 _CFG_KEYS = {'schema', 'family', 'subgenre', 'template', 'actor', 'entry', 'resolved_entry',
              'entry_note', 'difficulty', 'difficulty_effect', 'tags', 'system', 'random_seed',
              'character_fields', 'source_sha256', 'genre_pending', 'provenance'}
@@ -184,6 +184,14 @@ def _metadata(root, *, exporting=False):
          and cfg['subgenre'] and cfg['template'] in ('urban','cultivation','future','general'),
          '世界题材元数据无效')
     _system_metadata(root, cfg)
+    if 'portable_world' in m:
+        # Versioned external root is validated independently; this does NOT
+        # weaken any pre-existing native event/hash or actor binding checks.
+        from portable_engine import validate_portable_root
+        need(validate_portable_root(root) is not False,'外部世界迁移根校验失败')
+        from domain_ledger import seed_at,initialize as initialize_domain
+        seed=seed_at(root)
+        if seed is not None:initialize_domain(seed)
     # The original model-genesis metadata included provider token accounting;
     # those values do not participate in M9 state. Strip them only after
     # checking the original database hash chain, then reseal the backup chain.
@@ -213,6 +221,11 @@ def _root_spec(root):
     ws = {k:v for k,v in w.items() if k != 'busy'}
     need(isinstance(c,dict) and c.get('at') == 0, '根文明状态无效')
     spec = {k:c[k] for k in ('stocks','reserves','regeneration','inventories','cash','recipes','experiments')}
+    if 'progression' in c:
+        progression=c['progression']
+        need(isinstance(progression,dict) and not progression.get('active') and isinstance(progression.get('records'),dict) and all(not v for v in progression['records'].values()),
+             '根修习记录必须处于初始状态')
+        spec['progression']={'version':progression['version'],'courses':progression['courses']}
     spec['relations'] = {a:p['relations'] for a,p in c['people'].items()}
     spec['knowledge'] = {a:{topic:k['confidence'] for topic,k in topics.items()}
                          for a,topics in c['knowledge'].items()}
@@ -302,6 +315,9 @@ def _replay(path, backup):
                 receipt = event['textworld_receipt']; cmd = receipt['command']
                 system_command(w,receipt['actor'],receipt['request_id'],rec['seq']-1,
                                cmd['operation'],cmd['item'],cmd['quantity'])
+            elif kind == 'domain_tx':
+                from domain_ledger import replay_command
+                replay_command(k,event['command'],rec['seq']-1)
             elif kind == 'civ_shock':
                 k.shock(event['place'],event['resource'],event['amount'])
             else:
@@ -418,21 +434,27 @@ def export_world(root, world_id):
             'title':obj['events'][0]['event']['textworld_genesis']['title'], 'revision':obj['revision']}
 
 
-def import_world(root, content):
+def import_world(root, content, *, cancel=None):
     """Validate from scratch and atomically publish a NEW unique SQLite save."""
     root = Path(root)
+    def check_cancel():
+        if callable(cancel) and cancel():raise BackupError('已取消原生存档导入；已有存档未修改')
+    check_cancel()
     obj = _load(content)
     try:
         _verify_envelope(obj)
+        check_cancel()
         with tempfile.TemporaryDirectory(prefix='.twbackup-import-',dir=root) as tmp:
             stage = Path(tmp)/'world.sqlite'
             _replay(stage,obj)
+            check_cancel()
             os.chmod(stage,0o600)
             with stage.open('rb') as f:
                 os.fsync(f.fileno())
             # Atomic no-clobber hard link, same private filesystem. Do not use
             # replace/rename, which may overwrite an existing world on collision.
             for _ in range(10):
+                check_cancel()
                 identifier = uuid.uuid4().hex
                 from world_delete import is_blocked
                 if is_blocked(root,identifier):continue

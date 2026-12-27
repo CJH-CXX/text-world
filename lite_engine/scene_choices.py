@@ -14,7 +14,7 @@ PLAN_SCHEMA='tw.scene-plan/1'
 MAX_PRIMARY=8
 MAX_MORE=20
 MAX_PLAN=8
-TERMINALS={'move','rest','wake','wait'}
+TERMINALS={'move','rest','wake','wait','civ_practice','civ_practice_cancel'}
 COMMITMENTS={'civ_join','civ_leave','civ_form'}
 GROUP_NAMES={'family':'家庭','friend':'朋友群体','interest':'兴趣小组','commercial':'经营组织',
              'religious':'宗门','political':'社团组织','academic':'学术团体','informal':'互助群体'}
@@ -176,6 +176,7 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
         item['guard']=digest({k:item[k] for k in ('action','label','detail','risk','requires_confirmation','plan_policy')})
         if kind=='move':item['continuation']='arrival_if_authorized'
         elif kind=='rest':item['continuation']='recovery_if_authorized'
+        elif kind=='civ_practice':item['continuation']='practice_if_authorized'
         options.append((score,item))
     for row in catalog:
         a=row['action'];k=a['kind'];slots=row['slots']
@@ -243,6 +244,11 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
             if type(past)is int:score-=35
             if learned_from.get(a['target'])==a['topic']:score=20
             add(row,{},'向'+n+'传授'+t,'技艺',score,'你实际掌握的知识；学习效果取决于对方和结算。')
+        elif k=='civ_practice':
+            course=c.get('practice_courses',{}).get(a['topic'],{})
+            add(row,{},'修习'+_short(course.get('label'),a['topic'],15),'技艺',91 if learning else 75, '单次'+str(course['minutes'])+'分钟，实际消耗：'+_cost(course.get('input',{}))+'；下一阶段理解度 '+str(course['target'])+'。',True)
+        elif k=='civ_practice_cancel':
+            add(row,{},'停止当前修习，已用材料不退回','休息',80,'终止当前练习，不结算新知识且不退回已用物资。',True)
         elif k=='civ_experiment':
             topic=a['topic'];e=(c.get('experiments') or {}).get(topic,{})
             attempts=(c.get('experiments_tried') or {}).get(topic,{})
@@ -398,7 +404,7 @@ def validate_scene_plan(packet,bundle,choice_ids,revision):
         reject('multiple_scene_exits','不能把多个目的地、休息、醒来或等待同时排进当前场景计划。',[s['step'] for s in terminal])
     for item in terminal:
         if item['step']!=len(choice_ids):
-            reject('scene_boundary','移动、休息、醒来或等待必须放在最后；新场景需重新选择。',[item['step'],*range(item['step']+1,len(choice_ids)+1)])
+            reject('scene_boundary','移动、休息、修习、醒来或等待必须放在最后；新场景需重新选择。',[item['step'],*range(item['step']+1,len(choice_ids)+1)])
     joins=[x['step'] for x in steps if x['action']['kind'] in COMMITMENTS]
     if len(joins)>1:
         reject('multiple_commitments','多个组织身份或承诺需分开确认。',joins)
@@ -407,8 +413,8 @@ def validate_scene_plan(packet,bundle,choice_ids,revision):
         own=c.get('inventory') or {};cash=c.get('cash',0);stock=c.get('stocks') or {}
         if k in ('civ_deposit','civ_consume'):
             spend(('inventory',res),amt,own.get(res,0),i,_topic(res))
-        elif k in ('civ_produce','civ_experiment'):
-            entry=(c.get('recipes') or {}).get(x.get('recipe'),{}) if k=='civ_produce' else (c.get('experiments') or {}).get(x.get('topic'),{})
+        elif k in ('civ_produce','civ_experiment','civ_practice'):
+            entry=(c.get('recipes') or {}).get(x.get('recipe'),{}) if k=='civ_produce' else (c.get('practice_courses' if k=='civ_practice' else 'experiments') or {}).get(x.get('topic'),{})
             for r,n in (entry.get('input') or {}).items():spend(('inventory',r),n,own.get(r,0),i,_topic(r))
         elif k=='civ_harvest':
             spend(('stock',res),amt,stock.get(res,0),i,'本地'+_topic(res)+'库存')

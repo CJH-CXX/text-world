@@ -1,0 +1,478 @@
+{
+  "characters": [
+    {
+      "attributes": {
+        "age": 19,
+        "current_dialogue": "你准备怎样整理这些书？",
+        "goal": "研习书册",
+        "history": "曾经在书院帮忙整理藏书。",
+        "realm": "入门"
+      },
+      "id": "npc_8a9b3aa6a9ceccfe",
+      "location_id": "loc_aa3d769e022a4380",
+      "name": "周样",
+      "position_evidence": [
+        "/characters/0/current_location"
+      ],
+      "position_status": "reported",
+      "reported_location_id": "loc_aa3d769e022a4380",
+      "role": "亲传弟子",
+      "source_path": "/characters/0"
+    },
+    {
+      "attributes": {
+        "history": "负责日常整理；当前位置未知。",
+        "realm": "入门"
+      },
+      "id": "npc_669cec6bbeda2e43",
+      "location_id": null,
+      "name": "顾例",
+      "position_evidence": [],
+      "position_status": "unknown",
+      "reported_location_id": null,
+      "role": "内务总管",
+      "source_path": "/characters/1"
+    }
+  ],
+  "current_state": {
+    "chapter": 3,
+    "chapter_title": "清谈厅",
+    "continuation_instruction": "在清谈厅周样询问林试如何整理书册的场景继续，等待选择。",
+    "date": "创历三年六月初五",
+    "location": "清谈厅",
+    "location_id": "loc_aa3d769e022a4380",
+    "mode": "动态互动小说",
+    "scene_actor_ids": [
+      "a",
+      "npc_8a9b3aa6a9ceccfe"
+    ],
+    "source_path": "/save"
+  },
+  "extensions": {
+    "contribution_ledger_recent": [
+      {
+        "balance": 8,
+        "event": "已报告初始余额"
+      },
+      {
+        "balance": 10,
+        "delta": 2,
+        "event": "示例结算"
+      }
+    ],
+    "history_chapter_coverage": "unknown",
+    "original": {
+      "characters": [
+        {
+          "age": 19,
+          "current_dialogue": "你准备怎样整理这些书？",
+          "current_location": "清谈厅",
+          "goal": "研习书册",
+          "history": "曾经在书院帮忙整理藏书。",
+          "name": "周样",
+          "realm": "入门",
+          "role": "亲传弟子"
+        },
+        {
+          "history": "负责日常整理；当前位置未知。",
+          "name": "顾例",
+          "realm": "入门",
+          "role": "内务总管"
+        }
+      ],
+      "continuation_instruction": "在清谈厅周样询问林试如何整理书册的场景继续，等待选择。",
+      "contribution_ledger_recent": [
+        {
+          "balance": 8,
+          "event": "已报告初始余额"
+        },
+        {
+          "balance": 10,
+          "delta": 2,
+          "event": "示例结算"
+        }
+      ],
+      "data_limitations": [
+        "没有提供未登记人物的姓名和确切位置。"
+      ],
+      "future_extension_demo": {
+        "arbitrary_note": "所有未知原始字段仍保留。"
+      },
+      "history": [
+        {
+          "date": "六月初一",
+          "event": "已完成第一次整理记录。"
+        }
+      ],
+      "inventory": {
+        "items": [
+          {
+            "name": "练习册",
+            "quantity": 2,
+            "reserved_for_gift": 1
+          },
+          {
+            "name": "旧手稿",
+            "quantity": null
+          }
+        ],
+        "lower_spirit_stones_exact": null,
+        "upper_spirit_stones_last_reported": 8
+      },
+      "narrative_rules": [
+        "人物可以自主拒绝，不自动替玩家决定。"
+      ],
+      "open_threads": [
+        "尚待核实手稿数量。"
+      ],
+      "pending_actions": [
+        {
+          "id": "A",
+          "text": "询问周样的意见。"
+        }
+      ],
+      "player": {
+        "age": 21,
+        "gender": "男",
+        "goal": "整理已有书册",
+        "name": "林试",
+        "realm": "进阶",
+        "role": "晨雾书院第七任主管"
+      },
+      "save": {
+        "chapter": 3,
+        "chapter_title": "清谈厅",
+        "date": "创历三年六月初五",
+        "location": "清谈厅",
+        "mode": "动态互动小说",
+        "note": "这是独立合成示例，不是实际用户档案。"
+      },
+      "schema_version": "1.0",
+      "sect": {
+        "disciples": {
+          "direct": 1,
+          "inner": 1,
+          "outer": 2,
+          "total": 4
+        },
+        "facilities": [
+          {
+            "name": "藏书阁",
+            "status": "可用"
+          }
+        ],
+        "name": "晨雾书院"
+      },
+      "system": {
+        "constraints": [
+          "重复赠礼不能重复获得奖励。"
+        ],
+        "contribution_points": 10,
+        "main_quest": {
+          "claimed": false,
+          "name": "整理书房"
+        },
+        "name": "示例计分板"
+      },
+      "title": "晨雾书院（合成示例）",
+      "world": {
+        "currency": {
+          "银两折合铜钱": 100
+        },
+        "geography": "河谷",
+        "name": "晨雾地区",
+        "realms": [
+          "入门",
+          "进阶"
+        ],
+        "sect_location": "书院山门"
+      }
+    },
+    "original_kind": "external_json",
+    "original_text": "{\n  \"schema_version\": \"1.0\",\n  \"title\": \"晨雾书院（合成示例）\",\n  \"save\": {\n    \"chapter\": 3,\n    \"chapter_title\": \"清谈厅\",\n    \"date\": \"创历三年六月初五\",\n    \"location\": \"清谈厅\",\n    \"mode\": \"动态互动小说\",\n    \"note\": \"这是独立合成示例，不是实际用户档案。\"\n  },\n  \"world\": {\n    \"name\": \"晨雾地区\",\n    \"geography\": \"河谷\",\n    \"sect_location\": \"书院山门\",\n    \"realms\": [\"入门\", \"进阶\"],\n    \"currency\": {\"银两折合铜钱\": 100}\n  },\n  \"narrative_rules\": [\"人物可以自主拒绝，不自动替玩家决定。\"],\n  \"system\": {\n    \"name\": \"示例计分板\",\n    \"contribution_points\": 10,\n    \"constraints\": [\"重复赠礼不能重复获得奖励。\"],\n    \"main_quest\": {\"name\": \"整理书房\", \"claimed\": false}\n  },\n  \"player\": {\n    \"name\": \"林试\",\n    \"role\": \"晨雾书院第七任主管\",\n    \"age\": 21,\n    \"gender\": \"男\",\n    \"realm\": \"进阶\",\n    \"goal\": \"整理已有书册\"\n  },\n  \"sect\": {\n    \"name\": \"晨雾书院\",\n    \"disciples\": {\"total\": 4, \"direct\": 1, \"inner\": 1, \"outer\": 2},\n    \"facilities\": [{\"name\": \"藏书阁\", \"status\": \"可用\"}]\n  },\n  \"characters\": [\n    {\"name\": \"周样\", \"role\": \"亲传弟子\", \"age\": 19, \"realm\": \"入门\", \"current_location\": \"清谈厅\", \"current_dialogue\": \"你准备怎样整理这些书？\", \"history\": \"曾经在书院帮忙整理藏书。\", \"goal\": \"研习书册\"},\n    {\"name\": \"顾例\", \"role\": \"内务总管\", \"realm\": \"入门\", \"history\": \"负责日常整理；当前位置未知。\"}\n  ],\n  \"inventory\": {\n    \"upper_spirit_stones_last_reported\": 8,\n    \"lower_spirit_stones_exact\": null,\n    \"items\": [{\"name\": \"练习册\", \"quantity\": 2, \"reserved_for_gift\": 1}, {\"name\": \"旧手稿\", \"quantity\": null}]\n  },\n  \"history\": [{\"date\": \"六月初一\", \"event\": \"已完成第一次整理记录。\"}],\n  \"contribution_ledger_recent\": [{\"event\": \"已报告初始余额\", \"balance\": 8}, {\"event\": \"示例结算\", \"delta\": 2, \"balance\": 10}],\n  \"open_threads\": [\"尚待核实手稿数量。\"],\n  \"pending_actions\": [{\"id\": \"A\", \"text\": \"询问周样的意见。\"}],\n  \"continuation_instruction\": \"在清谈厅周样询问林试如何整理书册的场景继续，等待选择。\",\n  \"data_limitations\": [\"没有提供未登记人物的姓名和确切位置。\"],\n  \"future_extension_demo\": {\"arbitrary_note\": \"所有未知原始字段仍保留。\"}\n}\n",
+    "prepared_gifts": null,
+    "source_data_limitations": [
+      "没有提供未登记人物的姓名和确切位置。"
+    ],
+    "unresolved": [
+      {
+        "code": "unknown_location",
+        "message": "人物当前地点未提供；内核隔离，不能视为同场或添加路径。",
+        "path": "/characters/1/current_location",
+        "severity": "warning"
+      },
+      {
+        "code": "aggregate_not_roster",
+        "message": "总弟子人数是来源统计，与有名角色/具名弟子档案不同；不创建未提供姓名的弟子。",
+        "path": "/sect/disciples/total",
+        "severity": "warning"
+      },
+      {
+        "code": "balance_not_exact",
+        "message": "仅最后报告/未知的货币数量不能直接作为可消耗资产。",
+        "path": "/inventory/upper_spirit_stones_last_reported",
+        "severity": "warning"
+      },
+      {
+        "code": "balance_not_exact",
+        "message": "仅最后报告/未知的货币数量不能直接作为可消耗资产。",
+        "path": "/inventory/lower_spirit_stones_exact",
+        "severity": "warning"
+      },
+      {
+        "code": "quantity_unknown",
+        "message": "数量未明确，保留未知，不默认一件或零件。",
+        "path": "/inventory/items/1/quantity",
+        "severity": "warning"
+      },
+      {
+        "code": "summaries_only",
+        "message": "提供的历史为摘要/部分记录，不是整部小说逐字原文；未提供的章节不补写。",
+        "path": "/history",
+        "severity": "warning"
+      }
+    ]
+  },
+  "historical_archive": {
+    "coverage": "unknown",
+    "entries": [
+      {
+        "chapter": null,
+        "date": "六月初一",
+        "id": "history_a37bbbb0764cc5bf",
+        "kind": "summary_only",
+        "known_to": [],
+        "source_path": "/history/0",
+        "text": "已完成第一次整理记录。",
+        "title": null
+      }
+    ],
+    "kind": "summary_only"
+  },
+  "inventory": [
+    {
+      "attributes": {},
+      "id": "item_9ef7e25bd392c2df",
+      "label": "练习册",
+      "owner": "a",
+      "quantity": 2,
+      "quantity_state": "known",
+      "reserved_flag": null,
+      "reserved_quantity": 1,
+      "source_path": "/inventory/items/0"
+    },
+    {
+      "attributes": {},
+      "id": "item_49b8429b1ac63a13",
+      "label": "旧手稿",
+      "owner": "a",
+      "quantity": null,
+      "quantity_state": "unknown",
+      "reserved_flag": null,
+      "reserved_quantity": null,
+      "source_path": "/inventory/items/1"
+    }
+  ],
+  "locations": [
+    {
+      "id": "loc_aa3d769e022a4380",
+      "label": "清谈厅",
+      "routes": [],
+      "source_paths": [
+        "/save/location",
+        "/characters/0/current_location"
+      ]
+    },
+    {
+      "id": "loc_4dfe4577d0c67f4b",
+      "label": "书院山门",
+      "routes": [],
+      "source_paths": [
+        "/world/sect_location"
+      ]
+    },
+    {
+      "id": "loc_fb1f1a0554a62b97",
+      "label": "河谷",
+      "routes": [],
+      "source_paths": [
+        "/world/geography"
+      ]
+    }
+  ],
+  "metadata": {
+    "normalization_version": 1,
+    "provenance": "user_imported",
+    "source": {
+      "byte_length": 2387,
+      "canonical_sha256": "08277e9e8ffa89502dd08416407f4d384722b458732804c1b302949e606b12ce",
+      "format": "external-1.0",
+      "source_digest": "e87fc4972ff646547904a10a9f71f65195a32c0b7aa62b80dc556237aecd3b0e"
+    },
+    "title": "晨雾书院（合成示例）"
+  },
+  "narrative_preferences": {
+    "continuation_instruction": "在清谈厅周样询问林试如何整理书册的场景继续，等待选择。",
+    "rules": [
+      "人物可以自主拒绝，不自动替玩家决定。"
+    ]
+  },
+  "organizations": [
+    {
+      "attributes": {
+        "facilities": [
+          {
+            "name": "藏书阁",
+            "status": "可用"
+          }
+        ]
+      },
+      "declared_counts": {
+        "direct": 1,
+        "inner": 1,
+        "outer": 2,
+        "total": 4
+      },
+      "declared_member_count": 4,
+      "id": "org_c29bd8dbdb2b5c11",
+      "kind": "sect",
+      "location_id": "loc_4dfe4577d0c67f4b",
+      "name": "晨雾书院",
+      "registered_members": [
+        {
+          "actor": "npc_8a9b3aa6a9ceccfe",
+          "membership_state": "explicit_role",
+          "role": "亲传弟子",
+          "source_path": "/characters/0/role"
+        },
+        {
+          "actor": "npc_669cec6bbeda2e43",
+          "membership_state": "explicit_role",
+          "role": "内务总管",
+          "source_path": "/characters/1/role"
+        }
+      ],
+      "source_path": "/sect"
+    }
+  ],
+  "pending_events": [
+    {
+      "id": "choice_a37bbbb0764cc5bf",
+      "kind": "pending_choice",
+      "source_id": "A",
+      "source_path": "/pending_actions/0",
+      "status": "pending_not_executed",
+      "text": "询问周样的意见。"
+    },
+    {
+      "id": "thread_a37bbbb0764cc5bf",
+      "kind": "open_thread",
+      "source_id": null,
+      "source_path": "/open_threads/0",
+      "status": "pending_not_executed",
+      "text": "尚待核实手稿数量。"
+    }
+  ],
+  "player": {
+    "attributes": {
+      "age": 21,
+      "gender": "男",
+      "goal": "整理已有书册",
+      "realm": "进阶"
+    },
+    "id": "a",
+    "location_id": "loc_aa3d769e022a4380",
+    "name": "林试",
+    "role": "晨雾书院第七任主管",
+    "source_path": "/player"
+  },
+  "relationships": [],
+  "resources": {
+    "balances": [
+      {
+        "id": "contribution",
+        "label": "贡献点",
+        "owner": "a",
+        "quantity": 10,
+        "quantity_state": "known",
+        "source_path": "/system/contribution_points"
+      },
+      {
+        "id": "upper_spirit_stones",
+        "label": "上品灵石",
+        "owner": "a",
+        "quantity": 8,
+        "quantity_state": "last_reported",
+        "source_path": "/inventory/upper_spirit_stones_last_reported"
+      },
+      {
+        "id": "lower_spirit_stones",
+        "label": "下品灵石",
+        "owner": "a",
+        "quantity": null,
+        "quantity_state": "unknown",
+        "source_path": "/inventory/lower_spirit_stones_exact"
+      }
+    ],
+    "currency_rules": {
+      "银两折合铜钱": 100
+    },
+    "domain_reserves": {},
+    "domain_version": "TW-domain-1",
+    "stocks": []
+  },
+  "rules": [
+    {
+      "execution": "not_implemented",
+      "kind": "system_constraint",
+      "source_path": "/system/constraints/0",
+      "text": "重复赠礼不能重复获得奖励。"
+    },
+    {
+      "execution": "preference_only",
+      "kind": "narrative_preference",
+      "source_path": "/narrative_rules/0",
+      "text": "人物可以自主拒绝，不自动替玩家决定。"
+    }
+  ],
+  "schema": "textworld.portable-world/1",
+  "systems": [
+    {
+      "attributes": {
+        "constraints": [
+          "重复赠礼不能重复获得奖励。"
+        ],
+        "main_quest": {
+          "claimed": false,
+          "name": "整理书房"
+        }
+      },
+      "currency_id": "contribution",
+      "enabled": true,
+      "id": "system_5481aa82a897250c",
+      "label": "示例计分板",
+      "owner": "a",
+      "rules_state": "source_descriptions_only",
+      "source_path": "/system"
+    }
+  ],
+  "timeline": {
+    "chapter": 3,
+    "chapter_title": "清谈厅",
+    "chronology": "source_checkpoint",
+    "date": "创历三年六月初五",
+    "source_path": "/save"
+  },
+  "world": {
+    "currency": {
+      "银两折合铜钱": 100
+    },
+    "geography": "河谷",
+    "name": "晨雾地区",
+    "realms": [
+      "入门",
+      "进阶"
+    ],
+    "sect_location": "书院山门"
+  }
+}

@@ -280,18 +280,23 @@ final class StoryFlow {
         }
         selected.clear();expanded=false;extraShown=0;multiMode=false;planWarning="";
     }
-    void rewrite(JSONObject data){
-        int rev=data.optInt("target_revision"),storedRevision=rev;String prose=visibleText(data),status=edition(data);
+    boolean rewrite(JSONObject receipt,JSONObject data){
+        if(!RewriteReceipt.canApply(world,receipt,data)){
+            a.toast("未核验到当前章节的改写回执；没有修改历史正文。");return false;
+        }
+        int rev=receipt.optInt("target_revision"),storedRevision=rev;String prose=visibleText(data),status=edition(data);
         JSONObject current=data.optJSONObject("display_cards"),matched=null;
         for(int i=turns.size()-1;i>=0;i--){
             JSONObject t=turns.get(i);if(ReadingPolicy.chapterThrough(t)==rev||t.optInt("revision")==rev){matched=t;storedRevision=t.optInt("revision");break;}
         }
+        if(matched==null){a.toast("正文已保存在世界档案，请重新打开存档读取；旧历史未修改。");return false;}
         final int destination=storedRevision;
         final JSONObject cards=current!=null&&current.optInt("revision")==destination?current:null;
         if(matched!=null)try{matched.put("text",prose).put("editorial",status);if(cards!=null)matched.put("display_cards",cards);}catch(JSONException ignored){}
         final String id=world;
         a.worker.execute(()->{try{log.rewrite(id,destination,prose,status,cards);}catch(SQLiteException ignored){}});
         // Rewriting presentation never forces the reader to the latest paragraph.
+        return true;
     }
     void restore(Bundle state){
         world=state.getString("world","");
@@ -330,6 +335,7 @@ final class StoryFlow {
     }
     private void drawTurns() {
         transcript.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
+        ImportedSceneUi.header(a,transcript);
         if(earlier)a.margin(transcript,smallLink("查看更早的对话",a.MUTED,this::older),2,7);
         if(logFailed)transcript.addView(a.text("对话记录暂时不可用，请从人物与世界查看已知事件。",13,a.WARNING));
         ArrayList<JSONObject> cards=systemItems();int next=0;
@@ -506,16 +512,20 @@ claimSystem(id,item,rev);
     private void options()throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
         if(actionPending!=null||rewritePending!=null||a.busy)return;
-        JSONArray items=a.view.optJSONArray("actions");if(items==null)return;
+        JSONArray items=a.view.optJSONArray("actions");if(items==null)items=new JSONArray();
         LinearLayout tools=a.row();
-        tools.addView(smallLink("重写",a.MUTED,a.panels::literary),-2,-2);
-        tools.addView(a.space(12));
+        JSONObject continuation=a.view.optJSONObject("portable_continuation");
+        if(continuation==null||!continuation.optBoolean("can_continue_import")){
+            tools.addView(smallLink("重写",a.MUTED,a.panels::literary),-2,-2);
+            tools.addView(a.space(12));
+        }
         tools.addView(smallLink("人物与世界",a.MUTED,()->a.screen("panel")),-2,-2);
         tools.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
         tools.addView(smallLink(detailsVisible?"收起详情":"详情",a.MUTED,()->{
             int pos=a.scroll.getScrollY();detailsVisible=!detailsVisible;drawTurns();refreshOptions();a.scroll.post(()->a.scroll.scrollTo(0,pos));
         }),-2,-2);
         a.margin(actions,tools,2,1);
+        ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
         if(items.length()==0)return;
         if(!showChoices&&selected.isEmpty()){
             a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
@@ -579,8 +589,32 @@ claimSystem(id,item,rev);
             confirm.addView(buttons);a.margin(actions,confirm,3,1);
         }
     }
+    private void fillImportedChoice(String words){
+        if(input==null||a.busy||chatPending()||!selected.isEmpty()){
+            a.toast("请先核对当前输入或行动计划。");return;
+        }
+        String old=input.getText().toString();
+        if(!old.trim().isEmpty()&&!old.equals(words)){
+            a.toast("输入框还有未发送的文字，请先处理。");return;
+        }
+        input.setText(words);input.setSelection(input.length());
+        a.toast("已填写原档待选，发送后按当前场景核对。");
+    }
+    private int optionsEpoch=0;
     private void refreshOptions(){
-        try{options();}catch(JSONException e){a.problem("当前行动列表无法读取，请重新打开存档。");}
+        final android.widget.ScrollView viewport=a.scroll;
+        final LinearLayout section=actions;
+        final int position=viewport==null?0:viewport.getScrollY();
+        final String scopedWorld=world;
+        final int ticket=++optionsEpoch;
+        try{
+            options();
+            if(viewport!=null)viewport.post(()->{
+                if(ticket==optionsEpoch&&viewport==a.scroll&&section==actions&&scopedWorld.equals(world)
+                        &&"reader".equals(a.page)&&viewport.isAttachedToWindow()&&!a.isFinishing()&&!a.isDestroyed()
+                        &&actionPending==null&&rewritePending==null)viewport.scrollTo(0,position);
+            });
+        }catch(JSONException e){a.problem("当前行动列表无法读取，请重新打开存档。");}
     }
     private JSONObject sceneArgs(JSONObject item,int index){
         return item.has("id")?obj("scene_choice_id",item.optString("id")):obj("choice",index);
@@ -885,7 +919,7 @@ claimSystem(id,item,rev);
             if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
             JSONObject view=r.optJSONObject("view");if(view!=null)a.view=view;
             if(r.optBoolean("action_executed")){advisorData=null;a.open(world);}
-            else if("rewrite".equals(kind)&&view!=null){view.put("target_revision",card.optInt("target_revision"));rewrite(view);jumpReader=true;a.screen("reader");}
+            else if("rewrite".equals(kind)&&view!=null){if(rewrite(r,view)){jumpReader=true;a.screen("reader");}else a.open(world);}
             else redrawGame();
             a.toast(r.optString("message","已应用"));
         };
@@ -908,11 +942,20 @@ claimSystem(id,item,rev);
             JSONObject c=edits.optJSONObject(i);if(c==null)continue;
             LinearLayout box=a.col();box.setBackground(a.bg(a.CARD,12));a.pad(box,12,10);
             box.addView(a.text(c.optString("status_label")+" · "+c.optString("display"),14,a.TEXT));
-            if(c.optBoolean("undoable"))a.margin(box,a.btn("撤销此项",()->new AlertDialog.Builder(a).setTitle("撤销这项作者编辑？").setMessage("保留所有真实世界历史与已结算行动。").setNegativeButton("取消",null).setPositiveButton("撤销",(d,v)->a.req(obj("op","advisor_undo","id",world,"edit_id",c.optString("id"),"revision",a.view.optInt("revision")),r->{
-                editorData=r.optJSONObject("editor");if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
-                JSONObject view=r.optJSONObject("view");if(view!=null){a.view=view;if("rewrite".equals(c.optString("kind"))){view.put("target_revision",c.optInt("target_revision"));rewrite(view);}}
-                redrawGame();a.toast(r.optString("message","已撤销"));
-            })).show()),6,0);a.margin(a.body,box,4,4);
+            boolean rewriteEdit="rewrite".equals(c.optString("kind"));
+            if(c.optBoolean("undoable")&&rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){
+                a.margin(box,a.text("旧章节改写暂不能在当前页撤销；保留原有历史记录。",12,a.MUTED),6,0);
+            }else if(c.optBoolean("undoable"))a.margin(box,a.btn("撤销此项",()->{
+                if(rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){a.toast("当前章节已变化，未撤销。");return;}
+                new AlertDialog.Builder(a).setTitle("撤销这项作者编辑？").setMessage("保留所有真实世界历史与已结算行动。").setNegativeButton("取消",null).setPositiveButton("撤销",(d,v)->{
+                    if(rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){a.toast("当前章节已变化，未撤销。");return;}
+                    a.req(obj("op","advisor_undo","id",world,"edit_id",c.optString("id"),"revision",a.view.optInt("revision")),r->{
+                        editorData=r.optJSONObject("editor");if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
+                        JSONObject view=r.optJSONObject("view");if(view!=null){a.view=view;if(rewriteEdit&&!rewrite(r,view)){a.open(world);return;}}
+                        redrawGame();a.toast(r.optString("message","已撤销"));
+                    });
+                }).show();
+            }),6,0);a.margin(a.body,box,4,4);
         }}
     }
     private void ask(String t){

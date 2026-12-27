@@ -8,7 +8,7 @@ subsequent batch is visible in the append-only chronicle and revalidated.
 from copy import deepcopy
 from intent import action_catalogue, materialize
 from performance import revision
-from engine import cognition as cog
+from engine import cognition as cog, practice
 
 REPEATABLE={'civ_work','civ_experiment','civ_produce','civ_practice'}
 MAX_BATCHES=24
@@ -20,6 +20,7 @@ STOPS={
     'rested':'休息已恢复，醒来后等待新的行动。',
     'target_reached':'已完成明确指定的次数或研究目标。',
     'research_bottleneck':'实验未达到条件，暂停继续消耗材料。',
+    'practice_bottleneck':'修习未达到条件，暂停继续消耗材料。',
     'resource_limit':'材料、工作机会或前置条件不足，暂停。',
     'new_event':'有新的可见事件或接触，需要你决定。',
     'urgent_need':'身体需求已进入紧急范围，暂停。',
@@ -48,7 +49,7 @@ def _next_time(w, actor):
     s=w.kernel.state()
     wakes=[max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0)
            for c in s['cognition'].values()]
-    future=wakes+[p['time'] for p in s['pending']]
+    future=wakes+[p['time'] for p in s['pending']]+practice.due_times(s.get('civilization',{}))
     if s.get('world') is not None:future += [b['until'] for b in s['world']['busy'].values()]
     return min(future)
 
@@ -87,7 +88,20 @@ def _cancelled(cancel):
     try:return bool(cancel and cancel())
     except Exception:return True
 
-def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4):
+def practice_preview(packet,topic):
+    """No request/charge: player-visible explicit stage authorization ceiling."""
+    c=packet.get('civilization',{});course=c.get('practice_courses',{}).get(topic)
+    if not course or course.get('status')!='ready':raise ValueError('practice unavailable')
+    remaining=(course['target']-course['understanding']+course['gain']-1)//course['gain']
+    funded=min(c['inventory'].get(k,0)//n for k,n in course['input'].items())
+    cap=min(MAX_REPEAT,remaining,funded)
+    if cap<1:raise ValueError('insufficient materials')
+    return {'topic':topic,'current':course['understanding'],'target':course['target'],
+            'max_sessions':cap,'max_training_minutes':cap*course['minutes'],
+            'max_materials':{k:n*cap for k,n in course['input'].items()},
+            'can_reach_with_initial_budget':cap>=remaining}
+
+def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False):
     """Execute an authorized immediate action and only its mechanically safe sequel.
 
     Caller binds actor to actual player session and verifies the revision.
@@ -99,6 +113,14 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
     if type(repeat)is not int or not 1<=repeat<=MAX_REPEAT or type(max_batches)is not int or not 1<=max_batches<=MAX_BATCHES or type(max_minutes)is not int or not 1<=max_minutes<=MAX_MINUTES or type(max_model_batches)is not int or not 1<=max_model_batches<=MAX_BATCHES:
         raise ValueError('advance bounds invalid')
     first=w.view(actor);kind=action['kind']
+    if type(until_stage)is not bool:raise ValueError('until_stage must be explicit boolean')
+    if until_stage:
+        if kind!='civ_practice':raise ValueError('stage progression requires practice action')
+        repeat=practice_preview(first,action.get('topic'))['max_sessions']
+    practicing=kind=='civ_practice' or (kind=='wait' and bool(first.get('civilization',{}).get('practice_session')))
+    topic=action.get('topic') if kind=='civ_practice' else (first.get('civilization',{}).get('practice_session') or {}).get('topic')
+    practice_completed=0
+    baseline_attempts=first.get('civilization',{}).get('practice_records',{}).get(topic,{}).get('attempts',0)
     if repeat>1 and kind not in REPEATABLE:raise ValueError('this action cannot be repeated automatically')
     if not _valid_action(first,action):raise ValueError('action not in current visible catalogue')
     travel=kind=='move' or (kind=='wait' and bool((first.get('world') or {}).get('busy')))
@@ -151,13 +173,26 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
         if action_now==action:done+=1
         if _cancelled(cancel):stop='cancelled';break
         # Arrival is a real end point, even if there are new faces.
+        if practicing:
+            completed=current.get('civilization',{}).get('practice_records',{}).get(topic,{})
+            practice_completed=max(0,completed.get('attempts',0)-baseline_attempts)
+            if practice_completed and completed.get('status') in ('stage_reached','stage_met_elsewhere'):stop='target_reached';break
+            if practice_completed and completed.get('status') in ('blocked','cancelled'):stop='practice_bottleneck';break
         if travel and not (current.get('world') or {}).get('busy'):
             stop='arrived' if (current.get('world') or {}).get('place')==destination else 'action_conflict';break
         if resting and not current.get('cognition',{}).get('sleeping'):
             stop='rested';break
         if _interrupted(before,current):stop='new_event';break
         if _urgent(current):stop='urgent_need';break
-        if travel:
+        if practicing:
+            if current.get('civilization',{}).get('practice_session'):
+                next_action={'kind':'wait'}
+            elif kind=='wait' or done>=repeat:
+                course=current.get('civilization',{}).get('practice_courses',{}).get(topic,{})
+                stop='resource_limit' if until_stage and course.get('status')=='materials' else 'completed';break
+            else:
+                next_action=deepcopy(action)
+        elif travel:
             next_action={'kind':'wait'}
         elif resting:
             next_action={'kind':'wake'} if current['cognition']['fatigue']<=.16 else {'kind':'wait'}
@@ -173,6 +208,6 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             stop='completed';break
     return {'schema':'TW-advance-1','before':base,'through':through,'time':current['time'],
             'minutes':current['time']-initial_time,'batches':batches,'committed':through>base,
-            'completed_actions':done,'stop_reason':stop,'stop_label':STOPS[stop],
+            'completed_actions':done,'practice_completed':practice_completed,'stop_reason':stop,'stop_label':STOPS[stop],
             'mode':w.mode,'offline':w.offline,'calls':calls,'model_batches':model_batches,
             'routes':route_counts,'decision_issues':issues,'own_results':own}

@@ -68,6 +68,8 @@ class V028Test(unittest.TestCase):
   stored=json.loads(y.db.execute("SELECT settings FROM ane_profile WHERE player='p'").fetchone()[0])
   self.assertEqual(stored['style'],'古典仙侠');self.assertEqual(stored['dialogue'],'均衡')
   self.assertEqual(y.db.execute("SELECT weight FROM ane_weight WHERE owner='p' AND value='古典仙侠'").fetchone()[0],3)
+  self.assertEqual(y.active_skills(['narrative_style'])[0]['version'],4)
+  y.rollback_bundled_style_v4(reviewer='测试编辑',reason='验证回退v4')
   self.assertEqual(y.active_skills(['narrative_style'])[0]['version'],3)
   y.rollback_bundled_style_v3(reviewer='测试编辑',reason='验证回退')
   self.assertEqual(y.active_skills(['narrative_style'])[0]['version'],2);self.assertEqual(y.settings('p').style,'古典仙侠')

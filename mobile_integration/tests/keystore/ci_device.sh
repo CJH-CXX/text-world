@@ -24,7 +24,7 @@ A=("$ADB" -P "${ANDROID_ADB_SERVER_PORT:-5037}" -s "$ANDROID_SERIAL")
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.2.8.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.2.9.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 

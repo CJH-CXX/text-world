@@ -69,7 +69,8 @@ def currency(w):
  return currency_for_metadata(metadata(w))
 def visible_panel(w):
  from presentation_units import label_panel
- return label_panel(panels(w,'a'),currency(w))
+ from portable_projection import imported,panel_scope
+ return panel_scope(label_panel(panels(w,'a'),currency(w)),imported(w))
 def offer_actions(w):
  coin=currency(w);p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
@@ -102,11 +103,13 @@ def card_catalogue(w,panel=None,cards=None):
  # All rows originate from the same current server-bound reader projection.
  from card_protocol import build_card_catalogue
  raw=record(w.kernel,1)
- return build_card_catalogue(w.view('a'),revision(w.kernel),
+ catalogue=build_card_catalogue(w.view('a'),revision(w.kernel),
   people={k:o.get('name',k) for k,o in raw['actors'].items()},
   places={k:o.get('label',k) for k,o in raw['world']['places'].items()},
   panel=visible_panel(w) if panel is None else panel,
   system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
+ from portable_projection import card_scope,imported
+ return card_scope(catalogue,imported(w))
 def card_refs(cards,display):
  # Only server-derived action bindings for current actual system DTOs.
  from card_protocol import ref_for
@@ -180,6 +183,27 @@ class Meter:
  def presentation(self,inst,pk,limit):return self._meter(self.real.presentation,inst,pk,limit)
  def presentation_stream(self,inst,pk,limit,on_delta=None,cancel=None):
   return self._meter(lambda i,p,n:self.real.presentation_stream(i,p,n,on_delta=on_delta,cancel=cancel or self.is_cancelled),inst,pk,limit)
+def portable_scope(w,include_continuation=True):
+ from ane_engine.portable_history import is_portable_root,continuation_revision,portable_continuation
+ raw=record(w.kernel,1)
+ if not is_portable_root(raw):return {'portable_world':False,'portable_system_enabled':False,'portable_continuation':None,'domain':None}
+ # The portable root and nested domain seed have already passed actual
+ # kernel verification. Re-check the source extension before displaying.
+ from portable_engine.portable import verify_root_extension
+ from domain_ledger import view as domain_view
+ ext=raw['textworld_genesis']['portable_world'];verify_root_extension(ext)
+ base=continuation_revision(w.kernel)
+ total=revision(w.kernel);actual=episodes.last_batch(w.kernel)
+ p=ext['portable']
+ systems=[{'id':x['id'],'label':x['label'],'currency_id':x.get('currency_id')} for x in p.get('systems',[]) if x.get('owner')=='a' and x.get('enabled') is True]
+ result={'portable_world':True,'portable_system_enabled':bool(systems),'portable_systems':systems,
+         'portable_continuation':None,'portable_anchor':base,'domain':domain_view(w.kernel,'a')}
+ if include_continuation and actual<=base:
+  full=portable_continuation(w.kernel,'a',through=total)
+  # Archive excerpts and source chapters are deliberately NOT repeated in
+  # every UI response. The owner explicitly pages portable_history.
+  result['portable_continuation']={k:full[k] for k in ('schema','actor','continuation_revision','through','can_continue_import','checkpoint','source_digest','pending_choices','pending_threads','domain_status','text')}
+ return result
 def read(w,id,root,client=None,events=None):
  m=metadata(w);coin=currency(w);panel=visible_panel(w);cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
  # Current, player-visible prices only. This is display metadata, never
@@ -194,6 +218,7 @@ def read(w,id,root,client=None,events=None):
    wage=civ['jobs'].get(action['job'],{}).get('wage')
    if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)+' '+coin
  total=revision(w.kernel);is_batch=record(w.kernel,total)['kind']=='batch'
+ imported=portable_scope(w)
  seq=total if is_batch else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
  output={'text':'','status':'insufficient'};ep={};span=seq
  base_cards=card_catalogue(w,panel,cards)
@@ -237,7 +262,14 @@ def read(w,id,root,client=None,events=None):
  else:text=output['text']
  source=('当前回合 · 限知事实' if is_batch else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
  if episodes.ok(ep):source='已确认的小说开篇' if not is_batch and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if is_batch else '已知事件回顾')
- return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ # An imported archive is not a new creation or a simulated past turn.
+ # The first read may expose a bounded known checkpoint; never request
+ # opening prose or automatically perform a pending original choice.
+ continuity=imported.get('portable_continuation')
+ if continuity:
+  text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
+  output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
+ return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -271,6 +303,25 @@ def _handle(q,events=None):
    for token,row in list(PLANS.items()):
     if row['world']==q['id']:PLANS.pop(token,None)
   return result
+ if op=='portable_preview':
+  from portable_runtime import preview
+  from hashlib import sha256
+  content=q.get('content');kind=q.get('kind')
+  require(isinstance(content,str) and kind in ('native_backup','external_json','natural'),'请选择有效的导入文件和方式')
+  raw=content.encode('utf-8');require(0<len(raw)<=16*1024*1024,'文件为空或超过16 MiB')
+  fingerprint=sha256(raw).hexdigest();require(q.get('source_digest')==fingerprint,'导入文件内容与来源摘要不一致')
+  require(q.get('format','auto') in ('auto','json','text','txt','md','markdown'),'不支持此导入格式')
+  client=None
+  if kind=='natural' and q.get('online') is True:
+   client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn='portable:'+fingerprint[:32],events=events)
+  # Local/native/JSON preview can never send a model request.
+  result=preview(root,content,kind=kind,provider=client,events=events)
+  require(result.get('source_digest')==fingerprint,'迁移预览的原文摘要不匹配')
+  return {**result,'usage':totals(root)}
+ if op=='portable_confirm':
+  from portable_runtime import confirm
+  require(isinstance(q.get('token'),str) and q.get('confirmed') is True and isinstance(q.get('source_digest'),str),'请确认当前真实迁移预览')
+  return confirm(root,q['token'],confirmed=True,mode=q.get('mode','ultra'),source_digest=q['source_digest'],events=events)
  if op=='backup_export':
   from world_backup import export_world
   wpath(root,q['id']);return export_world(root,q['id'])
@@ -338,7 +389,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root)}
 
  id=q['id'];p=wpath(root,id)
- offline=not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply') or not q.get('online',False)
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
@@ -346,6 +397,28 @@ def _handle(q,events=None):
   return {**(history if op=='advisor_history' else clear)(root,id),'editor':editor.status(root,id)}
  if op=='advisor_status':return editor.status(root,id)
  with closing(FastWorld(p,model_client=client,offline=offline,pool=WORLD_POOL)) as w:
+  if op=='portable_history':
+   from portable_runtime import history
+   offset=q.get('offset',0);limit=q.get('limit',20)
+   require(type(offset)is int and offset>=0 and type(limit)is int and 1<=limit<=50,'档案分页参数不合法')
+   return {'id':id,**history(w,offset,limit)}
+  if op=='portable_export':
+   from portable_runtime import export_portable
+   return {'id':id,**export_portable(w)}
+  if op in ('domain_command','domain_apply'):
+   from domain_ledger import apply
+   require(q.get('confirmed') is True,'请确认实际已登记的领域规则')
+   require(type(q.get('revision'))is int and isinstance(q.get('request'),str) and isinstance(q.get('rule'),str),'领域规则参数不合法')
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   events.phase('settling')
+   before=revision(w.kernel)
+   receipt=apply(w.kernel,'a',q['request'],q['revision'],q['rule'],q.get('evidence'))
+   changed=revision(w.kernel)>before
+   if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   # Domain receipts are independent of chapter prose; no model call and
+   # no generic WGS contribution/reward fabricated. A reused request is
+   # the original receipt, never presented as another new deduction/draw.
+   return {**read(w,id,root),'domain_receipt':receipt,'domain_committed':changed,'outcome':'领域规则已真实结算' if changed else '该请求已结算，未重复执行'}
   if op=='world_advisor':
    from world_advisor import ask
    require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
@@ -383,12 +456,14 @@ def _handle(q,events=None):
     token=uuid.uuid4().hex;INTENTS.clear();INTENTS[token]=(id,prop)
    return {'status':prop['status'],'clarification':prop.get('clarification',''),'token':token,'options':[dict(o,display=action_preview(w,o)) for o in opts],'revision':rev}
   if op=='literary':
-   require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
    current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
    target=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
+   imported=portable_scope(w,False)
+   require(not imported['portable_world'] or target>imported['portable_anchor'],'原导入历史档案保留原文，开始真实后续行动后才能重写新正文。')
+   require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
    with closing(Studio(root/'reader.db')) as st:
     r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events,card_catalogue=card_catalogue(w) if target==current else None)
-   view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
+   view=read(w,id,root);return {**view,'target_revision':target,'target_source':episodes.source(w.kernel,target),'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
   if op=='scene_plan_preview':
    from scene_choices import validate_scene_plan
    rev=q.get('revision')

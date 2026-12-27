@@ -41,7 +41,7 @@ def select_exact_file(filename):
         while row is not None and not row.get('resource-id','').endswith(':id/item_root'):row=parents.get(row)
         assert row is not None and row.get('enabled')=='true' and node.get('enabled')=='true',('Disabled/incorrect document row',filename)
         # A confirmed actual filename, not the Downloads directory.
-        assert filename.endswith('.twbackup.json') and node.get('text')!='Downloads'
+        assert filename.endswith('.json') and node.get('text')!='Downloads'
         return node,row
     def check_after():
         time.sleep(.8);t=state()

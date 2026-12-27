@@ -140,7 +140,7 @@ public final class CreationLoadingInstrumentation extends Instrumentation {
             sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);SystemClock.sleep(250);
             main(()->need(a.pendingBackupWorld.isEmpty(),"Cancel started a backup request"));
             main(a::startImport);
-            waitSheet("导入世界备份","不会覆盖现有世界","选择文件");
+            waitSheet("导入与接续","不会覆盖现有世界","原生存档备份");
             sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);SystemClock.sleep(250);
             need(PythonBridge.invoke(getTargetContext(),obj("op","shelf")).getJSONArray("worlds").length()==before+1,"Cancel changed real save list");
             result.putString("creation_transfer","PASS: actual Android local preview/create, indeterminate pending indicator, retained disabled form, repeated-press blocked, exactly one save, actual import/export confirmation dialogs, cancel preserves files. No paid API or synthetic provider.");

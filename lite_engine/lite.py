@@ -24,7 +24,7 @@ MODEL = 'deepseek-flash'
 COMMON = {'wait':{'kind'}, 'say':{'kind','targets','text'}, 'rest':{'kind'}, 'wake':{'kind'}, 'goal':{'kind','goal'}}
 LEGACY = {'eat':{'kind','resource'}, 'take':{'kind','resource'}}
 def fields(p):
-    return {**COMMON, **({'move': world.FIELDS['move'], **civilization.FIELDS} if 'civilization' in p else {**world.FIELDS,**LEGACY})}
+    return {**COMMON, **({'move': world.FIELDS['move'], **{k:v for k,v in civilization.FIELDS.items() if k not in civilization.PRACTICE_FIELDS or p['civilization'].get('practice_version')}} if 'civilization' in p else {**world.FIELDS,**LEGACY})}
 
 def _owned_evidence(p):
     """Only observation episodes actually in the actor-local supplied packet.
@@ -49,6 +49,8 @@ def _model_packet(p):
     packet={**deepcopy(p),'evidence_aliases':_aliases(p)}
     guide=actor_guidance(p)
     if guide:packet['dialogue_guidance']=guide
+    if p.get('civilization',{}).get('practice_version'):
+        packet['practice_guidance']='修习只可选本人的当前可用课程。开始时消耗材料，结束时才按规则结算；不可自行宣称能力提升，勿把目标、教学、实际修习混为一谈。'
     return packet
 
 def validate(p, reply):
@@ -75,6 +77,8 @@ def _action_safe(p,a):
     k=a['kind']
     if k=='goal' and not any(g['id']==a['goal'] and not g.get('done') for g in p['cognition'].get('goals',[])):
         raise ValueError('unknown goal')
+    if k=='civ_practice' and p.get('civilization',{}).get('practice_courses',{}).get(a.get('topic'),{}).get('status')!='ready':
+        raise ValueError('practice not registered/ready in own context')
     # Legacy global stocks are absent from the private packet; do not guess.
     if k in ('take','eat'):raise ValueError('unverified legacy resource')
     for key,value in a.items():
@@ -420,6 +424,12 @@ class LiteWorld:
         self.decision_issues=dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)
         others=[p for p in packets if p['actor']!=player or action is None]
         results={}
+        # An occupied practice session waits under local rules, never consumes
+        # an AI request to guess the remaining duration.
+        occupied=[p for p in others if p.get('civilization',{}).get('practice_session')]
+        for p in occupied:
+            results[p['actor']]={'action':{'kind':'wait'},'beliefs':[]};self.routes[p['actor']]='practice-wait-rule'
+        others=[p for p in others if p not in occupied]
         if player is not None and action is not None:
             p=next(p for p in packets if p['actor']==player)
             results[player]=validate(p,{'action':action,'beliefs':[]})
@@ -462,7 +472,7 @@ class LiteWorld:
         c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
         if c.get('sleeping') or w.get('busy'):return False
         return bool(player in w.get('nearby',[]) or p.get('memory_delta',{}).get('episodes') or
-                    any(not g.get('done') for g in c.get('goals',[])) or
+                    any(isinstance(g,dict) and not g.get('done') for g in c.get('goals',[])) or
                     max(v.get('drives',{}).values(),default=0)>=.8)
     def step(self,player=None,action=None,expected_revision=None,*,routine=False):
         if (player is None)!=(action is None):raise ValueError('interactive turn must supply player and action together')

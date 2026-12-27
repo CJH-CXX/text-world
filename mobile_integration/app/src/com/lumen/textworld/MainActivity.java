@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     SettingsFlow settings;
     ThemeFlow themeFlow;
     StoryFlow story;
+    ImportFlow imports;
     WorldPanels panels;
     final ShelfFlow shelfFlow=new ShelfFlow(this);
     Dialog drawer;
@@ -76,6 +77,7 @@ public final class MainActivity extends Activity {
         ThemeFlow.systemBars(getWindow(),palette);
         legacy=new WorldDb(this);
         story=new StoryFlow(this);
+        imports=new ImportFlow(this);
         panels=new WorldPanels(this);
         create=new CreateFlow(this);
         settings=new SettingsFlow(this);
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(settings!=null)settings.resumeUpdates();}
     @Override public void onDestroy() {
         if(settings!=null)settings.pauseUpdates();
+        if(imports!=null)imports.dispose();
         if(activeStream!=null)activeStream.cancel();
         if(drawer!=null) drawer.dismiss();
         worker.execute(()->{legacy.close();story.log.close();});
@@ -347,7 +350,7 @@ public final class MainActivity extends Activity {
         ThemeFlow.styleTree(root,palette);
     }
     boolean game(String s){return "reader".equals(s)||"system".equals(s)||"advisor".equals(s);}
-    boolean systemEnabled(){return view!=null&&view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled");}
+    boolean systemEnabled(){return view!=null&&(view.optBoolean("portable_system_enabled")||(view.optJSONObject("panel")!=null&&view.optJSONObject("panel").optBoolean("system_enabled")));}
     void toolbar(){
         boolean child="panel".equals(page)||"history".equals(page);
         LinearLayout t=row();pad(t,5,"reader".equals(page)?1:4);
@@ -532,8 +535,8 @@ public final class MainActivity extends Activity {
     void recycle(JSONArray archived){shelfFlow.recycle(archived);}
     void shelf(){shelfFlow.render();}
  void startImport(){
-  if(busy||story.chatPending())return;
-  shelfFlow.confirmImport(()->{try{startActivityForResult(GameBackup.source(),GameBackup.OPEN);}catch(Exception e){toast("此设备没有可用的系统文件选择器。");}});
+  if(busy||story.chatPending()||imports==null)return;
+  imports.show();
  }
  void startExport(){startExportFor(current);}
  void startExportFor(final String id){
@@ -544,7 +547,10 @@ public final class MainActivity extends Activity {
   shelfFlow.confirmExport(id,title,()->{try{pendingBackupWorld=id;startActivityForResult(GameBackup.destination(id),GameBackup.SAVE);}catch(Exception e){pendingBackupWorld="";toast("此设备没有可用的系统文件选择器。");}});
  }
  @Override protected void onActivityResult(int request,int result,android.content.Intent data){
-  super.onActivityResult(request,result,data);if(request!=GameBackup.OPEN&&request!=GameBackup.SAVE)return;
+  super.onActivityResult(request,result,data);
+  if(imports!=null&&imports.onActivityResult(request,result,data))return;
+  if(request==GameBackup.OPEN){if(result==RESULT_OK)toast("请通过导入入口先预览和确认存档。");return;}
+  if(request!=GameBackup.SAVE)return;
   final String original=pendingBackupWorld;pendingBackupWorld="";if(result!=RESULT_OK||data==null||data.getData()==null)return;
   final android.net.Uri u=data.getData();if(request==GameBackup.SAVE&&!original.matches("[0-9a-f]{32}")){toast("导出未开始，请重新选择当前世界。");return;}
   busy=true;toast(request==GameBackup.OPEN?"正在核对并重放存档…":"正在导出世界…");

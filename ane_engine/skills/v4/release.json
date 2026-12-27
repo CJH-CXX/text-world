@@ -1,0 +1,16 @@
+{
+  "schema": "tw.ane.skill_release/1",
+  "release": "humanity-v4",
+  "migration": 4,
+  "check": "editorial review of original seeds, public methods attribution, v4 settled-reference prompt and diagnostic regression",
+  "files": {
+    "anti_mechanical.md": "9c099c209a80aeedacbdc47661df800943714224409e5d628c0e5f0a8ff16434",
+    "character_behavior.md": "c28766723e2b1ffd5df9a298ee6b5b9efdc87889fc8d0cd9276790662440edb5",
+    "emotion_evolution.md": "2d9feca730a78e1ae2847e9d492b23cd36127eb1acd4f67c1bdcc4a0cde84acf",
+    "narrative_style.md": "c70e3a2f973aa978e39da46437eb30725687d6724a8d8eb2950b1764ffae1b43",
+    "natural_dialogue.md": "654dd5b6060edda9369067770e66cb9bac0f6ab0d43b0b8624fbe6791b748fcb",
+    "perspective_control.md": "581ae3cea380e18661c0075cad9bc747f3d5334e3635ddc5941f7733400f69d2",
+    "positive_examples.json": "99b2fc0efc38816eb1572de8694d6da786088e7c3cf784888e6bf95f57211b3f",
+    "world_causality.md": "3d06211e21025d255c700bcadd5eaf379fca50ed4ba36d09d7211f81c3c521c1"
+  }
+}

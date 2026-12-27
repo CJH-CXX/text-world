@@ -3,7 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
 from presentation_units import currency_for_metadata
-IMPORTANT={'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
+IMPORTANT={'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
 RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
 # Static labels for the versioned shop, copied from the confirmed catalogue.
 # No runtime dependency on genesis_system and no change to legacy labels.
@@ -34,6 +34,8 @@ def _action_sentence(root,x,who,status,viewer=None):
         j=(root.get('civilization') or {}).get('jobs',{}).get(x.get('job'),{});label=_short(j.get('label',x.get('job')))
         return f'{who}完成了一次{label}的劳动，获得已结算工资。',None,7
     if k=='civ_teach':return f'{who}向{person("target")}传授了{o("topic")}。',None,7
+    if k=='civ_practice':return f'{who}用去登记材料，开始限时修习{o("topic")}；尚未结算成果。',None,5
+    if k=='civ_practice_cancel':return f'{who}中止了当前修习，已用材料没有返还。',None,5
     if k=='civ_experiment':return f'{who}用掉实验所需的材料，尝试验证{o("topic")}。',None,8
     if k=='civ_buy':return f'{who}从{person("seller")}手中买下{o("amount")}单位{o("resource")}。',None,6
     if k=='civ_offer':return f'{who}提出报价：{o("amount")}单位{o("resource")}，单价{o("price")}{unit}。',None,3
@@ -92,6 +94,8 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
     rows=kernel.records()
     if not rows or rows[0].get('kind')!='root':raise ValueError('world unavailable')
     root=rows[0];n=len(rows) if through is None else through
+    from domain_ledger import seed_at
+    if seed_at(root) is not None and callable(getattr(kernel,'verify',None)):kernel.verify()
     if mode not in ('god','actor') or (mode=='actor' and actor not in root.get('actors',{})):raise ValueError('invalid narrative scope')
     if type(after) is not int or type(n) is not int or not 0<=after<=n<=len(rows):raise ValueError('invalid cursor')
     viewer=actor if mode=='actor' else None;out=[]
@@ -132,6 +136,11 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     if viewer is not None and a!=viewer:continue
                     if not any(r.get('actor')==a and r.get('status')=='accepted' and r.get('action',{}).get('kind')=='civ_experiment' and r['action'].get('topic')==h.get('topic') for r in row.get('results',[])):continue
                     i+=1;_fact(out,seq,i,t,'innovation_result',a,f'{_name(root,a,viewer)}关于{_short(RESOURCE_LABELS.get(h.get("topic"),h.get("topic","未命名")))}的实验'+('通过验证，结果成为其知识。' if h.get('success') else '没有达到验证门槛。'),8)
+                for e in civ.get('events',[]):
+                    if e.get('kind')!='practice_result' or e.get('seq',0)<=prev_event_count or (viewer is not None and e.get('actor')!=viewer):continue
+                    a=e['actor'];topic=_short(RESOURCE_LABELS.get(e.get('topic'),e.get('topic','技术')))
+                    status=e.get('status');label={'stage_reached':'达到本次阶段门槛','stage_met_elsewhere':'实际已有知识已达到该阶段，本次未额外增加理解度','progress':'实际理解度有所增长','blocked':'未达到修习条件，没有新的技能增益','cancelled':'中止，没有新的技能增益'}.get(status,'完成结算')
+                    i+=1;_fact(out,seq,i,t,'practice_result',a,f'{_name(root,a,viewer)}的{topic}修习：{label}；理解度 {e.get("before")} → {e.get("after")}。',8)
                 if viewer is None:
                     for e in civ.get('events',[]):
                         if e.get('seq',0)<=prev_event_count:continue
@@ -142,6 +151,17 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='domain_tx' and seq>after:
+            from domain_ledger import seed_at
+            seed=seed_at(root);r=row.get('receipt') or {}
+            if seed and viewer==seed.get('owner') and r.get('revision')==seq:
+                fields=[]
+                for change in r.get('changes',[]):
+                    table=seed.get(change.get('target'),{});prop=table.get(change.get('key'),{})
+                    if isinstance(prop,dict) and isinstance(prop.get('label'),str):
+                        fields.append(f'{prop["label"]}：{change.get("before")} → {change.get("after")}')
+                if fields:
+                    i+=1;_fact(out,seq,i,t,'domain_receipt',viewer,f'{_name(root,viewer,viewer)}的已确认规则「{_short(r.get("title","结算"))}」实际结算：'+ '；'.join(fields)+'。',8)
         elif kind=='civ_upgrade' and seq>after:
             sentence=_system_use_fact(root,row,seq,viewer)
             if sentence is not None:

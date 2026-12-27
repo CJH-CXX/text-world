@@ -16,6 +16,9 @@ def _root(event):
     s=dict(time=0,actors=actors,resources=event['resources'],inbox={a:[] for a in actors},beliefs={a:{} for a in actors},
            pending=[],history={a:[] for a in actors},world=event.get('world'))
     if 'civilization'in event:s['civilization']=event['civilization']
+    from domain_ledger import seed_at,initialize
+    seed=seed_at(event)
+    if seed is not None:s['domain']=initialize(seed)
     s['social']={a:social.initial(p) for a,p in actors.items()}
     s['memory']={a:memory.initial() for a in actors}
     s['cognition']={a:cog.initial(p) for a,p in actors.items()}
@@ -105,6 +108,13 @@ class FastKernel(Kernel):
             prefix.update(narrative.canon(e).encode());n=seq;prev=h
             self.stats['rows_verified']+=1
         check(n==target,'log changed during replay')
+        # Imported domains are optional. Every verified prefix recomputes
+        # its extension transactions from immutable M9 evidence. Ordinary
+        # legacy worlds keep the existing fast replay path.
+        if s is not None and ('domain' in s or any(e.get('kind')=='domain_tx' for e in summaries)):
+            from domain_ledger import replay
+            verified_rows=[json.loads(body) for (body,) in self.db.execute('SELECT body FROM log WHERE seq<=? ORDER BY seq',(target,))]
+            s['domain']=replay(verified_rows)
         if s is not None and 'civilization'in s:check(civ.conservation(s['civilization'])['ok'],'civilization ledger mismatch')
         return dict(seq=target,tip=prev,state=s,prefix=prefix,version=v,changes=self.db.total_changes,appends=self._appends,system_rows=summaries)
 

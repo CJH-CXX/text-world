@@ -23,10 +23,13 @@ java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.Updat
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.UpdateDownloadProgressTest
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath built/class -d "$DECODER" tests/ThemePaletteTest.java
 java -cp "$DECODER:built/class" com.lumen.textworld.ThemePaletteTest
-java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/WorldDetailCardTest.java tests/CardHistoryTest.java tests/ReadingPolicyTest.java
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/WorldDetailCardTest.java tests/CardHistoryTest.java tests/ReadingPolicyTest.java tests/RewriteReceiptTest.java tests/ImportProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.WorldDetailCardTest tests/actual_m9_cards.json
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.CardHistoryTest tests/actual_m9_cards.json
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ReadingPolicyTest tests/actual_m9_cards.json
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.RewriteReceiptTest
+python -B tests/make_bridge_fixtures.py "$PWD/.." "$DECODER/import-fixture.json"
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ImportProtocolTest "$DECODER/import-fixture.json"
 
 
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
@@ -41,7 +44,7 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.8.apk
+"$ADB" install -r dist/TextWorld_M9_0.2.9.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0
@@ -62,6 +65,9 @@ if reset_qa;then
  if ! python -B tests/v027_shelf_device_flow.py;then echo 'Synthetic permanent-delete device group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
 if reset_qa;then
- if ! python -B tests/v028_creation_transfer_device_flow.py;then echo 'Android actual SAF transfer group FAILED';QA_RESULT=1;fi
+ if ! python -B tests/v029_native_transfer_device_flow.py;then echo 'Android actual native SAF transfer group FAILED';QA_RESULT=1;fi
+else QA_RESULT=1;fi
+if reset_qa;then
+ if ! python -B tests/v029_portable_device_flow.py;then echo 'Android external portable/domain device group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
 exit "$QA_RESULT"

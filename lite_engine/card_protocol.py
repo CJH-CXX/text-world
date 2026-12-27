@@ -138,6 +138,18 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
   rows=[_row('kind','能力边界','已知知识；不等于无条件技能成功')]
   for code,label in [('understanding','理解度（0–1000）'),('confidence','可信度（0–1000）')]:
    if integer(k.get(code)):rows.append(_row(code,label,k[code]))
+  course=c.get('practice_courses',{}).get(topic)
+  if isinstance(course,dict):
+   rows.append(_row('practice','修习规则（非修为）',course['status']))
+   if integer(course.get('minutes')):rows.append(_row('duration','每次修习分钟',course['minutes']))
+   if integer(course.get('target')):rows.append(_row('target','下一理解度阶段',course['target']));rows.append(_row('current','本人理解度',k['understanding']))
+   rows+=_count_rows('input','每次真实消耗',course.get('input'))
+   last=course.get('last',{})
+   if isinstance(last,dict) and integer(last.get('attempts')):rows.append(_row('attempts','已完成或取消次数',last['attempts']))
+   if isinstance(last,dict) and isinstance(last.get('status'),str):rows.append(_row('last_practice','最近修习结算',last['status']))
+  session=c.get('practice_session')
+  if isinstance(session,dict) and session.get('topic')==topic:
+   rows.append(_row('ongoing','修习正在进行',True));rows.append(_row('until','已登记结束时间',session['until']))
   add('skill','known:'+topic,topic,'known',rows)
  for key,r in sorted(c.get('recipes',{}).items()):
   rows=[_row('rule','能力边界','已知配方；需实际材料及结算')]

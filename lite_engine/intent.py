@@ -40,11 +40,11 @@ FINANCIAL_ACTIONS={'pay','buy','give','offer','civ_offer','civ_buy','civ_loan_of
 IRREVERSIBLE_ACTIONS={'civ_dissolve','civ_vote_close','civ_rule_propose','civ_rule_vote','org_role'}
 COMMITMENT_ACTIONS={'civ_join','civ_leave','civ_form','org_create','org_invite','org_join','org_leave'}
 ORDINARY_ACTIONS={'wait','rest','wake','say','move','civ_work','civ_harvest','civ_produce',
-                  'civ_consume','civ_teach','civ_experiment','civ_socialize'}
+                  'civ_consume','civ_teach','civ_experiment','civ_practice','civ_practice_cancel','civ_socialize'}
 def action_safety(action):
     kind=action.get('kind') if isinstance(action,dict) else None
     risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
-    return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS}
+    return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS or kind in ('civ_practice','civ_practice_cancel')}
 
 class ProposalError(ValueError):pass
 def require(ok,why):
@@ -67,6 +67,8 @@ def action_catalogue(p):
         rows.append({'id':digest(body),**body})
     add('wait','等待到下一自然时点')
     if w.get('busy'):return rows
+    if c and c.get('practice_session'):
+        add('civ_practice_cancel','停止本次修习（已用材料不退回）');return rows
     if cog.get('sleeping'):
         add('wake','醒来')
         return rows
@@ -94,6 +96,8 @@ def action_catalogue(p):
                     add('buy','接受已有报价 '+item,seller=r['owner'],price=offer['price'],item=item)
         return rows
     inv=c.get('inventory',{});cash=c.get('cash',0);knowledge=c.get('knowledge',{})
+    for topic,course in sorted(c.get('practice_courses',{}).items()):
+        if course.get('status')=='ready':add('civ_practice','修习 '+course['label'],topic=topic)
     for k,j in sorted(c.get('jobs',{}).items()):
         if j.get('remaining',0)>0 and (not j.get('topic') or known(knowledge,j['topic'],400)):
             add('civ_work','完成当前岗位一次劳动 '+j.get('label',k),job=k)

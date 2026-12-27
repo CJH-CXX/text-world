@@ -64,6 +64,7 @@ public final class StreamBridgeInstrumentation extends Instrumentation {
             need(mainThread.get()&&eventRev.get()==after.getInt("revision")&&eventRev.get()>rev);
             need(after.getJSONObject("advance").getInt("batches")>=2&&"arrived".equals(after.getJSONObject("advance").getString("stop_reason")));
             need(after.getInt("chapter_after")==rev&&after.getInt("chapter_through")==after.getInt("revision"));
+            need(after.getString("chapter_source").matches("[a-f0-9]{64}"));
             need(after.getInt("worldtime")>before.getInt("worldtime"));
             JSONObject reload=PythonBridge.invoke(c,obj("op","read","id",id));need("Synthetic confirmed bubble".equals(reload.optString("submission")));
             need(reload.getJSONObject("usage").getInt("calls")==0);

@@ -1,0 +1,1344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://textworld.local/schema/portable-world-1.json",
+  "title": "TextWorld Portable World 1 (normalized, data not executable)",
+  "description": "Canonical normalized local archive. External authored JSON need not supply a source hash; importer computes receipt.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "textworld.portable-world/1"
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "world": {
+      "type": "object"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    },
+    "player": {
+      "$ref": "#/$defs/player"
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/character"
+      },
+      "maxItems": 199
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/relationship"
+      }
+    },
+    "organizations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/organization"
+      }
+    },
+    "locations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/location"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "systems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/system"
+      }
+    },
+    "resources": {
+      "$ref": "#/$defs/resources"
+    },
+    "inventory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      },
+      "maxItems": 2048
+    },
+    "historical_archive": {
+      "$ref": "#/$defs/historicalArchive"
+    },
+    "current_state": {
+      "$ref": "#/$defs/currentState"
+    },
+    "pending_events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pendingEvent"
+      }
+    },
+    "narrative_preferences": {
+      "$ref": "#/$defs/narrativePreferences"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "required": [
+    "schema",
+    "metadata",
+    "world",
+    "timeline",
+    "player",
+    "characters",
+    "relationships",
+    "organizations",
+    "locations",
+    "rules",
+    "systems",
+    "resources",
+    "inventory",
+    "historical_archive",
+    "current_state",
+    "pending_events",
+    "narrative_preferences",
+    "extensions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sourcePointer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nullableText": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "quantity": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_digest": {
+          "$ref": "#/$defs/hash"
+        },
+        "canonical_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "byte_length": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        }
+      },
+      "required": [
+        "format",
+        "source_digest",
+        "canonical_sha256",
+        "byte_length"
+      ],
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "provenance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalization_version": {
+          "const": 1
+        },
+        "last_import_receipt": {
+          "$ref": "#/$defs/source"
+        }
+      },
+      "required": [
+        "title",
+        "source",
+        "provenance",
+        "normalization_version"
+      ],
+      "additionalProperties": true
+    },
+    "timeline": {
+      "type": "object",
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "chapter_title": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "date": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "chronology": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "chapter",
+        "chapter_title",
+        "date",
+        "source_path",
+        "chronology"
+      ],
+      "additionalProperties": true
+    },
+    "player": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "const": "a"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "attributes": {
+          "type": "object"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "attributes",
+        "location_id",
+        "source_path"
+      ],
+      "additionalProperties": false
+    },
+    "character": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "role": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "attributes": {
+          "type": "object"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reported_location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position_status": {
+          "enum": [
+            "reported",
+            "dialogue_scene",
+            "unknown",
+            "runtime_confirmed",
+            "user_confirmed"
+          ]
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "position_evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourcePointer"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "attributes",
+        "location_id",
+        "reported_location_id",
+        "position_status",
+        "source_path",
+        "position_evidence"
+      ],
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "trust": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "affinity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "interactions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        }
+      },
+      "required": [
+        "trust",
+        "affinity",
+        "interactions"
+      ],
+      "additionalProperties": false
+    },
+    "relationship": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "visibility": {
+          "enum": [
+            "private",
+            "public",
+            "actor_private",
+            "author"
+          ]
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "description",
+        "source_path",
+        "kind",
+        "visibility",
+        "metrics"
+      ],
+      "additionalProperties": false
+    },
+    "member": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/id"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "membership_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "actor",
+        "role",
+        "membership_state",
+        "source_path"
+      ],
+      "additionalProperties": false
+    },
+    "organization": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "type": "object"
+        },
+        "declared_counts": {
+          "type": "object"
+        },
+        "declared_member_count": {
+          "$ref": "#/$defs/quantity"
+        },
+        "registered_members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/member"
+          },
+          "maxItems": 200
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "attributes",
+        "declared_counts",
+        "declared_member_count",
+        "registered_members",
+        "source_path",
+        "location_id"
+      ],
+      "additionalProperties": false
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "to",
+        "minutes"
+      ],
+      "additionalProperties": false
+    },
+    "location": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sourcePointer"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/route"
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "source_paths",
+        "routes"
+      ],
+      "additionalProperties": false
+    },
+    "rule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "not": {
+                "const": "domain_rule"
+              },
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source_path": {
+              "$ref": "#/$defs/sourcePointer"
+            },
+            "execution": {
+              "enum": [
+                "not_implemented",
+                "preference_only",
+                "pending"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "source_path",
+            "execution"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "text",
+            "source_path",
+            "execution",
+            "definition"
+          ],
+          "properties": {
+            "kind": {
+              "const": "domain_rule"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source_path": {
+              "$ref": "#/$defs/sourcePointer"
+            },
+            "execution": {
+              "const": "author_configured"
+            },
+            "definition": {
+              "$ref": "#/$defs/machineRuleDefinition"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "system": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "owner": {
+          "const": "a"
+        },
+        "attributes": {
+          "type": "object"
+        },
+        "currency_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "rules_state": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "enabled",
+        "owner",
+        "attributes",
+        "currency_id",
+        "source_path",
+        "rules_state"
+      ],
+      "additionalProperties": false
+    },
+    "balance": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "$ref": "#/$defs/quantity"
+        },
+        "quantity_state": {
+          "enum": [
+            "known",
+            "unknown",
+            "last_reported",
+            "conflict"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/id"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "quantity",
+        "quantity_state",
+        "owner",
+        "source_path"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "quantity_state": {
+                "enum": [
+                  "known",
+                  "last_reported"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "quantity": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "quantity_state": {
+                "enum": [
+                  "unknown",
+                  "conflict"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "quantity": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "$ref": "#/$defs/quantity"
+        },
+        "quantity_state": {
+          "enum": [
+            "known",
+            "unknown",
+            "last_reported",
+            "conflict"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/id"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "reserved_quantity": {
+          "$ref": "#/$defs/quantity"
+        },
+        "reserved_flag": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attributes": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "quantity",
+        "quantity_state",
+        "owner",
+        "source_path",
+        "reserved_quantity",
+        "reserved_flag",
+        "attributes"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "quantity_state": {
+                "enum": [
+                  "known",
+                  "last_reported"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "quantity": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "quantity_state": {
+                "enum": [
+                  "unknown",
+                  "conflict"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "quantity": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "balances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/balance"
+          },
+          "maxItems": 2048
+        },
+        "currency_rules": {
+          "type": "object"
+        },
+        "stocks": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 2048
+        },
+        "domain_version": {
+          "enum": [
+            "TW-domain-1",
+            "TW-domain-2"
+          ]
+        },
+        "domain_reserves": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(balances|inventory):[A-Za-z0-9_.-]{1,80}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "label",
+              "amount"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "balances",
+        "currency_rules",
+        "stocks"
+      ],
+      "additionalProperties": false
+    },
+    "historyEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "chapter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "title": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "date": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "kind": {
+          "enum": [
+            "original",
+            "summary_only",
+            "missing",
+            "unknown"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "known_to": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 200
+        },
+        "content_omitted": {
+          "type": "boolean"
+        },
+        "source_scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "original_text_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "source": {
+          "type": "object",
+          "description": "Verified source-text anchor for a natural-document chapter; not supplied model prose."
+        }
+      },
+      "required": [
+        "id",
+        "chapter",
+        "title",
+        "date",
+        "kind",
+        "text",
+        "source_path",
+        "known_to"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "original",
+                  "summary_only"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "text": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "historicalArchive": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "original",
+            "summary_only",
+            "mixed",
+            "unknown"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/historyEntry"
+          },
+          "maxItems": 2048
+        },
+        "coverage": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "entries",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "currentState": {
+      "type": "object",
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "chapter_title": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "date": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "location": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "scene_actor_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 200
+        },
+        "continuation_instruction": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "chapter",
+        "chapter_title",
+        "date",
+        "location",
+        "location_id",
+        "mode",
+        "scene_actor_ids",
+        "continuation_instruction",
+        "source_path"
+      ],
+      "additionalProperties": true
+    },
+    "pendingEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "pending_choice",
+            "open_thread",
+            "pending_event"
+          ]
+        },
+        "source_id": {
+          "$ref": "#/$defs/nullableText"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "const": "pending_not_executed"
+        },
+        "source_path": {
+          "$ref": "#/$defs/sourcePointer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source_id",
+        "text",
+        "status",
+        "source_path"
+      ],
+      "additionalProperties": false
+    },
+    "narrativePreferences": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {}
+        },
+        "continuation_instruction": {
+          "$ref": "#/$defs/nullableText"
+        }
+      },
+      "required": [
+        "rules",
+        "continuation_instruction"
+      ],
+      "additionalProperties": true
+    },
+    "unresolved": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/sourcePointer"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "blocking"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "code",
+        "message",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
+    "extensions": {
+      "type": "object",
+      "properties": {
+        "original": {
+          "type": "object"
+        },
+        "original_text": {
+          "type": "string"
+        },
+        "original_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unresolved"
+          }
+        },
+        "original_conversation_archive": {
+          "type": "object"
+        },
+        "original_conversation_archive_text": {
+          "type": "string"
+        },
+        "original_conversation_archive_receipt": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "original",
+        "original_text",
+        "unresolved"
+      ]
+    },
+    "machineRuleDefinition": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "source",
+        "once",
+        "trigger",
+        "conditions",
+        "effects"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "once": {
+          "type": "boolean"
+        },
+        "trigger": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "claim",
+                "accepted_action",
+                "practice_result",
+                "exchange",
+                "draw",
+                "training",
+                "cultivation_feedback",
+                "direct_gift"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "key",
+              "op",
+              "value"
+            ],
+            "properties": {
+              "target": {
+                "enum": [
+                  "balances",
+                  "inventory",
+                  "attributes"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "op": {
+                "enum": [
+                  "eq",
+                  "gte"
+                ]
+              },
+              "value": {}
+            },
+            "additionalProperties": false
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "key",
+              "amount",
+              "cap"
+            ],
+            "properties": {
+              "target": {
+                "enum": [
+                  "balances",
+                  "inventory",
+                  "attributes",
+                  "reserves"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "integer"
+              },
+              "cap": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

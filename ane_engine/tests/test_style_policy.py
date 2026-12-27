@@ -60,7 +60,7 @@ class StyleTests(unittest.TestCase):
   self.assertEqual(s.settings('reader').pace,'慢节奏')
   self.assertEqual(s.active_skills(['natural_dialogue'])[0]['version'],v)
   self.assertEqual(s.active_skills(['anti_mechanical'])[0]['version'],1)
-  self.assertEqual(s.active_skills(['narrative_style'])[0]['version'],3)
+  self.assertEqual(s.active_skills(['narrative_style'])[0]['version'],4)
   self.assertEqual(s.db.execute("SELECT count(*) FROM ane_skill WHERE reason='humanity-v2 bundled editorial release'").fetchone()[0],7)
   self.assertEqual(s.db.execute("SELECT count(*) FROM ane_example WHERE external_key LIKE 'ANE-humanity-v2-%' AND state='approved'").fetchone()[0],9)
   self.assertEqual(s.db.execute('SELECT count(*) FROM ane_migration WHERE version=2').fetchone()[0],1)
@@ -71,7 +71,7 @@ class StyleTests(unittest.TestCase):
    self.assertEqual(again.db.execute("SELECT count(*) FROM ane_skill WHERE reason='humanity-v2 bundled editorial release'").fetchone()[0],7)
  def test_release_rollback_keeps_records_and_disables_bundled_examples(self):
   db=self.p/'rollback.db';s=Studio(db);s.set_settings('p',pace='快节奏')
-  s.rollback_bundled_style_v3(reviewer='测试编辑',reason='回退v3');s.rollback_bundled_style(reviewer='测试编辑',reason='完整回退');s.close()
+  s.rollback_bundled_style_v4(reviewer='测试编辑',reason='回退v4');s.rollback_bundled_style_v3(reviewer='测试编辑',reason='回退v3');s.rollback_bundled_style(reviewer='测试编辑',reason='完整回退');s.close()
   s=Studio(db);self.addCleanup(s.close);self.assertEqual(s.settings('p').pace,'快节奏')
   self.assertTrue(all(x['version']==1 for x in s.active_skills(SKILLS)))
   self.assertEqual(s.db.execute("SELECT count(*) FROM ane_example WHERE external_key LIKE 'ANE-humanity-v2-%' AND state='rejected'").fetchone()[0],9)

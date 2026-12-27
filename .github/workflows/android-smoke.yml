@@ -3,13 +3,13 @@ name: Offline Android device smoke
 on:
   workflow_dispatch:
   push:
-    branches: [dev/v0.2.8]
-    paths: ["mobile_integration/**","lite_engine/**","ane_engine/**","genesis_system/**",".github/workflows/android-smoke.yml"]
+    branches: [dev/v0.2.9]
+    paths: ["mobile_integration/**","lite_engine/**","ane_engine/**","genesis_system/**","portable_engine/**",".github/workflows/android-smoke.yml"]
 permissions: { contents: read }
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -34,6 +34,8 @@ jobs:
           path: |
             **/mobile_integration/evidence/[01]*.png
             **/mobile_integration/evidence/[01]*.xml
+            **/mobile_integration/evidence/29-*.png
+            **/mobile_integration/evidence/29-*.xml
             **/mobile_integration/evidence/28-*.png
             **/mobile_integration/evidence/28-*.xml
             **/mobile_integration/evidence/v028-*.png
