@@ -27,7 +27,7 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.3.apk
+"$ADB" install -r dist/TextWorld_M9_0.2.4.apk
 "$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity | tee evidence/ci-start.txt
 python -B tests/device_flow.py
 python -B tests/v022_device_flow.py

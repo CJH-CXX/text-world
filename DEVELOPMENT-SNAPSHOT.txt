@@ -1,0 +1,1 @@
+Development source only. No signing keys, APK, or public update manifest. Not a production release.

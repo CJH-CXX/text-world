@@ -3,8 +3,8 @@ name: Offline Android device smoke
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: [".github/workflows/android-smoke.yml", "releases-next/latest.json"]
+    branches: ["dev/v0.2.4"]
+    paths: [".github/workflows/android-smoke.yml", "mobile_integration/**"]
 permissions: { contents: read }
 jobs:
   android:

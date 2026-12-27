@@ -2,7 +2,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import io,tempfile,re,hashlib,json,subprocess,sys,os
 p=Path(__file__).resolve().parents[1]
-with ZipFile(p/'dist/TextWorld_M9_0.2.3.apk') as apk:
+with ZipFile(p/'dist/TextWorld_M9_0.2.4.apk') as apk:
  assert apk.testzip() is None
  dex=apk.read('classes.dex')
  for k in ('GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k

@@ -98,10 +98,85 @@ class Episodes(unittest.TestCase):
   config={'family':'东方仙侠','subgenre':'宗门收徒','character':{'name':'原来姓名'}}
   r=self.q('randomize',config=config,fields=['age'],source='我写的故事')
   self.assertEqual(r['config']['character']['name'],'原来姓名');self.assertIsInstance(r['config']['character']['age'],int);self.assertEqual(r['source'],'我写的故事');self.assertEqual(self.q('usage')['calls'],0);self.assertEqual(self.q('shelf')['worlds'],[])
+ def ledger(self,created):
+  with closing(LiteWorld(self.d/(created['id']+'.sqlite'),offline=True)) as w:
+   rows=w.kernel.records();before=w.kernel.verify()['time']
+   self.assertEqual(rows[0]['kind'],'root');self.assertTrue(all(r['kind']=='schedule' for r in rows[1:]),rows)
+   self.assertEqual(len(rows),created['initial_revision'])
+   self.assertEqual(mobile_episode.initial_revision(w.kernel),len(rows));return len(rows),before
  def test_full_random_multiple_tags_roundtrip(self):
-  r=self.q('randomize',config={'family':'东方仙侠','subgenre':'宗门收徒','character':{}},fields=['all','family','subgenre'],source='')
-  c=r['config'];self.assertTrue(c['character']['name']);self.assertTrue(c['character']['abilities']);self.assertTrue(r['source'])
-  c['tags']=['成长','群像'];p=self.q('preview',config=c,source=r['source'])
-  i=self.q('create',token=p['token'],mode='ultra')['id'];self.assertEqual(self.q('read',id=i)['revision'],1);self.assertEqual(self.q('usage')['calls'],0)
+  # Deterministic coverage: 32 independently seeded candidates plus explicit
+  # entry modes. Initial schedule count is real, not a presumed number.
+  seen=set();multirow=0
+  for seed in range(32):
+   r=self.q('randomize',config={'family':'东方仙侠','subgenre':'宗门收徒','character':{}},fields=['all','family','subgenre'],source='',seed=seed)
+   c=r['config'];self.assertTrue(c['character']['name']);self.assertTrue(c['character']['abilities']);self.assertTrue(r['source'])
+   seen.add(c['entry']);c['tags']=['成长','群像'];p=self.q('preview',config=c,source=r['source'])
+   created=self.q('create',token=p['token'],mode='ultra');rev,clock=self.ledger(created)
+   read=self.q('read',id=created['id']);self.assertEqual((read['revision'],read['worldtime']),(rev,clock))
+   multirow+=rev>1
+  self.assertGreaterEqual(len(seen),4);self.assertGreater(multirow,0)
+  self.assertEqual(self.q('usage')['calls'],0)
+ def scheduled_world(self,online=False,model=False):
+  cfg={'family':'都市脑洞','subgenre':'穿书反派','entry':'穿书','book_memory':'BOOK_MEMORY_PENDING_777','character':{'name':'林岫'}}
+  if model:
+   from test_new_paths import fixture
+   cfg.update(family='科幻',subgenre='人工智能')
+   with patch.object(mobile.DeepSeek,'__call__',return_value=(fixture(),USAGE)):
+    p=self.q('preview',**self.live(config=cfg,source='2101年，白港准备迎接冬季。三年前堤岸受损。仓管员私下发现旧账。',engine='model'))
+  else:p=self.q('preview',config=cfg,source='一座独立的城市')
+  return self.q('create',token=p['token'],mode='ultra',**(self.live(write_opening=True) if online else {}))
+ def test_multirow_online_opening_exact_cache_and_no_leak(self):
+  def inspect(inst,p,n):
+   if inst==GEN:
+    self.assertTrue(p['opening'])
+    self.assertNotIn('BOOK_MEMORY_PENDING_777',str(p));self.assertNotIn('仓管员私下发现旧账',str(p))
+   return self.provider(inst,p,n)
+  with patch.object(mobile.DeepSeek,'__call__',side_effect=inspect) as fn:
+   for model in (False,True):
+    created=self.scheduled_world(online=True,model=model);i=created['id'];r=self.q('read',id=i)
+    rev,clock=self.ledger(created)
+    self.assertGreater(rev,1);self.assertEqual((r['revision'],r['worldtime']),(rev,clock))
+    self.assertEqual(r['episode']['literary_status'],'reviewed',r['episode'])
+    self.assertEqual(r['source'],'已确认的小说开篇')
+    with closing(Studio(self.d/'reader.db')) as st:
+     cache=st.db.execute('SELECT seq,state FROM mobile_episode_cache WHERE world=?',(i,)).fetchall()
+     self.assertEqual([tuple(x) for x in cache],[(rev,'completed')])
+    before=fn.call_count;usage=self.q('usage')['calls']
+    mobile.WORLD_POOL.close();self.assertEqual(self.q('read',id=i)['text'],r['text'])
+    self.assertEqual(self.q('mode',id=i,mode='multi')['text'],r['text'])
+    self.assertEqual(fn.call_count,before);self.assertEqual(self.q('usage')['calls'],usage)
+    self.assertEqual(self.ledger(created),(rev,clock))
+  self.assertEqual(self.q('usage')['calls'],5)
+ def test_legacy_opening_cache_reused_without_charge_or_retry(self):
+  from ane_engine.longform import render_episode
+  i=self.scheduled_world()['id'];r=self.q('read',id=i);self.assertEqual(r['revision'],2)
+  with closing(Studio(self.d/'reader.db')) as st,closing(LiteWorld(self.d/(i+'.sqlite'),offline=True)) as w:
+   with patch.object(mobile.DeepSeek,'__call__',side_effect=self.provider):
+    old=render_episode(st,w.kernel,i,mobile.PLAYER,'a',after=0,through=1,provider=mobile.Meter(self.d,'MOBILE_FIXTURE_ONLY'))
+   self.assertEqual(old['literary_status'],'reviewed')
+   # This is the previous released layout: a real generated opening stored at
+   # seq=1 even if initialization committed a second schedule row.
+   with st.db:st.db.execute('INSERT INTO mobile_episode_cache VALUES(?,?,?,?,?)',(i,1,mobile_episode.source(w.kernel,1),'completed',json.dumps(old,ensure_ascii=False)))
+  calls=self.q('usage')['calls']
+  with patch.object(mobile.DeepSeek,'__call__',side_effect=AssertionError('must not rerun opening')):
+   v=self.q('read',id=i);self.assertEqual(v['text'],old['text']);self.assertEqual(v['revision'],2);self.assertEqual(self.q('usage')['calls'],calls)
+  with patch.object(mobile.DeepSeek,'__call__',return_value=({'paragraphs':[{'refs':['fake'],'text':'错误'}]},USAGE)) as fn:
+   result=self.q('literary',**self.live(id=i,revision=2));self.assertEqual(result['literary_status'],'fallback');self.assertEqual(fn.call_count,1)
+  self.assertEqual(self.q('read',id=i)['text'],old['text']);self.assertEqual(self.q('read',id=i)['revision'],2)
+  with patch.object(mobile.DeepSeek,'__call__',side_effect=self.provider):
+   result=self.q('literary',**self.live(id=i,revision=2))
+   self.assertEqual(result['target_revision'],2);self.assertEqual(result['literary_status'],'reviewed')
+  with closing(Studio(self.d/'reader.db')) as st:
+   self.assertIsNotNone(st.db.execute("SELECT seq FROM mobile_episode_cache WHERE world=? AND seq=2",(i,)).fetchone())
+ def test_legacy_interrupted_opening_not_automatically_retried(self):
+  c=self.scheduled_world();i=c['id']
+  with closing(Studio(self.d/'reader.db')) as st,closing(LiteWorld(self.d/(i+'.sqlite'),offline=True)) as w:
+   mobile_episode.setup(st)
+   with st.db:st.db.execute('INSERT INTO mobile_episode_cache VALUES(?,?,?,?,?)',(i,1,mobile_episode.source(w.kernel,1),'started','{}'))
+   with patch.object(mobile.DeepSeek,'__call__',side_effect=AssertionError('No repeat request')):
+    ep=mobile_episode.episode(st,w,i,mobile.PLAYER,c['initial_revision'],mobile.Meter(self.d,'MOBILE_FIXTURE_ONLY'))
+   self.assertEqual(ep['literary_reason'],'interrupted_no_retry')
+  self.assertEqual(self.q('read',id=i)['episode']['literary_reason'],'interrupted_no_retry')
+  self.assertEqual(self.q('usage')['calls'],0)
 if __name__=='__main__':unittest.main(verbosity=2)
-
