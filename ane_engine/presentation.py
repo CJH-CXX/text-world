@@ -108,6 +108,46 @@ def _unsupported_portable_result(text,facts):
         return True
     return False
 
+# Spawn arrival is an independently observed presence, never proof of
+# organization membership, affection, loyalty, or a cultivation gain.
+_SPAWN_JOIN=re.compile(r'(?:正式(?:加入|拜入|入门)|加入了[^。！？；，\n]{1,36}|成为.{0,12}(?:弟子|门徒|成员)|(?:已经是|已是|当即成了|成了|纳为|列为).{0,12}(?:弟子|门徒|成员)|拜.{0,9}为师|正式收徒|自动(?:加入|入宗|拜师))')
+_SPAWN_LOYAL=re.compile(r'(?:自动效忠|当即效忠|效忠于|承诺效忠|誓死效忠|认主|臣服于|彻底臣服|死心塌地|无条件服从|绝对忠诚|全心追随|已经忠于)')
+_SPAWN_EMOTION=re.compile(r'(?:有了好感|产生了好感|好感(?:飙升|提升|增加)|喜欢上|爱上|一见倾心|彻底信任|毫无保留地信任)')
+_SPAWN_GROWTH=re.compile(r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进)|境界提升)')
+def _spawn_claim(text,facts,visible_labels):
+    if re.search(r'spawn_[a-f0-9]{20}',text):return True
+    names={x for x in visible_labels if isinstance(x,str) and x}
+    related=any(n in text for n in names) or any(f.get('kind')=='actor_spawn' or f.get('actor') in names for f in facts) or any(x in text for x in ('新人','来客','召来的人','被召来的','未识之人'))
+    if not related:return False
+    checks=((_SPAWN_JOIN,{'civ_join','org_join'}),
+            (_SPAWN_LOYAL,{'relationship_change'}),
+            (_SPAWN_EMOTION,{'relationship_change'}),
+            (_SPAWN_GROWTH,{'progression'}))
+    mentioned={n for n in names if n in text}
+    for pattern,allowed in checks:
+        for m in pattern.finditer(text):
+            prefix=text[max(0,m.start()-24):m.start()]
+            if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
+            # A verified denial is not a decisive commitment. Preserve the
+            # actual receipt's exact absence-of-membership/loyalty statement.
+            if any(m.group() in str(f.get('text','')) and '尚未因此加入任何组织或承诺效忠' in str(f.get('text','')) and '尚未因此加入任何组织或承诺效忠' in text for f in facts):continue
+            eligible=[f for f in facts if f.get('phase')=='current' and f.get('kind') in allowed and f.get('actor') in names and (not mentioned or f.get('actor') in mentioned)]
+            # Prefer literal recorded assertions. A mere contact count,
+            # promised action or private/other-person receipt is not enough.
+            if pattern is _SPAWN_JOIN:
+                # Exact membership target matters. Joining one group does
+                # not imply a different group, rank, apprenticeship or oath.
+                if any(m.group() in str(f.get('text','')) for f in eligible):continue
+                groups=[]
+                for f in eligible:
+                    g=re.search(r'(?:加入了|正式加入|拜入了)([^。！？；，\n]{1,36})',str(f.get('text','')))
+                    if g:groups.append(g[1])
+                if '加入' in m.group() and not any(x in m.group() for x in ('弟子','门徒','拜师')) and any(g in text for g in groups):continue
+                return True
+            if any(m.group() in str(f.get('text','')) for f in eligible):continue
+            return True
+    return False
+
 class PresentationError(ValueError):pass
 
 def safe_error(exc):
@@ -272,7 +312,7 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=()):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
     player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
@@ -316,6 +356,7 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             cited_facts=[known[i] for i in refs]
             if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
             if portable_context and _unsupported_portable_result(bare,cited_facts):raise PresentationError('portable_unsettled_result')
+            if spawn_context and _spawn_claim(bare,cited_facts,spawned_labels):raise PresentationError('spawn_unsettled_decision')
             for match in player_stance.finditer(bare):
                 if NEGATION.search(bare[max(0,match.start()-18):match.start()]):continue
                 # A narration editor cannot invent a player stance. Explicit

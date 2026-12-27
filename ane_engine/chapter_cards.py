@@ -44,6 +44,18 @@ def chapter_card_refs(catalogue,kernel,viewer,after,through,opening=False):
     for c in sorted(cards.values(),key=lambda x:(_row(x,'receipt') if type(_row(x,'receipt')) is int else 10**12,x['ref'])):
         seq=_row(c,'receipt')
         if c['kind']=='reward' and c['status']=='committed' and type(seq)is int and after<seq<=through:add(c['ref'])
+    # A real owner-visible paid arrival may feature the new person once.
+    # No character profile/inventory is copied; the already legal card
+    # projection supplies the current visible label and contact state.
+    try:
+        rows=kernel.records_range(after,through) if hasattr(kernel,'records_range') else kernel.records()[after:through]
+        for seq,row in enumerate(rows,after+1):
+            if row.get('kind')!='actor_spawn' or (row.get('command') or {}).get('actor')!=viewer:continue
+            receipt=row.get('receipt') or {};spawned=receipt.get('spawned') or {};aid=spawned.get('actor_id')
+            if receipt.get('revision')!=seq or not isinstance(aid,str):continue
+            ref=ref_for('character',aid)
+            if ref in cards and cards[ref].get('status') in ('observed','known_contact'):add(ref)
+    except (ValueError,KeyError,TypeError,AttributeError):pass
     # First arrival of actual system quests only; do not list generic local jobs.
     if opening:
         tasks=[c for c in cards.values() if c['kind']=='task' and c['status'] in ('task_ready','task_open') and _row(c,'task_state') is not None and _row(c,'claimed') is False]

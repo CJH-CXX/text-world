@@ -48,6 +48,9 @@ class Kernel:
         for e in rows[1:]:
             if e['kind']=='schedule': s['pending'].append(e)
             elif e['kind'] in ('civ_shock','civ_upgrade'):s['civilization']=e['civilization']
+            elif e['kind']=='actor_spawn':
+                from domain_spawn import apply_m9
+                apply_m9(s,e)
             elif e['kind']=='batch':
                 if 'civilization' in e:s['civilization']=e['civilization']
                 s['social'].update(e.get('social',{})); s['world']=e.get('world',s['world']); s['time']=e['time']; s['cognition'].update(e.get('cognition',{})); ids=set(e['consumed']); s['pending']=[p for p in s['pending'] if p['id'] not in ids]
@@ -63,7 +66,7 @@ class Kernel:
                         for target in r['action']['targets']:
                             obs={'id':r['id'],'text':r['action']['text'],'speaker':a}; s['inbox'][target].append(obs); memory.observe(s['memory'][target],obs,e['time'])
         from domain_ledger import seed_at,replay
-        if seed_at(root) is not None or any(e.get('kind')=='domain_tx' for e in rows):s['domain']=replay(rows)
+        if seed_at(root) is not None or any(e.get('kind') in ('domain_tx','actor_spawn') for e in rows):s['domain']=replay(rows)
         return s
     def schedule(self, time, actor, text):
         with self.db:

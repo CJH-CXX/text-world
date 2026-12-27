@@ -106,6 +106,34 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
         }
         need(view.getJSONObject("usage").optInt("calls")==0,"Unexpected model call in QA");
     }
+    private void shareOnce(MainActivity a)throws Exception{
+        main(()->{
+            need(!a.busy&&!a.useApi,"Share test app must be idle/offline");
+            a.startActivityForResult(new Intent("com.lumen.textworld.qafixture.QA_SHARE")
+                .setClassName("com.lumen.textworld.qafixture","com.lumen.textworld.QaFixturePickerActivity")
+                .putExtra("variant","external-qa"),1994);
+        });
+        click("Share synthetic external JSON document");
+        until(()->exact(getUiAutomation().getRootInActiveWindow(),"导入已分享文档")!=null,
+              "Actual granted ACTION_SEND did not reach the shared-file source sheet");
+    }
+    private void shareFixture(MainActivity a)throws Exception{
+        int n=shelf().length();String old=a.current;
+        shareOnce(a);click("取消");
+        need(shelf().length()==n&&old.equals(a.current),"Shared-file cancellation altered world");
+        shareOnce(a);click("外部 JSON 档案");
+        until(()->exact(getUiAutomation().getRootInActiveWindow(),"核对即将导入的世界")!=null,"No actual shared-file verified preview");
+        need(shelf().length()==n,"Shared preview imported automatically");
+        click("确认导入并继续");
+        until(()->!a.busy&&"reader".equals(a.page)&&a.current.matches("[0-9a-f]{32}")&&!old.equals(a.current),
+              "Shared exact confirmed doc did not open separate world");
+        need(shelf().length()==n+1,"Shared import failed to preserve independent worlds");
+        JSONObject view=PythonBridge.invoke(getTargetContext(),obj("op","read","id",a.current));
+        need(view.optBoolean("portable_world")&&"V029合成导入验收".equals(view.optString("title")),"Wrong confirmed shared file");
+        JSONObject history=PythonBridge.invoke(getTargetContext(),obj("op","portable_history","id",a.current,"offset",0,"limit",20));
+        need(history.toString().contains("这是合成档案的原文句子。此段必须逐字保留。"),"Shared original archive changed");
+    }
+
     @Override public void onStart(){
         MainActivity a=null;Bundle report=new Bundle();int code=Activity.RESULT_CANCELED;
         try{
@@ -117,6 +145,7 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
             boolean portable=GithubUpdate.CURRENT>=12;
             runFixture(a,"native-qa",portable?1431:GameBackup.OPEN,portable,"旧系统存档");
             if(portable)runFixture(a,"external-qa",1432,true,"V029合成导入验收");
+            if(GithubUpdate.CURRENT>=13){shareFixture(a);report.putString("real_share_grant","PASS: actual separate app ACTION_SEND, source choice and verified preview, explicit confirm, independent save; cancel unchanged.");}
             report.putString("real_uri_grant","PASS: real external QA Activity selection, Android framework result and content URI grant; production ContentResolver + native replay"+(portable?" + external preview/explicit confirm + exact archive":"")+", independent world. Does NOT establish Downloads/DocumentsUI selection.");
             code=Activity.RESULT_OK;
         }catch(Exception|LinkageError e){report.putString("real_uri_grant","FAIL: "+e.getMessage());}

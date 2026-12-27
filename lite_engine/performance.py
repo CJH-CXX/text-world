@@ -28,6 +28,9 @@ def _apply(s,e):
     """Exact M9 state replay reducer: no actions or logic are decided here."""
     if e['kind']=='schedule':s['pending'].append(e)
     elif e['kind'] in ('civ_shock','civ_upgrade'):s['civilization']=e['civilization']
+    elif e['kind']=='actor_spawn':
+        from domain_spawn import apply_m9
+        apply_m9(s,e)
     elif e['kind']=='batch':
         if 'civilization'in e:s['civilization']=e['civilization']
         s['social'].update(e.get('social',{}));s['world']=e.get('world',s['world']);s['time']=e['time'];s['cognition'].update(e.get('cognition',{}))
@@ -111,7 +114,7 @@ class FastKernel(Kernel):
         # Imported domains are optional. Every verified prefix recomputes
         # its extension transactions from immutable M9 evidence. Ordinary
         # legacy worlds keep the existing fast replay path.
-        if s is not None and ('domain' in s or any(e.get('kind')=='domain_tx' for e in summaries)):
+        if s is not None and ('domain' in s or any(e.get('kind') in ('domain_tx','actor_spawn') for e in summaries)):
             from domain_ledger import replay
             verified_rows=[json.loads(body) for (body,) in self.db.execute('SELECT body FROM log WHERE seq<=? ORDER BY seq',(target,))]
             s['domain']=replay(verified_rows)
@@ -196,6 +199,13 @@ class FastKernel(Kernel):
                     if e.get('kind')=='batch':needs_world=False
                     if 'civilization'in e:needs_civ=False
                 if not (needs_world or needs_civ):break
+            # Spawn rows establish dynamic actor identities even when older
+            # than the requested story cursor; retaining only the latest
+            # state would lose the fact of arrival and visibility scope.
+            if (r['state'].get('domain') or {}).get('schema')=='TW-domain-3':
+                for seq,body in self.db.execute('SELECT seq,body FROM log WHERE seq>1 AND seq<=? ORDER BY seq',(after,)):
+                    e=json.loads(body)
+                    if e.get('kind')=='actor_spawn':rows[seq-1]=e
             rows.extend(json.loads(p[0]) for p in self.db.execute('SELECT body FROM log WHERE seq>? AND seq<=? ORDER BY seq',(max(after,1),n)))
             class Window:
                 def records(self):return rows

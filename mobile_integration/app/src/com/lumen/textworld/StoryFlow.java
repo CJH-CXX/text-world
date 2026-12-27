@@ -855,6 +855,8 @@ claimSystem(id,item,rev);
         if("partial".equals(data.optString("status"))&&!data.optString("warning").isEmpty())a.caption(data.optString("warning"));
         if(data.optJSONObject("editor")!=null)editorData=data.optJSONObject("editor");
         a.add("修改世界或剧情",this::editMenu);
+        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
+            a.add("核对领域规则（当前仅预览）",()->RuleConfigSheet.open(a));
         if(advisorData==null)a.caption("真实对话尚未载入。");
         else if(messages.length()==0)a.caption("想了解或讨论这个世界的什么？");
         if(messages.length()>0){
@@ -885,18 +887,32 @@ claimSystem(id,item,rev);
     }
     void editMenu(){
         if(a.busy)return;
-        String[] names={"后续叙事方向","补充作者设定","更改世界名称","重写当前正文"};
-        String[] kinds={"direction","setting","title","rewrite"};
+        boolean mayRewrite=RewriteTarget.canRewrite(a.view);
+        String[] names=mayRewrite?new String[]{"后续叙事方向","补充作者设定","更改世界名称","重写当前正文"}:new String[]{"后续叙事方向","补充作者设定","更改世界名称"};
+        String[] kinds=mayRewrite?new String[]{"direction","setting","title","rewrite"}:new String[]{"direction","setting","title"};
         new AlertDialog.Builder(a).setTitle("明确修改哪一项？").setItems(names,(d,i)->editText(kinds[i],names[i])).setNegativeButton("取消",null).show();
     }
+    private void openRewrite(JSONObject pending){
+        if(a.busy||chatPending())return;
+        String displayed=a.view==null?"":visibleText(a.view);
+        RewriteSheet.show(a,displayed,pending,(receipt,snapshot,editor)->{
+            // Keep the current real receipt and chapter-view separate. Never
+            // infer an edit target from the old card or overwrite a historical row.
+            if(!RewriteReceipt.canApply(world,receipt,snapshot)){a.open(world);return;}
+            if(editor!=null){editorData=editor;if(advisorData!=null)advisorData.put("editor",editor);}
+            a.view=snapshot;
+            if(rewrite(receipt,snapshot))a.screen("reader");else a.open(world);
+        });
+    }
     void editText(String kind,String label){
+        if("rewrite".equals(kind)){openRewrite(null);return;}
         EditText editor=new EditText(a);editor.setSaveEnabled(false);editor.setMinLines("title".equals(kind)?1:3);
-        if("rewrite".equals(kind))editor.setText("忠实已确认世界与实际行为，写出自然、有生活感的小说正文。");
         LinearLayout box=a.col();a.pad(box,15,10);box.addView(editor,-1,-2);
-        new AlertDialog.Builder(a).setTitle(label).setMessage("title".equals(kind)?"更改显示名称，可在编辑记录撤销。":"rewrite".equals(kind)?"重写时最多两次计费请求，严格审核；原世界事件不改。":"作者设定影响后续表达，不直接更改人物、资源或世界事实。")
+        new AlertDialog.Builder(a).setTitle(label).setMessage("title".equals(kind)?"更改显示名称，可在编辑记录撤销。":"作者设定影响后续表达，不直接更改人物、资源或世界事实。")
           .setView(box).setNegativeButton("取消",null).setPositiveButton("预览",(d,i)->previewEdit(kind,editor.getText().toString().trim())).show();
     }
     void previewEdit(String kind,String text){
+        if("rewrite".equals(kind)){openRewrite(null);return;}
         if(text.isEmpty()){a.toast("请填写具体内容");return;}
         a.req(obj("op","advisor_preview","id",world,"proposal",obj("kind",kind,"text",text)),r->{
             editorData=r.optJSONObject("editor");confirmEditPrompt(r);
@@ -904,22 +920,22 @@ claimSystem(id,item,rev);
     }
     private void confirmEditPrompt(JSONObject card){
         String kind=card.optString("kind");String detail=card.optString("display");
-        new AlertDialog.Builder(a).setTitle("确认应用这项变更？").setMessage(detail+("act".equals(kind)?"\n将真实结算一个玩家行动，不能由编辑器撤销。":"rewrite".equals(kind)?"\n需进行真实模型改写及严格审核，可能两次计费，不推进世界。":"\n只写入可撤销的作者设定或显示名称，不改历史世界事实。"))
+        if("rewrite".equals(kind)){openRewrite(card);return;}
+        new AlertDialog.Builder(a).setTitle("确认应用这项变更？").setMessage(detail+("act".equals(kind)?"\n将真实结算一个玩家行动，不能由编辑器撤销。":"\n只写入可撤销的作者设定或显示名称，不改历史世界事实。"))
             .setNegativeButton("稍后",null).setPositiveButton("确认应用",(d,i)->confirmEdit(card)).show();
     }
     private void confirmEdit(JSONObject card){
         JSONObject q=obj("op","advisor_confirm","id",world,"token",card.optString("token"),"revision",card.optInt("revision"));
         String kind=card.optString("kind");
-        if("rewrite".equals(kind)&&!a.online(q))return;
+        if("rewrite".equals(kind)){openRewrite(card);return;}
         if("act".equals(kind)&&a.useApi&&!a.online(q))return;
-        final boolean streamed=("rewrite".equals(kind)||("act".equals(kind)&&a.useApi));
+        final boolean streamed=("act".equals(kind)&&a.useApi);
         MainActivity.Done done=r->{
             rewritePending=null;
             editorData=r.optJSONObject("editor");
             if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
             JSONObject view=r.optJSONObject("view");if(view!=null)a.view=view;
             if(r.optBoolean("action_executed")){advisorData=null;a.open(world);}
-            else if("rewrite".equals(kind)&&view!=null){if(rewrite(r,view)){jumpReader=true;a.screen("reader");}else a.open(world);}
             else redrawGame();
             a.toast(r.optString("message","已应用"));
         };
@@ -945,6 +961,12 @@ claimSystem(id,item,rev);
             boolean rewriteEdit="rewrite".equals(c.optString("kind"));
             if(c.optBoolean("undoable")&&rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){
                 a.margin(box,a.text("旧章节改写暂不能在当前页撤销；保留原有历史记录。",12,a.MUTED),6,0);
+            }else if(c.optBoolean("undoable")&&rewriteEdit){
+                RewriteTarget target=a.view==null?null:new RewriteTarget(a.view);
+                JSONObject last=target==null||!target.matches(a.current,a.view)?null:target.lastUndoable(editorData);
+                if(last!=null&&c.optString("id").equals(last.optString("id")))
+                    a.margin(box,a.btn("核对当前改写",()->openRewrite(null)),6,0);
+                else a.margin(box,a.text("当前章之前的版本，可在重写面板逐次恢复。",12,a.MUTED),4,0);
             }else if(c.optBoolean("undoable"))a.margin(box,a.btn("撤销此项",()->{
                 if(rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){a.toast("当前章节已变化，未撤销。");return;}
                 new AlertDialog.Builder(a).setTitle("撤销这项作者编辑？").setMessage("保留所有真实世界历史与已结算行动。").setNegativeButton("取消",null).setPositiveButton("撤销",(d,v)->{

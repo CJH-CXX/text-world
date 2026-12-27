@@ -28,17 +28,17 @@ cp "$B/base.apk" "$B/unsigned.apk"
 (cd "$B/native" && zip -qr -9 "$B/unsigned.apk" lib)
 "$BT/zipalign" -f -P 16 4 "$B/unsigned.apk" "$B/aligned.apk"
 : "${TW_KEYSTORE:?Provide your own signing keystore in TW_KEYSTORE}"; KS="$TW_KEYSTORE"; : "${TW_KS_PASS:?Must supply TW_KS_PASS (do not include in source bundles)}"
-"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.2.9.apk" "$B/aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.2.9.apk" > "$ROOT/evidence/signature.txt"
-"$BT/aapt2" dump badging "$ROOT/dist/TextWorld_M9_0.2.9.apk" > "$ROOT/evidence/manifest.txt"
-sha256sum "$ROOT/dist/TextWorld_M9_0.2.9.apk"
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.3.0.apk" "$B/aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.3.0.apk" > "$ROOT/evidence/signature.txt"
+"$BT/aapt2" dump badging "$ROOT/dist/TextWorld_M9_0.3.0.apk" > "$ROOT/evidence/manifest.txt"
+sha256sum "$ROOT/dist/TextWorld_M9_0.3.0.apk"
 
 # Produce a separate smaller arm64 install for handsets while retaining universal for emulator QA.
 cp "$B/unsigned.apk" "$B/arm.apk"
 zip -qd "$B/arm.apk" 'lib/x86_64/*' assets/x86_64.zip
 "$BT/zipalign" -f -P 16 4 "$B/arm.apk" "$B/arm-aligned.apk"
-"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.2.9_arm64.apk" "$B/arm-aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.2.9_arm64.apk" > "$ROOT/evidence/arm64-signature.txt"
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.3.0_arm64.apk" "$B/arm-aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.3.0_arm64.apk" > "$ROOT/evidence/arm64-signature.txt"
 if [[ "${TW_QA_ONLY:-0}" == 1 ]]; then
  printf 'QA only; signed by a temporary test key, not for distribution or in-place upgrade.\n' > dist/QA_ONLY.txt
  echo 'QA only; no update manifest generated'

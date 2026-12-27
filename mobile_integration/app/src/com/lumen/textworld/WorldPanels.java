@@ -123,7 +123,7 @@ final class WorldPanels {
         JSONObject d=a.view.optJSONObject("domain");
         if(d==null){if(system)a.caption("原档系统存在，但当前领域账本尚未验证，不能结算。");return system;}
         if(!"a".equals(d.optString("owner"))||d.optLong("revision")!=a.view.optLong("revision")||
-                !("TW-domain-1".equals(d.optString("schema"))||"TW-domain-2".equals(d.optString("schema")))){
+                !("TW-domain-1".equals(d.optString("schema"))||"TW-domain-2".equals(d.optString("schema"))||"TW-domain-3".equals(d.optString("schema")))){
             a.caption("领域账本与当前角色或版本不一致，未显示。");return true;
         }
         java.util.LinkedHashSet<String> currencies=new java.util.LinkedHashSet<>();
@@ -140,6 +140,7 @@ final class WorldPanels {
         JSONArray rules=d.optJSONArray("rules");
         if(system||!a.view.optBoolean("portable_system_enabled")){
             a.section("可结算规则");
+            a.add("核对领域规则（当前仅预览）",()->RuleConfigSheet.open(a));
             if(rules==null||rules.length()==0)a.caption("尚未配置可结算规则。原档描述已保存，不会虚构商城、奖励、招募或突破。");
             else for(int i=0;i<rules.length();i++){
                 JSONObject rule=rules.optJSONObject(i);if(rule!=null)domainRule(rule,system);
@@ -174,6 +175,10 @@ final class WorldPanels {
     }
     private void domainRule(JSONObject rule,boolean system){
         String title=rule.optString("title","已登记规则"),trigger=rule.optString("trigger");
+        if("summon".equals(trigger)){
+            SummonRuleUi.render(a,a.body,rule,result->apply(result,system?"system":"panel"));return;
+        }
+
         LinearLayout block=a.col();a.pad(block,13,10);block.setBackground(a.bg(a.CARD,14));a.margin(a.body,block,6,6);
         block.addView(a.label(title,16,a.TEXT));
         JSONArray conditions=rule.optJSONArray("conditions");if(conditions!=null)for(int i=0;i<Math.min(12,conditions.length());i++){

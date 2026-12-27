@@ -2,7 +2,7 @@
 name: Offline Android device smoke
 on:
   push:
-    branches: ['dev/v0.2.9']
+    branches: ['dev/v0.3.0']
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
@@ -16,8 +16,6 @@ jobs:
         with: { python-version: '3.13' }
       - name: Boot, install, act, restart
         shell: bash
-        env:
-          TW_SAF_ONLY: '1'
         run: |
           set -euo pipefail
           if [[ -f mobile_integration/ci/android-smoke.sh ]]; then
@@ -45,3 +43,5 @@ jobs:
             **/mobile_integration/evidence/shelf-*.xml
             **/mobile_integration/evidence/qa-provider-*
             **/mobile_integration/evidence/ci-start.txt
+            **/mobile_integration/evidence/*v030*
+            **/mobile_integration/evidence/30-*

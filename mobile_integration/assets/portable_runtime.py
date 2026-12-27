@@ -204,6 +204,11 @@ def export_portable(world):
     if p is None:raise P.PortableError('not_portable','该世界尚无独立领域交换档案；请导出原生备份。')
     records=world.kernel.records();state=world.kernel.verify();d=replay_domain(records)
     initial=P.initial_revision(p)
+    if any(e.get('kind')=='actor_spawn' for e in records[initial:]):
+        # The exchange projection cannot represent an already-executed one-shot
+        # arrival and its independent subsequent state without resetting the
+        # registered rule. Require the lossless native backup instead.
+        raise P.PortableError('requires_native_backup','已实结算人物到达，交换快照无法完整保存新人物与一次性规则凭证。请使用原生存档备份。')
     # A pristine migrated world round-trips its original canonical facts exactly,
     # including the original evidence binding. Do not alter it gratuitously.
     if len(records)==initial:

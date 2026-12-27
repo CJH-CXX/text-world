@@ -101,6 +101,34 @@ public final class MainActivity extends Activity {
             story.restore(state);
         }
         screen("boot");
+        receiveSharedDocument(getIntent(),true);
+    }
+    @Override protected void onNewIntent(Intent incoming){
+        super.onNewIntent(incoming);
+        receiveSharedDocument(incoming,false);
+    }
+    private android.net.Uri pendingSharedDocument;
+    private final Handler sharedHandler=new Handler(Looper.getMainLooper());
+    private void receiveSharedDocument(Intent incoming,boolean startup){
+        if(incoming==null||!SharedDocumentActivity.FORWARDED.equals(incoming.getAction()))return;
+        android.net.Uri uri=incoming.getData();
+        // Do not keep or persist the incoming private URI, including across
+        // theme recreation/rotation. It is never executed automatically.
+        setIntent(new Intent(Intent.ACTION_MAIN).setClass(this,MainActivity.class));
+        if(!SharedDocumentActivity.granted(this,uri)){toast("未收到可读取的文档");return;}
+        if(pendingSharedDocument!=null||(!startup&&(busy||story.chatPending()))){
+            toast("请等当前操作完成后重新分享该文件。");return;}
+        pendingSharedDocument=uri;offerSharedWhenReady(uri,0);
+    }
+    private void offerSharedWhenReady(android.net.Uri uri,int attempts){
+        if(isDestroyed()||isFinishing()||!uri.equals(pendingSharedDocument))return;
+        if("boot".equals(page)||catalog==null||busy){
+            if(attempts<100){sharedHandler.postDelayed(()->offerSharedWhenReady(uri,attempts+1),200);return;}
+            pendingSharedDocument=null;toast("载入未完成，请重新分享文件。");return;
+        }
+        pendingSharedDocument=null;
+        if(story.chatPending()||!SharedDocumentActivity.granted(this,uri)||!imports.showShared(uri))
+            toast("当前无法接收该文档，请在操作完成后重新分享。");
     }
     @Override public void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
@@ -112,6 +140,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause(){if(settings!=null)settings.pauseUpdates();super.onPause();}
     @Override protected void onResume(){super.onResume();if(settings!=null)settings.resumeUpdates();}
     @Override public void onDestroy() {
+        pendingSharedDocument=null;sharedHandler.removeCallbacksAndMessages(null);
         if(settings!=null)settings.pauseUpdates();
         if(imports!=null)imports.dispose();
         if(activeStream!=null)activeStream.cancel();

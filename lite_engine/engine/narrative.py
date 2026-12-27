@@ -3,7 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
 from presentation_units import currency_for_metadata
-IMPORTANT={'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
+IMPORTANT={'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
 RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
 # Static labels for the versioned shop, copied from the confirmed catalogue.
 # No runtime dependency on genesis_system and no change to legacy labels.
@@ -12,7 +12,10 @@ def canon(x):return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=('
 def digest(rows):return hashlib.sha256(canon(rows).encode()).hexdigest()
 def _short(v):return str(v)[:120]
 def _name(root,a,viewer=None):
-    if viewer is not None:return '我' if a==viewer else str(a)
+    if viewer is not None:
+        if a==viewer:return '我'
+        if viewer in root.get('_spawn_owners',{}).get(a,()):return _short(root['_spawn_names'][a])
+        return str(a)
     return _short(root.get('actors',{}).get(a,{}).get('name',a))
 def _place(root,p):
     return _short((root.get('world') or {}).get('places',{}).get(p,{}).get('label',p))
@@ -93,10 +96,12 @@ def _system_use_fact(root,row,seq,viewer):
 def collect(kernel,mode='god',actor=None,after=0,through=None):
     rows=kernel.records()
     if not rows or rows[0].get('kind')!='root':raise ValueError('world unavailable')
-    root=rows[0];n=len(rows) if through is None else through
+    root=dict(rows[0]);root['actors']=dict(root['actors']);n=len(rows) if through is None else through
+    root['_spawn_names']={};root['_spawn_owners']={}
     from domain_ledger import seed_at
     if seed_at(root) is not None and callable(getattr(kernel,'verify',None)):kernel.verify()
-    if mode not in ('god','actor') or (mode=='actor' and actor not in root.get('actors',{})):raise ValueError('invalid narrative scope')
+    known=set(root.get('actors',{}))|{e.get('spawn',{}).get('id') for e in rows[:n] if e.get('kind')=='actor_spawn'}
+    if mode not in ('god','actor') or (mode=='actor' and actor not in known):raise ValueError('invalid narrative scope')
     if type(after) is not int or type(n) is not int or not 0<=after<=n<=len(rows):raise ValueError('invalid cursor')
     viewer=actor if mode=='actor' else None;out=[]
     prev_world=root.get('world');prev_event_count=(root.get('civilization') or {}).get('event_count',0);prev_org=(root.get('civilization') or {}).get('organization_history',[])
@@ -104,7 +109,7 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
         kind=row.get('kind');t=row.get('time',0);i=0
         if kind=='root':
             if seq>after:
-                names={actor:root.get('actors',{})[actor]} if viewer is not None else root.get('actors',{})
+                names=({actor:root['actors'][actor]} if actor in root['actors'] else {}) if viewer is not None else root.get('actors',{})
                 for a in sorted(names):
                     who=_name(root,a,viewer);pos=(prev_world or {}).get('positions',{}).get(a)
                     if pos is not None:
@@ -120,6 +125,8 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     a=r.get('actor');x=r.get('action') or {};status=r.get('status');k=x.get('kind')
                     visible=(viewer is None or viewer==a or (status=='accepted' and ((k=='say' and viewer in x.get('targets',[])) or (k in ('civ_teach','civ_socialize') and x.get('target')==viewer))))
                     if not visible:continue
+                    if viewer is not None and viewer!=a and a in root['_spawn_names'] and status=='accepted':
+                        root['_spawn_owners'][a]=tuple(set(root['_spawn_owners'][a])|{viewer})
                     sentence,quote,weight=_action_sentence(root,x,_name(root,a,viewer),status,viewer)
                     if sentence is not None:
                         i+=1;_fact(out,seq,i,t,k or 'action',a,sentence,weight,quote)
@@ -151,6 +158,25 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='actor_spawn':
+            x=row.get('spawn') or {};a=x.get('id');owner=x.get('owner');profile=x.get('profile') or {}
+            # Dynamic names become known only to the actual authorized
+            # observer and newly arrived actor; no private template prose.
+            if isinstance(a,str) and isinstance(profile.get('name'),str):
+                root['actors'][a]={'name':profile['name']};root['_spawn_names'][a]=profile['name'];root['_spawn_owners'][a]=(owner,a)
+                if seq>after and (viewer is None or viewer in (owner,a)):
+                    position=_place(root,x.get('place'))
+                    sentence=(f'我实际到达了{position}。' if viewer==a else f'{_short(profile["name"])}实际到达了{position}；尚未因此加入任何组织或承诺效忠。')
+                    i+=1;_fact(out,seq,i,t,'actor_spawn',a,sentence,9)
+                    if viewer==owner:
+                        actual_seed=seed_at(root) or {};receipt=row.get('receipt') or {};costs=[]
+                        for change in receipt.get('changes',[]):
+                            if change.get('target')!='balances':continue
+                            prop=actual_seed.get('balances',{}).get(change.get('key'),{})
+                            if isinstance(prop.get('label'),str):
+                                costs.append(f'{prop["label"]}：{change.get("before")} → {change.get("after")}')
+                        if costs:
+                            i+=1;_fact(out,seq,i,t,'domain_receipt',owner,'本次实际召唤已结算费用：'+'；'.join(costs)+'。',8)
         elif kind=='domain_tx' and seq>after:
             from domain_ledger import seed_at
             seed=seed_at(root);r=row.get('receipt') or {}

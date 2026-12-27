@@ -8,6 +8,7 @@ from billing import budget_settings,set_budget,reserve,settle,totals
 from genesis_system import catalogue,propose,validate,initialize,panels,system_command
 from genesis_system.adapter import metadata
 from ane_engine import Studio
+from actor_projection import actor_labels,actor_label
 import mobile_episode as episodes
 import world_shelf as shelf
 import world_editor as editor
@@ -72,7 +73,7 @@ def visible_panel(w):
  from portable_projection import imported,panel_scope
  return panel_scope(label_panel(panels(w,'a'),currency(w)),imported(w))
 def offer_actions(w):
- coin=currency(w);p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
+ coin=currency(w);p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names=actor_labels(w,p,raw)
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
  aa=[]
  def add(label,kind,**kwargs):aa.append({'label':label,'action':dict(kind=kind,**kwargs)})
@@ -84,27 +85,29 @@ def offer_actions(w):
    if amt>0:add('就地取'+RESOURCE_LABELS.get(n,n),'civ_harvest',resource=n,amount=1)
   for n,amt in v['inventory'].items():
    if n in ('food','water') and amt:add('吃点东西' if n=='food' else '喝水','civ_consume',resource=n,amount=1)
-  for b in v['nearby']:add('找'+names[b]+'聊聊','civ_socialize',target=b)
+  for b in v['nearby']:add('找'+actor_label(names,b)+'聊聊','civ_socialize',target=b)
   for r in p['world']['routes']:add('前往'+places[r['to']]+' · '+str(r['minutes'])+'分钟','move',destination=r['to'])
   for k,recipe in v['recipes'].items():add('制作'+RESOURCE_LABELS.get(k,k),'civ_produce',recipe=k)
-  for o in v['offers'].values():add('向'+names[o['seller']]+'买'+RESOURCE_LABELS.get(o['resource'],o['resource']),'civ_buy',seller=o['seller'],resource=o['resource'],amount=1)
+  for o in v['offers'].values():add('向'+actor_label(names,o['seller'])+'买'+RESOURCE_LABELS.get(o['resource'],o['resource']),'civ_buy',seller=o['seller'],resource=o['resource'],amount=1)
   add('歇一会儿','rest')
  add('暂且不动，看看接下来会发生什么','wait')
- return aa,[{'id':i,'name':names[i]} for i in v['nearby']]
+ return aa,[{'id':i,'name':actor_label(names,i)} for i in v['nearby']]
 def system_snapshot(w):
  from genesis_system import system_cards
  return system_cards(w,'a')
 def scene(w,panel=None,cards=None):
  from scene_choices import build_choices
  raw=record(w.kernel,1)
- return build_choices(w.view('a'),revision(w.kernel),people={k:o.get('name',k) for k,o in raw['actors'].items()},
+ packet=w.view('a')
+ return build_choices(packet,revision(w.kernel),people=actor_labels(w,packet,raw),
                       places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=visible_panel(w) if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
 def card_catalogue(w,panel=None,cards=None):
  # All rows originate from the same current server-bound reader projection.
  from card_protocol import build_card_catalogue
  raw=record(w.kernel,1)
- catalogue=build_card_catalogue(w.view('a'),revision(w.kernel),
-  people={k:o.get('name',k) for k,o in raw['actors'].items()},
+ packet=w.view('a')
+ catalogue=build_card_catalogue(packet,revision(w.kernel),
+  people=actor_labels(w,packet,raw),
   places={k:o.get('label',k) for k,o in raw['world']['places'].items()},
   panel=visible_panel(w) if panel is None else panel,
   system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
@@ -123,32 +126,39 @@ def card_refs(cards,display):
    ref=ref_for('reward',str(c['id']))
    if ref in valid:out[str(c['id'])]=ref
  return out
+def actor_card_refs(people,display):
+ # Only the same actual current-revision validated character cards, not a
+ # predicted summon's ID. This is a read-only reference for the receipt UI.
+ from card_protocol import ref_for
+ valid={r['ref'] for r in display['cards'] if r.get('kind')=='character'}
+ return {x['id']:ref_for('character',x['id']) for x in people
+         if ref_for('character',x['id']) in valid}
 def action_preview(w,opt):
  a=opt['action'];kind=a['kind'];rid=a.get('resource','');name=RESOURCE_LABELS.get(rid,rid)
  coin=currency(w);view=w.view('a');c=view.get('civilization') or {}
- raw=record(w.kernel,1);names={k:o.get('name',k) for k,o in raw['actors'].items()}
+ raw=record(w.kernel,1);names=actor_labels(w,view,raw)
  if kind=='civ_harvest':return f"就地取{name} ×{a['amount']}"
  if kind=='civ_consume':return f"用掉{name} ×{a['amount']}"
  if kind=='civ_offer':return f"为{name}报价：数量 {a['amount']}，单价 {a['price']} {coin}"
  if kind=='civ_buy':
   offer=c.get('offers',{}).get(a['seller']+':'+rid,{})
   price=offer.get('unit_price')
-  if type(price)is int:return f"向{names.get(a['seller'],a['seller'])}买{name} ×{a['amount']}，总价 {a['amount']*price} {coin}"
- if kind=='civ_loan_offer':return f"向{names.get(a['target'],a['target'])}借出 {a['amount']} {coin}，约定归还 {a['repayment']} {coin}"
+  if type(price)is int:return f"向{actor_label(names,a['seller'])}买{name} ×{a['amount']}，总价 {a['amount']*price} {coin}"
+ if kind=='civ_loan_offer':return f"向{actor_label(names,a['target'])}借出 {a['amount']} {coin}，约定归还 {a['repayment']} {coin}"
  if kind=='civ_borrow':
   loan=c.get('loan_offers',{}).get(a['lender']+':'+view['actor'],{})
-  if type(loan.get('amount'))is int and type(loan.get('repayment'))is int:return f"向{names.get(a['lender'],a['lender'])}借入 {loan['amount']} {coin}，约定归还 {loan['repayment']} {coin}"
- if kind=='civ_repay':return f"向{names.get(a['lender'],a['lender'])}偿还 {a['amount']} {coin}"
+  if type(loan.get('amount'))is int and type(loan.get('repayment'))is int:return f"向{actor_label(names,a['lender'])}借入 {loan['amount']} {coin}，约定归还 {loan['repayment']} {coin}"
+ if kind=='civ_repay':return f"向{actor_label(names,a['lender'])}偿还 {a['amount']} {coin}"
  if kind in ('civ_deposit','civ_withdraw'):
   group='开局宗门' if a['group']=='opening_sect' else a['group']
   return f"{'存入' if kind=='civ_deposit' else '按权限取出'}{group}的{name} ×{a['amount']}"
- if kind=='pay':return f"向{names.get(a.get('target'),a.get('target','当前对象'))}支付 {a.get('amount')} {coin}"
+ if kind=='pay':return f"向{actor_label(names,a.get('target'))}支付 {a.get('amount')} {coin}"
  if kind in ('buy','offer'):return f"{'购买' if kind=='buy' else '报价'}物品 {a.get('item','')}，价格 {a.get('price')} {coin}"
- if kind=='give':return f"赠予{names.get(a.get('target'),a.get('target','当前对象'))}物品 {a.get('item','')}"
+ if kind=='give':return f"赠予{actor_label(names,a.get('target'))}物品 {a.get('item','')}"
  aa,nearby=offer_actions(w)
  if kind=='say':
   person={i['id']:i['name'] for i in nearby}
-  return '对'+('、'.join(person.get(k,k) for k in a.get('targets',[])) or '眼前的人')+'说：「'+a.get('text','')+'」'
+  return '对'+('、'.join(actor_label(person,k) for k in a.get('targets',[])) or '眼前的人')+'说：「'+a.get('text','')+'」'
  for row in aa:
   current=row['action']
   if current==a:return row['label']
@@ -269,7 +279,7 @@ def read(w,id,root,client=None,events=None):
  if continuity:
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -389,7 +399,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root)}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply') or not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm') or not q.get('online',False)
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
@@ -405,6 +415,30 @@ def _handle(q,events=None):
   if op=='portable_export':
    from portable_runtime import export_portable
    return {'id':id,**export_portable(w)}
+  if op in ('rule_config_inspect','rule_config_preview','rule_config_confirm'):
+   from rule_config import inspect_sources,preview_rule
+   require(op!='rule_config_confirm','本版本领域规则只支持核对预览，不会写入生效；现有真实规则可正常使用。')
+   rev=q.get('revision')
+   require(type(rev)is int and rev==revision(w.kernel),'世界已变化，请刷新后重试')
+   if op=='rule_config_inspect':
+    result=inspect_sources(w.kernel,'a',rev)
+    # Author explicitly inspecting finite local arrival supplies. This is
+    # the actual confirmed current M9 place reserve (never another actor's
+    # inventory or a model-created quantity); unavailable/in-transit stays null.
+    if not result.get('errors'):
+     state=w.kernel.state();place=result.get('current_place')
+     loc=state.get('world',{}).get('places',{}).get(place)
+     actual=state.get('civilization',{}).get('reserves',{}).get(place,{}) if isinstance(loc,dict) else {}
+     result['current_place_label']=loc.get('label',place) if isinstance(loc,dict) and not loc.get('portable_unlocated') else None
+     result['arrival_supply_options']=[{'id':k,'label':RESOURCE_LABELS.get(k,k),'available':v}
+       for k,v in sorted(actual.items()) if k!='tw_merit' and type(v)is int and v>0][:256] if result['current_place_label'] else []
+    return {'id':id,'revision':rev,**result,'can_commit':False}
+
+   draft=q.get('draft')
+   require(isinstance(draft,dict) and len(j(draft).encode('utf-8'))<=65536,'规则草案格式或长度不合法')
+   result=preview_rule(w.kernel,'a',rev,draft)
+   require(result.get('can_commit') is False,'此版本不可提交规则配置')
+   return {'id':id,'revision':rev,**result,'can_commit':False}
   if op in ('domain_command','domain_apply'):
    from domain_ledger import apply
    require(q.get('confirmed') is True,'请确认实际已登记的领域规则')

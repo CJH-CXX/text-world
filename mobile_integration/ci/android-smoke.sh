@@ -32,6 +32,16 @@ python -B tests/make_bridge_fixtures.py "$PWD/.." "$DECODER/import-fixture.json"
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ImportProtocolTest "$DECODER/import-fixture.json"
 
 
+# Actual synthetic V030 bridge fixtures; pure-Java strict receipt/UI contracts.
+PYTHONPATH="assets:..:../lite_engine" python -B tests/make_v030_rule_fixtures.py .. v030 "$DECODER/v030-rule.json"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/RuleConfigProtocolTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.RuleConfigProtocolTest "$DECODER/v030-rule.json"
+PYTHONPATH="assets:..:../lite_engine" python -B tests/v030_reader_review/make_runtime_receipts.py .. "$DECODER/v030-read.json"
+mkdir -p "$DECODER/reader-contract"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR" -d "$DECODER/reader-contract" tests/v030_reader_review/stub/MainActivity.java app/src/com/lumen/textworld/RewriteTarget.java app/src/com/lumen/textworld/WritingProfile.java app/src/com/lumen/textworld/RewriteReceipt.java tests/v030_reader_review/ReaderContractsTest.java
+java -cp "$DECODER/reader-contract:$JSON_JAR" com.lumen.textworld.ReaderContractsTest "$DECODER/v030-read.json"
+python -B tests/v030_reader_review/test_ui_scope.py
+
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tw-avd"; mkdir -p "$ANDROID_AVD_HOME"
@@ -44,7 +54,7 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.9.apk
+"$ADB" install -r dist/TextWorld_M9_0.3.0.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0

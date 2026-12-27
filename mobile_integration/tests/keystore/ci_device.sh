@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -23,7 +23,14 @@ x['history']=[
  {'chapter':3,'title':'缺失例','kind':'missing'}]
 Path(sys.argv[1]).write_text(json.dumps(x,ensure_ascii=False),'utf8')
 QAFIX
-"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
+mkdir -p "$D/instrument-assets"
+PYTHONPATH="tests:assets:..:../lite_engine" python -B - "$D/instrument-assets/qa-actor-spawn.json" <<'QASPAWN'
+import json,sys
+from pathlib import Path
+from test_v030_mobile_spawn import source
+Path(sys.argv[1]).write_text(json.dumps(source(),ensure_ascii=False),'utf-8')
+QASPAWN
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/instrument-assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
 "$BUILD_TOOLS/apksigner" sign --ks "$TW_KEYSTORE" --ks-pass env:TW_KS_PASS --out "$D/test-signed.apk" "$D/aligned.apk"
@@ -58,7 +65,7 @@ grep -q "stopped=false" evidence/qa-provider-companion-package.txt
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.2.9.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.3.0.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
@@ -68,6 +75,11 @@ grep -q "INSTRUMENTATION_CODE: -1" "$D/bridge.txt"
 "${A[@]}" shell am force-stop com.lumen.textworld.next
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.CreationLoadingInstrumentation | tee "$D/creation.txt"
 grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"
+
+# V030 genuine dynamic actor/receipt and read-only author rule settings.
+"${A[@]}" shell am force-stop com.lumen.textworld.next
+"${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.V030SummonInstrumentation | tee "$D/summon.txt"
+grep -q "INSTRUMENTATION_CODE: -1" "$D/summon.txt"
 
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is
 # not automatable. The test APK fixture Activity is not a production picker.
