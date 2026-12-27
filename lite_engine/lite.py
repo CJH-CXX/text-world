@@ -111,9 +111,10 @@ def _normalize_model(p,raw):
 
 class ResponseUsageError(ValueError):
     """Even malformed model output may be billed. Never expose the raw text or key."""
-    def __init__(self, usage):
+    def __init__(self, usage, reason_code=None):
         super().__init__('模型回执内容不可用，未推进世界；已有用量仍记账')
         self.usage=usage if isinstance(usage,dict) else {}
+        if reason_code is not None:self.reason_code=reason_code
 
 class DeepSeek:
     def __init__(self, key, model=MODEL, timeout=60):
@@ -132,6 +133,26 @@ class DeepSeek:
         except (IndexError,KeyError,TypeError,ValueError):
             raise ResponseUsageError(usage) from None
         return value, usage if isinstance(usage,dict) else {}
+    def presentation(self,instruction,packet,max_tokens):
+        # Presentation is not a decision API. Preserve the raw provider text and
+        # finish reason for ANE's factual complete-paragraph checker; never use a
+        # partial textual response as a kernel action or a WGS manifest.
+        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False)}],'max_tokens':max_tokens,'stream':False}
+        if self.model==MODEL: body['thinking']={'type':'disabled'}
+        req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
+        with open_model(req,self.timeout) as r:
+            try:obj=json.load(r)
+            except (ValueError,TypeError):raise ResponseUsageError({},'provider_format') from None
+        usage=obj.get('usage') if isinstance(obj,dict) else None
+        try:
+            choice=obj['choices'][0];reason=choice.get('finish_reason');content=choice['message']['content']
+        except (IndexError,KeyError,TypeError,ValueError,AttributeError):
+            raise ResponseUsageError(usage,'provider_format') from None
+        if reason=='content_filter':raise ResponseUsageError(usage,'provider_filtered')
+        if reason not in ('stop','length'):raise ResponseUsageError(usage,'provider_invalid_finish')
+        if not isinstance(content,str):raise ResponseUsageError(usage,'provider_format')
+        if not content.strip():raise ResponseUsageError(usage,'provider_truncated' if reason=='length' else 'provider_empty')
+        return {'content':content,'finish_reason':reason},usage if isinstance(usage,dict) else {}
 
 RULE = ('You decide as an actual resident, not an author or servant of the player. '
         'Advance own needs, long-term goals, values, interests; other people have independent lives. '

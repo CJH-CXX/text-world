@@ -21,7 +21,8 @@ PREFS=('security','care','curiosity','wealth','purpose')
 WORLD_FIELDS=('geography','history','politics','economy','technology','culture')
 INSTRUCTION='''你是游戏创世阶段的设定整理员，只生成 JSON 形式的初始世界候选，不是正式运行中的作者。
 仅依据 source 与 configuration，把原设定保留并补足真实运行初态。
-重要：不预先写完故事，不指定主角的命运、感情、胜负、结局。NPC 各有生计、经历、价值、目标和知识，不为玩家无条件服务。
+重要：宗门收徒且玩家身份为宗主/掌门/创立者时，必须生成在玩家初始位置的真实宗教组织，玩家为唯一 founder，可有已有真实成员但未来收徒绝不预定。其他玩家身份原样保留。
+不预先写完故事，不指定主角的命运、感情、胜负、结局。NPC 各有生计、经历、价值、目标和知识，不为玩家无条件服务。
 体例详见 schema；顶层必须全部字段齐备。自然语言写中文，所有跨引用 ID 为短 ASCII 标识符。
 历史 time 是相对于开局的非正整数分钟，顺序由程序排列。source_quote 是原文连续片段或 null，不能伪造；existing 模式只允许有原文锚点的历史。
 known_to 是每条过去事件真正了解的人员 ID；不同人物只获得自己的观察，勿把作者全局秘密交给所有人。
@@ -278,6 +279,8 @@ def _compile(raw, base, selection, usage):
     base['model_initialization']={'schema':SCHEMA,'status':'proposed','requests':1,
          'usage':{k:v for k,v in usage.items() if k in ('prompt_tokens','completion_tokens','total_tokens') and type(v) is int and v>=0},
          'response_sha256':sha256(_serial(raw).encode('utf-8')).hexdigest()}
+    from .system_quests import configure_system
+    configure_system(base,model=True)
     return base
 
 

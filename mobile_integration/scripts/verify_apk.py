@@ -2,10 +2,10 @@ from pathlib import Path
 from zipfile import ZipFile
 import io,tempfile,re,hashlib,json,subprocess,sys,os
 p=Path(__file__).resolve().parents[1]
-with ZipFile(p/'dist/TextWorld_M9_0.2.4.apk') as apk:
+with ZipFile(p/'dist/TextWorld_M9_0.2.5.apk') as apk:
  assert apk.testzip() is None
  dex=apk.read('classes.dex')
- for k in ('GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
+ for k in ('UpdateDownloadService','GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
  assert not [k for k in apk.namelist() if re.search(r'\.(db|sqlite|p12|jks|pem|keystore)$',k,re.I)]
  with ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
   for required in ('mobile_episode.py','ane_engine/longform.py','world_backup.py','performance.py','world_advisor.py','billing.py','engine/acwk.py','engine/narrative.py','lite.py','mobile.py','genesis_system/catalog.json','ane_engine/schema.sql','ane_engine/skills/perspective_control.md','notices/CPython-LICENSE.txt'):assert required in game.namelist(),required
@@ -18,6 +18,6 @@ with ZipFile(p/'dist/TextWorld_M9_0.2.4.apk') as apk:
    tests=(p/'tests/test_mobile.py').read_text().replace("sys.path[:0]=[str(base/'assets'),str(base.parent),str(base.parent/'lite_engine')]","sys.path.insert(0,"+repr(str(t))+")")
    (t/'test_packaged.py').write_text(tests,encoding='utf8')
    subprocess.run([sys.executable,'-B',str(t/'test_packaged.py')],check=True)
-   for case in ('test_episode_bridge','test_new_paths','test_budget_bridge','test_billing','test_world_advisor','test_save_bridge','test_world_backup'):
+   for case in ('test_world_shelf','test_world_editor','test_world_backup_compat','test_v025_end_to_end','test_v025_editor_e2e','test_episode_bridge','test_new_paths','test_budget_bridge','test_billing','test_world_advisor','test_save_bridge','test_world_backup'):
     subprocess.run([sys.executable,'-B',str(p/'tests'/(case+'.py'))],env=dict(os.environ,TW_TEST_PACKAGE_ROOT=str(t)),check=True)
 print("Verified the actual APK's assets, ABI libraries, independent archived M9/WGS/ANE game data on host Python. Does not replace device install/launch.")

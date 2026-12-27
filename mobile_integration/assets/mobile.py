@@ -9,16 +9,17 @@ from genesis_system import catalogue,propose,validate,initialize,panels,system_c
 from genesis_system.adapter import metadata
 from ane_engine import Studio
 import mobile_episode as episodes
+import world_shelf as shelf
+import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
 PENDING={}; INTENTS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
-def wpath(root,id):
- require(isinstance(id,str) and re.fullmatch('[a-f0-9]{32}',id),'存档编号无效')
- p=root/(id+'.sqlite');require(p.is_file(),'找不到这个世界存档');return p
+def wpath(root,id):return shelf.active_path(root,id)
 def j(x):return json.dumps(x,ensure_ascii=False,allow_nan=False)
-def book(w,id):
- m=metadata(w);return dict(id=id,title=m['title'],genre=m['textworld']['family'],mode=w.mode)
+def book(w,id,root,listing=None):
+ m=metadata(w);local=listing if listing is not None else shelf.status(root,id)
+ return dict(id=id,title=editor.title(root,id,local.get('title_override') or m['title']),original_title=m['title'],genre=m['textworld']['family'],mode=w.mode,archived=bool(local.get('archived')))
 def offer_actions(w):
  p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
@@ -39,6 +40,14 @@ def offer_actions(w):
   add('歇一会儿','rest')
  add('暂且不动，看看接下来会发生什么','wait')
  return aa,[{'id':i,'name':names[i]} for i in v['nearby']]
+def system_snapshot(w):
+ from genesis_system import system_cards
+ return system_cards(w,'a')
+def scene(w,panel=None,cards=None):
+ from scene_choices import build_choices
+ raw=record(w.kernel,1)
+ return build_choices(w.view('a'),revision(w.kernel),people={k:o.get('name',k) for k,o in raw['actors'].items()},
+                      places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=panels(w,'a') if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards)
 def action_preview(w,opt):
  a=opt['action'];kind=a['kind'];rid=a.get('resource','');name=RESOURCE_LABELS.get(rid,rid)
  if kind=='civ_harvest':return f"就地取{name} ×{a['amount']}"
@@ -62,17 +71,19 @@ class Meter:
  def __init__(self,root,key,model='deepseek-flash',turn=None):
   require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro','deepseek-chat'),'未验证的模型 ID')
   self.root=root;self.model=model;self.turn=turn or uuid.uuid4().hex;self.real=DeepSeek(key,model=model)
- def __call__(self,inst,pk,limit):
+ def _meter(self,func,inst,pk,limit):
   require(type(limit) is int and 0<limit<=393216,'无法确定输出上界，未发送请求')
   req=reserve(self.root,self.model,self.turn,OFFICIAL_INPUT_CEILING,limit)
-  try:reply,usage=self.real(inst,pk,limit)
+  try:reply,usage=func(inst,pk,limit)
   except ResponseUsageError as exc:
    settle(self.root,req,exc.usage);raise
   except Exception:
    settle(self.root,req,None);raise
   settle(self.root,req,usage);return reply,usage
+ def __call__(self,inst,pk,limit):return self._meter(self.real,inst,pk,limit)
+ def presentation(self,inst,pk,limit):return self._meter(self.real.presentation,inst,pk,limit)
 def read(w,id,root,client=None):
- m=metadata(w); panel=panels(w,'a');aa,people=offer_actions(w);total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
+ m=metadata(w); panel=panels(w,'a');cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more'];total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
  with closing(Studio(root/'reader.db')) as st:
   options=episodes.prefs(st,PLAYER)
   if after<total:
@@ -88,6 +99,9 @@ def read(w,id,root,client=None):
   else:
    seq=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    ep=episodes.load(st,id,w.kernel,seq)
+  seq=total if after<total else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
+  override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
+  if override is not None:ep=override
   if episodes.ok(ep):
    output={**output,'text':ep['text'],'passage_id':ep.get('passage_id','')}
  fallback=''
@@ -97,7 +111,7 @@ def read(w,id,root,client=None):
  else:text=output['text']
  source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
  if episodes.ok(ep):source='已确认的小说开篇' if after==total and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
- return {**book(w,id),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
+ return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -114,7 +128,7 @@ def handle(q):
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
  if op=='backup_export':
   from world_backup import export_world
-  return export_world(root,q['id'])
+  wpath(root,q['id']);return export_world(root,q['id'])
  if op=='backup_import':
   from world_backup import import_world
   return import_world(root,q.get('content'))
@@ -155,24 +169,54 @@ def handle(q):
      episodes.episode(st,live,id,PLAYER,init['revision'],opening_client)
    except Exception:pass
   return {'id':id,'initial_revision':init['revision']}
+ if op=='world_rename':
+  id=q['id'];title=shelf._title(q.get('title'));p=wpath(root,id)
+  with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
+   preview=editor.preview(root,id,w,{'kind':'title','text':title})
+   editor.confirm(root,id,w,preview['token'],preview['revision'])
+  return {'id':id,'title_override':title,'archived':False}
+ if op in ('world_archive','world_restore'):
+  return shelf.change(root,q['id'],op[6:],confirmed=q.get('confirmed',False))
  if op=='shelf':
-  result=[]
+  result=[];archived=[];listing=shelf.statuses(root)
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
+   if not shelf.ID.fullmatch(p.stem):continue
+   local=listing.get(p.stem,{})
    with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
-    revision(w.kernel);result.append(book(w,p.stem))
-  return {'worlds':result}
+    revision(w.kernel);item=book(w,p.stem,root,local)
+    (archived if item['archived'] else result).append(item)
+  return {'worlds':result,'archived_worlds':archived}
+
  id=q['id'];p=wpath(root,id)
  offline=not q.get('online',False)
- turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
+ turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn) if not offline else None
  if op in ('advisor_history','advisor_clear'):
   from world_advisor import history,clear
-  return (history if op=='advisor_history' else clear)(root,id)
+  return {**(history if op=='advisor_history' else clear)(root,id),'editor':editor.status(root,id)}
+ if op=='advisor_status':return editor.status(root,id)
  with closing(FastWorld(p,model_client=client,offline=offline,pool=WORLD_POOL)) as w:
   if op=='world_advisor':
    from world_advisor import ask
    require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
-   return {**ask(root,id,w,q.get('question'),client),'usage':totals(root)}
+   return {**ask(root,id,w,q.get('question'),client,request_id=q.get('request_id')),'editor':editor.status(root,id),'usage':totals(root)}
+  if op=='advisor_preview':
+   result=editor.preview(root,id,w,q.get('proposal'))
+   return {**result,'editor':editor.status(root,id)}
+  if op in ('advisor_confirm','advisor_undo'):
+   current=revision(w.kernel)
+   def rewrite(w,seq,instruction,author_context):
+    require(client is not None,'重写当前正文需要验证 DeepSeek；未修改原文')
+    from ane_engine.longform import render_episode,EpisodeConfig
+    with closing(Studio(root/'reader.db')) as st:
+     pref=episodes.prefs(st,PLAYER);initial=seq==episodes.initial_revision(w.kernel)
+     cfg=EpisodeConfig(enabled=True,length=pref['length'],generation_tokens=episodes.TOKENS[pref['length']],review_tokens=1200,max_calls=2,review_mode='严格')
+     return render_episode(st,w.kernel,id,PLAYER,'a',after=0 if initial else seq-1,through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction)
+   if op=='advisor_confirm':
+    result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None)
+   else:result=editor.undo(root,id,w,q.get('edit_id'),q.get('revision'))
+   # Only a genuinely newly committed action may trigger normal presentation.
+   return {**result,'view':read(w,id,root,client if result.get('action_executed') and revision(w.kernel)>current else None),'editor':editor.status(root,id)}
   if op=='propose_action':
    require(not offline and client is not None,'AI 行动解析需先验证 DeepSeek；还没有执行行动。')
    from intent import IntentParser
@@ -201,8 +245,13 @@ def handle(q):
     require(selected and selected[0]==id,'候选已失效或属于另一个存档')
     a=validate_selected(w.view('a'),selected[1],q.get('index'),rev)
     INTENTS.pop(ref,None)
-   elif 'choice' in q:
-    idx=q['choice'];require(type(idx) is int and 0<=idx<len(aa),'当前不可执行该选项');a=aa[idx]['action']
+   elif 'scene_choice_id' in q or 'choice_id' in q or 'choice' in q:
+    from scene_choices import validate_scene_choice
+    choices=scene(w);available=choices['primary']+choices['more']
+    if 'scene_choice_id' in q or 'choice_id' in q:cid=q.get('scene_choice_id',q.get('choice_id'))
+    else:
+     idx=q['choice'];require(type(idx) is int and 0<=idx<len(available),'当前不可执行该选项');cid=available[idx]['id']
+    a=validate_scene_choice(w.view('a'),choices,cid,rev)
    elif 'intent' in q:
     t=q['intent'].strip().rstrip('。？！!');require(0<len(t)<=500,'请输入 1–500 字当下行动')
     choices={z['label']:z['action'] for z in aa};choices.update({z['label'].split(' · ')[0]:z['action'] for z in aa})

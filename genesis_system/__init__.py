@@ -8,3 +8,6 @@ from .randomizer import randomize
 __all__ += ('randomize',)
 from .opening_facts import initial_facts,initial_facts_from_runtime
 __all__ += ('initial_facts','initial_facts_from_runtime')
+
+from .system_quests import system_cards
+__all__ += ('system_cards',)

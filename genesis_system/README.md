@@ -73,3 +73,29 @@ w.close()
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
 
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
+
+## V0.2.5 系统绑定、一次性礼包与真实分阶段主线
+ 
+宗门收徒 + 已确认身份为宗主/掌门/创立者时，离线新世界不再让宗主从通用杂役场景开局。实际空间根包含“宗门议事厅”、新山门及与药田/坊市的可达路径；真实 M9 groups 注册初建宗门，玩家拥有 founder 角色，只有该角色为初始创立成员，不凭叙事添加弟子。用户明确选择普通弟子、商贩等非创立身份时保留，不自动晋升。采用模型构建时，已经选择宗主身份的开局候选必须真正定义位于起点、玩家为 founder 的唯一 religious 组织，否则不初始化，不凭空承诺。已有作者世界/旧存档不重写。
+
+系统开关开启才有专属卡片。新档在原 textworld.system 三字段 enabled/owner/station 外有 generation=2、quest_profile（common/sect_founder）、quest_group（common=null；sect_founder 为开局真实宗门 ID）。固定贡献总储备仍是12点，旧档只有原三字段则保留旧版取水委托，不升级、不补发礼包。事件继续兼容原 M9 civ_upgrade、tw.receipt/1，不更改单据结构。
+
+- 新手礼包 starter：一次性2点贡献；通用世界从创世的真实补给站根库存预定最多食物1、清水1，宗门最多食物2、清水2、药草2。宗门新离线草案明确分配开局有限药草储备4作为初始物资（不改导入世界）；已领才真正增加玩家库存并扣减储备。若领取时储备已被正常环境补给耗尽，显示不足且不生成资源。礼物不是预设功法、修为、法宝。
+- 宗门主线 sect_supply → sect_recruit → sect_reserve：先以实际 M9 civ_deposit 存普通资源入本人宗门；第二阶段仅初始非成员 NPC 实际提交 accepted civ_join 且当前仍是成员后计完成；第三阶段至少两笔真实入库且当前宗门普通物资至少三单位。三阶段分别2点，后置领取须前置领取成功。已经发生的事实可作为进度，系统不能强制 NPC 接受问候、邀请或拜师。“取水”仅是可选备用委托，4点不变，非宗主主线。全部奖项合计不超过12点。
+- 通用世界 common_work、common_contact：可执行的真实岗位劳动与实际交往，依顺序分别3点；新手2点、可选取水4点，合计12。交谈本身不代表别人喜欢、答应或完成任务。
+- 领取、兑换继续原 system_command(w, actor, request_id, expected_revision, operation, item, quantity=1)。重复 request_id 同命令返回旧回执，另 request_id 重复领取拒绝；仅绑定角色可领，须实际到起始站；校验 revision、资源余额、因果与守恒，SQLite 即时事务内追加原回执并验证账本。不新增“假结算”事件，也未实现抽卡、功法、神识或修炼数值。
+
+聊天/系统页接口：
+ 
+    from genesis_system import system_cards
+    state = system_cards(w, "a", after=0)
+    # state: {"schema":"tw.system.cards/1","revision":n,"cards":[...],"events":[...]}
+    # card: id/kind/title/text/status/available/item/operation/rewards/progress/seq/claimed/reward_text
+    # events: 真实绑定、当前已解锁任务/进度、已提交 receipt；after 是日志 revision。
+    # read 只派生界面数据，绝不分配奖励；available 为真时按钮仍须重核 revision。
+ 
+卡片同时出现在动态 panels 的 system.tasks 中。文学叙事只负责可知的开篇事实，不能将待领取礼包写成已领，也不能把普通交谈解释为纳新成功。
+
+验证：原30 + 新6 项真实测试全部通过，包含实际宗主地点和组织、真实领取/库存转移、重复和越权拒绝、有限储备耗尽后失败、NPC 独立的合法加入响应与三段真实因果结算、旧档行为、模型创世宗主候选一致性、开篇知情范围。测试中的 NPC 加入是显式本地协议测试响应，非生产中的强制人物控制；未调用实际付费模型。
+
+发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。

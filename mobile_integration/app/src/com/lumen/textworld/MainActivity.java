@@ -83,7 +83,10 @@ public final class MainActivity extends Activity {
         create.save(state);
         story.save(state);
     }
+    @Override protected void onPause(){if(settings!=null)settings.pauseUpdates();super.onPause();}
+    @Override protected void onResume(){super.onResume();if(settings!=null)settings.resumeUpdates();}
     @Override public void onDestroy() {
+        if(settings!=null)settings.pauseUpdates();
         if(drawer!=null) drawer.dismiss();
         worker.execute(()->{legacy.close();story.log.close();});
         worker.shutdown();
@@ -241,7 +244,7 @@ public final class MainActivity extends Activity {
         b.setMinimumHeight(dp(48));b.setMinimumWidth(dp(48));click(b,run);return b;
     }
     void screen(String next){
-        if(busy) return;
+        if(busy&&!(game(next)&&game(page)&&story.chatPending())) return;
         story.remember();
         hideKeyboard();
         if("system".equals(next)&&!systemEnabled())next="reader";
@@ -252,7 +255,7 @@ public final class MainActivity extends Activity {
         if(!"boot".equals(page))toolbar();
         progress=text("",13,ACCENT);progress.setGravity(Gravity.CENTER);pad(progress,10,5);
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        progress.setVisibility(View.GONE);root.addView(progress,-1,-2);
+        progress.setVisibility(busy&&story.chatPending()?View.VISIBLE:View.GONE);if(busy&&story.chatPending())progress.setText(story.pendingStatus());root.addView(progress,-1,-2);
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         scroll.setClipToPadding(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         body=col();body.setPadding(dp(20),dp(6),dp(20),dp(20));scroll.addView(body,-1,-2);
@@ -329,7 +332,7 @@ public final class MainActivity extends Activity {
         tab.setCompoundDrawablesWithIntrinsicBounds(null,new Marks(mark,color,dp(23)),null,null);
         tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);
         tab.setSelected(active);tab.setBackground(ripple(Color.TRANSPARENT,12));pad(tab,3,9);
-        click(tab,()->{if(!active)screen(target);else if("reader".equals(page))story.latest();});
+        tab.setOnClickListener(v->{if(busy&&!story.chatPending())return;if(!active)screen(target);else if("reader".equals(page))story.latest();});
         flex(nav,tab);
     }
     void empty(){
@@ -409,7 +412,51 @@ public final class MainActivity extends Activity {
         book.addView(label(entry.optString("title"),16,active?ACCENT:TEXT));
         margin(book,text(entry.optString("genre")+"  ·  "+("ultra".equals(entry.optString("mode"))?"标准":"真实"),13,MUTED),5,0);
         click(book,()->{if(sheet!=null)sheet.dismiss();if(active&&view!=null)screen("reader");else open(id);});
+        if(sheet==null){
+            Button manage=btn("管理世界",()->manageWorld(entry));manage.setContentDescription("管理"+entry.optString("title"));
+            margin(book,manage,9,0);
+        }
         margin(parent,book,1,6);
+    }
+    void manageWorld(JSONObject entry){
+        if(busy)return;
+        final String id=entry.optString("id"),name=entry.optString("title");
+        new AlertDialog.Builder(this).setTitle(name+" · 世界管理")
+          .setItems(new String[]{"重命名","移入回收站"},(d,choice)->{
+            if(choice==0){
+                EditText editor=new EditText(this);editor.setSingleLine(true);editor.setText(name);
+                editor.setSelectAllOnFocus(true);editor.setSaveEnabled(false);
+                editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
+                LinearLayout box=col();pad(box,18,12);box.addView(editor,-1,-2);
+                AlertDialog rename=new AlertDialog.Builder(this).setTitle("重命名世界").setMessage("仅改书架书名，原世界历史不受影响。").setView(box).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+                rename.setOnShowListener(event->rename.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                  String title=editor.getText().toString().trim();
+                  if(title.isEmpty()||title.codePointCount(0,title.length())>80){editor.setError("请输入1–80字");return;}
+                  rename.dismiss();req(obj("op","world_rename","id",id,"title",title),r->{
+                    if(current.equals(id)&&view!=null)view.put("title",r.optString("title_override"));
+                    screen("saves");toast("世界已重命名");
+                  });
+                }));
+                rename.show();
+            }else{
+                new AlertDialog.Builder(this).setTitle("移入回收站？").setMessage("「"+name+"」会从书架隐藏，当前世界若正在打开会退出。进度、对话、账单及存档原文件全部保留，可从回收站恢复。")
+                  .setNegativeButton("取消",null).setPositiveButton("移入回收站",(dialog,w)->req(obj("op","world_archive","id",id,"confirmed",true),r->{
+                    if(current.equals(id)){current="";view=null;story.switchTo("");getPreferences(0).edit().remove("last_world").apply();}
+                    screen("saves");toast("已移入回收站，可恢复");
+                  })).show();
+            }
+          }).setNegativeButton("关闭",null).show();
+    }
+    void recycle(JSONArray archived){
+        if(archived==null||archived.length()==0)return;
+        section("回收站 · "+archived.length()+" 个世界");
+        caption("已隐藏的世界仍保存在本机，恢复后可以继续游戏。");
+        for(int i=0;i<archived.length();i++){
+            JSONObject entry=archived.optJSONObject(i);if(entry==null)continue;
+            LinearLayout row=row();pad(row,12,6);row.setBackground(bg(CARD,12));flex(row,label(entry.optString("title"),15,TEXT));
+            Button restore=btn("恢复",()->req(obj("op","world_restore","id",entry.optString("id")),r->{screen("saves");toast("已恢复到书架");}));
+            restore.setContentDescription("恢复"+entry.optString("title"));row.addView(restore);margin(body,row,4,4);
+        }
     }
     void shelf(){
         req(obj("op","shelf"),r->{
@@ -418,6 +465,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<worlds.length();i++)book(body,worlds.getJSONObject(i),null);
             margin(body,primary("新建世界",()->screen("create")),8,8);
             add("从文件导入世界",this::startImport);
+            recycle(r.optJSONArray("archived_worlds"));
             runJob("读取旧档…",()->obj("old",legacy.list()),oldResult->{
                 JSONArray old=oldResult.getJSONArray("old");
                 if(old.length()>0)section("旧存档 · 只读");
@@ -495,7 +543,34 @@ public final class MainActivity extends Activity {
     }
  boolean online(JSONObject q){if(!useApi||key.isEmpty()){toast("请先在设置验证 DeepSeek；没有发起模型请求。");return false;}try{q.put("online",true).put("key",key).put("model",modelId);return true;}catch(Exception e){return false;}}
  String previewDetails(JSONObject d){if(d==null)return "";StringBuilder sb=new StringBuilder();String[] keys={"places","people","organizations","history","rules","warnings"};String[] labels={"地点","人物","势力","历史","规则","提醒"};for(int i=0;i<keys.length;i++){JSONArray a=d.optJSONArray(keys[i]);if(a==null||a.length()==0)continue;ArrayList<String> out=new ArrayList<>();for(int k=0;k<Math.min(4,a.length());k++){JSONObject it=a.optJSONObject(k);String val=it==null?a.optString(k):it.optString("name",it.optString("label",it.optString("text","")));if(!val.isEmpty())out.add(val);}if(!out.isEmpty())sb.append(labels[i]).append("：").append(android.text.TextUtils.join("、",out)).append("\n");}return sb.toString();}
- String literaryReason(String reason){if(reason.equals("interrupted_no_retry"))return "上次生成已中断，可能已经计费，不自动重试。";if(reason.equals("review_rejected")||reason.equals("missing_current_event_or_quote")||reason.equals("source_ref"))return "生成稿与已有事实不一致，已保留原文。";if(reason.equals("provider_or_protocol_failure"))return "模型未返回可用的改写，可能是网络、可用额度或返回格式问题；不自动重试。";if(reason.equals("input_budget"))return "本段材料超出上下文上限，没有发送。";if(reason.equals("quality_regression"))return "表达质量检查未通过。";if(reason.equals("observer_style_not_supported"))return "这段改写只支持角色限知视角。";return "没有足够可核对的依据，保留事实版本。";}
+ String literaryReason(String reason){
+  switch(reason){
+   case "provider_auth":return "API 密钥未通过身份验证（401），请在设置核对。";
+   case "provider_balance":return "DeepSeek 余额不足（402）。";
+   case "provider_forbidden":return "服务拒绝访问（403），请核对模型权限。";
+   case "provider_rate_limit":return "模型暂时限流（429），可稍后手动重试。";
+   case "provider_model_missing":return "模型不可用（404），请核对模型 ID。";
+   case "provider_unavailable":return "DeepSeek 服务暂不可用。";
+   case "provider_timeout":return "模型请求超时；已发送的请求可能计费。";
+   case "provider_network":return "网络连接失败。";
+   case "provider_budget":return "本机日/回合预算拦截，未发送该请求。";
+   case "provider_format":case "provider_format_or_empty":return "模型返回格式不可解析，未采用不可靠正文。";
+   case "provider_empty":return "模型未返回正文。";
+   case "provider_truncated":return "模型输出被截断，未找到完整可用段落。";
+   case "provider_filtered":return "模型服务过滤了输出。";
+   case "provider_bad_request":return "模型拒绝本次请求参数。";
+   case "provider_http":return "模型服务返回 HTTP 错误。";
+   case "provider_failure":case "provider_or_protocol_failure":return "模型返回未得到可用正文，保留事实稿，不自动重试。";
+   case "interrupted_no_retry":return "上次生成已中断，可能已计费，不自动重试。";
+   case "source_ref":case "unlinked_prose":case "unsupported_observation":case "review_rejected":case "missing_current_event_or_quote":return "返回正文缺少事实依据或未通过审核，保留原文。";
+   case "input_budget":return "本段材料超出上下文上限，未发送。";
+   case "review_budget":return "校对请求额度不足，保留原稿。";
+   case "quality_regression":return "表达质量检查未通过。";
+   case "observer_style_not_supported":case "viewer_required":return "小说化仅支持当前角色可知视角。";
+   case "local_presentation_failure":return "本机正文处理未完成，已保留世界和原文。";
+   default:return "没有足够可核对的依据，保留事实版本。";
+  }
+ }
  String clockTime(int m){return String.format(Locale.ROOT,"第 %d 天   %02d:%02d",1+m/1440,m%1440/60,m%60);}
  static String verifyKey(String key)throws Exception{javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL("https://api.deepseek.com/models").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setRequestProperty("Authorization","Bearer "+key);try{int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("HTTP "+code);java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=c.getInputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(o.size()+n>65536)throw new java.io.IOException("异常的模型列表");o.write(b,0,n);}}JSONArray a=new JSONObject(o.toString("UTF-8")).getJSONArray("data");for(String prefer:new String[]{"deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat"})for(int i=0;i<a.length();i++)if(prefer.equals(a.getJSONObject(i).optString("id")))return prefer;throw new java.io.IOException("未找到支持的通用模型；没有启用付费调用");}finally{c.disconnect();}}
 }

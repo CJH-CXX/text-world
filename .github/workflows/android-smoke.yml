@@ -1,10 +1,6 @@
 # Optional: copy to .github/workflows/android-smoke.yml. Disabled until manually installed/triggered.
 name: Offline Android device smoke
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [".github/workflows/android-smoke.yml", "releases-next/latest.json"]
+on: workflow_dispatch
 permissions: { contents: read }
 jobs:
   android:

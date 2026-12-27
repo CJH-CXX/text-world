@@ -16,7 +16,7 @@ class LongFormTests(unittest.TestCase):
   self.k.step(lambda p:{'action':({'kind':'say','targets':['a'],'text':'我不打算答应你，先把自己的事做完。'} if p['actor']=='b' else {'kind':'civ_harvest','resource':'water','amount':1} if p['actor']=='a' else {'kind':'wait'}),'beliefs':[]})
   self.settings=Settings(perspective='第二人称',psychology='关闭');self.calls=[]
  def run_ep(self,provider=None,**kwargs):
-  return render_episode(self.s,self.k,'world','player','a',settings=self.settings,provider=provider,**kwargs)
+  kwargs['config']={'review_mode':'严格','max_calls':2,**kwargs.get('config',{})};return render_episode(self.s,self.k,'world','player','a',settings=self.settings,provider=provider,**kwargs)
  def prose(self,inst,payload,limit):
   self.calls.append(inst);self.assertNotIn('B_PRIVATE_ONLY_FOR_TEST',json.dumps(payload))
   if inst==GEN:
@@ -50,7 +50,7 @@ class LongFormTests(unittest.TestCase):
    self.assertTrue(any(f['phase']=='past' for f in p['facts']));self.assertFalse(any('B_PRIVATE_ONLY_FOR_TEST' in str(f) for f in p['facts']));raise RuntimeError('stop after inspecting request')
   self.assertEqual(self.run_ep(check,after=previous,force=True)['provider_calls'],1)
  def test_latest_immersion_targets(self):
-  c=EpisodeConfig();self.assertEqual(c.target(False),[600,1000]);self.assertEqual(c.target(True),[1000,2000]);self.assertEqual(c.max_calls,2);self.assertEqual(EpisodeConfig(length='超长').target(True),[1500,2400]);self.assertEqual(EpisodeConfig(length='短').target(True),[160,320])
+  c=EpisodeConfig();self.assertEqual(c.target(False),[600,1000]);self.assertEqual(c.target(True),[1000,2000]);self.assertEqual(c.max_calls,1);self.assertEqual(EpisodeConfig(length='超长').target(True),[1500,2400]);self.assertEqual(EpisodeConfig(length='短').target(True),[160,320])
  def test_opening_is_real_visible_projection_and_no_step(self):
   k=LiteWorld(Path(self.tmp.name)/'open.db',offline=True);self.addCleanup(k.close);k.initialize(genesis.build('修仙开篇',genre='cultivation'),True)
   k.kernel.schedule(5,'b','PENDING_NPC_HIDDEN');k.kernel.schedule(5,'a','FUTURE_SELF_NOT_DELIVERED')
@@ -60,7 +60,7 @@ class LongFormTests(unittest.TestCase):
    if i==GEN:
     f={x['kind']:x for x in p['facts']};return {'paragraphs':[{'refs':[f['opening']['id'],f['location']['id'],f['own_identity']['id'],f['visible_people']['id']],'text':'这里是外门院落，你此时身份是宗门杂役。许清也在这处院落。'}]},{}
    return {'checks':[{'index':j,'refs':x['refs'],'pass':True,'issues':[]} for j,x in enumerate(p['paragraphs'])]},{}
-  r=render_opening(self.s,k.kernel,'open','player','a',settings=self.settings,provider=writer);self.assertEqual(r['literary_status'],'reviewed',r);self.assertEqual(r['provider_calls'],2);self.assertTrue(r['opening']);self.assertEqual(before,k.kernel.records());self.assertIn('宗门杂役',r['text']);self.assertFalse(r['canonical'])
+  r=render_opening(self.s,k.kernel,'open','player','a',settings=self.settings,provider=writer,config={'review_mode':'严格','max_calls':2});self.assertEqual(r['literary_status'],'reviewed',r);self.assertEqual(r['provider_calls'],2);self.assertTrue(r['opening']);self.assertEqual(before,k.kernel.records());self.assertIn('宗门杂役',r['text']);self.assertFalse(r['canonical'])
   offline=render_opening(self.s,k.kernel,'open','player','a',settings=self.settings);self.assertEqual(offline['provider_calls'],0);self.assertEqual(offline['literary_reason'],'offline_no_provider')
   with self.assertRaises(ValueError):render_opening(self.s,self.k,'played','player','a',provider=writer)
 
@@ -77,5 +77,5 @@ class LongFormTests(unittest.TestCase):
     facts=p['facts'];op=next(x for x in facts if x['kind']=='opening');hist=next(x for x in facts if x['kind']=='known_history')
     return {'paragraphs':[{'refs':[op['id'],hist['id']],'text':'你现在在居民区。你在开局前已经获知，昨天社区店铺贴出工作招募。'}]},{}
    return {'checks':[{'index':j,'refs':x['refs'],'pass':True,'issues':[]} for j,x in enumerate(p['paragraphs'])]},{}
-  r=render_opening(self.s,w.kernel,'confirmed','player','a',settings=self.settings,provider=writer)
+  r=render_opening(self.s,w.kernel,'confirmed','player','a',settings=self.settings,provider=writer,config={'review_mode':'严格','max_calls':2})
   self.assertEqual(r['literary_status'],'reviewed',r);self.assertTrue(w.kernel.records()==rows);self.assertNotIn('ONLY_NPC_PRIVATE_HISTORY',r['text'])

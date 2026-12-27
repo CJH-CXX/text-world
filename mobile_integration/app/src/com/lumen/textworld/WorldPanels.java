@@ -240,19 +240,7 @@ final class WorldPanels {
                 })).setNegativeButton("取消", null).show();
     }
 
-    private void literary() {
-        JSONObject request = obj("op", "literary", "id", a.current, "revision", a.view.optInt("revision"));
-        if (!a.online(request)) return;
-        new AlertDialog.Builder(a).setTitle("请 DeepSeek 重新小说化本段？")
-                .setMessage("最多发起两次计费请求，生成与审核。只更新正文缓存，已结算的行为与世界时间不会改变；失败保留原稿。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("润色", (d, i) -> a.req(request, r -> {
-                    boolean ok = "verified".equals(r.optString("literary_status"))||"reviewed".equals(r.optString("literary_status"));
-                    a.view=r;
-                    if(ok){a.story.rewrite(r);a.screen("reader");a.toast("小说正文已保存，世界没有推进。");}
-                    else new AlertDialog.Builder(a).setTitle("保留原正文").setMessage(a.literaryReason(r.optString("literary_reason"))).setPositiveButton("关闭",null).show();
-                })).show();
-    }
+    void literary() {a.story.editText("rewrite","重写当前正文");}
 
     void history(int end) {
         JSONObject request = end < 0 ? obj("op", "history", "id", a.current)
