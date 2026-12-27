@@ -32,7 +32,7 @@ final class SummonRuleProtocol {
                 !"summon".equals(dto.optString("trigger")))throw invalid("不是当前世界的实际到达规则。");
             this.world=world;revision=integer(view.opt("revision"),1,Integer.MAX_VALUE,"世界进度");
             JSONObject domain=view.optJSONObject("domain");
-            if(domain==null||!"TW-domain-3".equals(domain.optString("schema"))||!"a".equals(domain.optString("owner"))||
+            if(domain==null||!("TW-domain-3".equals(domain.optString("schema"))||"TW-domain-4".equals(domain.optString("schema")))||!"a".equals(domain.optString("owner"))||
                 integer(domain.opt("revision"),1,Integer.MAX_VALUE,"领域进度")!=revision)throw invalid("当前领域状态未通过实际校验。");
             JSONArray actual=array(domain,"rules",2048,true);
             String nameOfRule=dto.optString("id");boolean matched=false;
@@ -97,7 +97,7 @@ final class SummonRuleProtocol {
                 throw invalid("到达费用与确认数值不一致。");
         }
         JSONObject domain=response.optJSONObject("domain");
-        if(domain==null||!"a".equals(domain.optString("owner"))||
+        if(domain==null||!"a".equals(domain.optString("owner"))||("TW-domain-4".equals(domain.optString("schema"))&&!Boolean.TRUE.equals(response.opt("domain_committed")))||
            integer(domain.opt("revision"),1,Integer.MAX_VALUE,"到达领域进度")!=preview.revision+1)throw invalid("未读到到达后的实际领域记录。");
         boolean settled=false;JSONArray receipts=array(domain,"receipts",64,true);
         for(int i=0;i<receipts.length();i++){

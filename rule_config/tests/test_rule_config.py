@@ -39,7 +39,7 @@ class Tests(unittest.TestCase):
     draft={'source_id':vague['id'],'title':'待确认抽取','kind':'draw'};missing=self.preview(w,draft);self.assertEqual({x['field'] for x in missing['missing_fields']},{'fields.costs','fields.prizes'})
  def test_v1_exchange_candidate_finite_no_migration(self):
     w=self.world();k=w.kernel;before=copy.deepcopy(k.records());s=k.verify();d=exchange();r=self.preview(w,d)
-    self.assertTrue(r['ready_for_confirmation'],r);self.assertFalse(r['can_commit']);c=r['candidate']
+    self.assertTrue(r['ready_for_confirmation'],r);self.assertTrue(r['can_commit']);self.assertFalse(r['committed']);c=r['candidate']
     self.assertEqual(c['base_schema'],'TW-domain-1');self.assertEqual(c['target_schema'],'TW-domain-2');self.assertEqual(c['rule']['trigger'],{'kind':'exchange'});self.assertEqual(c['funding_transfers'][0]['owner_after'],1);self.assertEqual(c['funding_transfers'][0]['reserve_after'],2)
     self.assertEqual(c,verify_candidate(k,'a',len(before),d,c));self.assertEqual(k.records(),before);self.assertEqual(k.verify(),s);self.assertEqual(ledger.seed_at(before[0])['schema'],'TW-domain-1')
     forged=copy.deepcopy(c);forged['funding_transfers'][0]['reserve_after']=500
@@ -56,7 +56,7 @@ class Tests(unittest.TestCase):
     self.assert_blocked(self.preview(w,exchange()),'reserved_owner_stock')
     d=exchange(funding=[{'asset':'inventory:guide','quantity':1,'source':'owner'}]);self.assertTrue(self.preview(w,d)['ready_for_confirmation'])
  def test_draw_exact_weights_and_budget(self):
-    w=self.world();d=draw();r=self.preview(w,d);self.assertTrue(r['ready_for_confirmation'],r);self.assertEqual([p['weight'] for p in r['candidate']['rule']['trigger']['prizes']],[2,1]);self.assertFalse(r['can_commit'])
+    w=self.world();d=draw();r=self.preview(w,d);self.assertTrue(r['ready_for_confirmation'],r);self.assertEqual([p['weight'] for p in r['candidate']['rule']['trigger']['prizes']],[2,1]);self.assertTrue(r['can_commit']);self.assertFalse(r['committed'])
     d=draw();del d['fields']['prizes'][1]['weight'];self.assert_blocked(self.preview(w,d),'missing_prize_fields')
     d=draw();d['fields']['prizes'][1]['weight']=.5;self.assert_blocked(self.preview(w,d),'invalid_weight')
     d=draw();d['funding'].pop();r=self.preview(w,d);self.assert_blocked(r,'insufficient_reserve');self.assertEqual(r['missing_fields'][0]['prize'],'rare')

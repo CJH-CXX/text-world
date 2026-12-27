@@ -372,6 +372,23 @@ final class StoryFlow {
             renderSystemSlice(cards,next,systemEnd,currentCards);next=systemEnd;
         }
         renderSystemSlice(cards,next,cards.size(),currentCards);
+        if(a.view!=null&&world.equals(a.view.optString("id"))){
+            JSONArray notices=a.view.optJSONArray("settlement_notices");
+            java.util.HashSet<String> seen=new java.util.HashSet<>();int shown=0;long rev=a.view.optLong("revision");
+            if(notices!=null)for(int i=0;i<notices.length()&&shown<4;i++){
+                JSONObject n=notices.optJSONObject(i);if(n==null)continue;
+                String ref=n.optString("ref"),kind=n.optString("kind"),state=n.optString("status");
+                String title=n.optString("title"),text=n.optString("text");
+                boolean valid=("gift".equals(kind)&&java.util.Arrays.asList("pending","accepted","rejected","cancelled").contains(state))
+                    ||("gift_return".equals(kind)&&"returned".equals(state))
+                    ||("configuration".equals(kind)&&"configured".equals(state));
+                if(!valid||!ref.matches("E[1-9][0-9]*\\.[1-9][0-9]*")||n.optLong("revision")<=0||n.optLong("revision")>rev
+                    ||n.optBoolean("reward")!="returned".equals(state)||title.isEmpty()||title.length()>100||text.isEmpty()||text.length()>600||!seen.add(ref))continue;
+                LinearLayout info=a.col();a.pad(info,11,8);info.setBackground(a.bg(a.CARD,10));
+                info.addView(a.label(title,14,"returned".equals(state)?a.ACCENT:a.TEXT));
+                a.margin(info,a.text(text,13,a.MUTED),4,0);a.margin(transcript,info,4,4);shown++;
+            }
+        }
         if(detailsVisible&&a.view!=null&&actionPending==null&&rewritePending==null&&(turns.isEmpty()||turns.get(turns.size()-1).optInt("revision")!=a.view.optInt("revision")))
             CardGallery.add(a,transcript,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),false,systemRefs,"当前已知详情");
         if(actionPending!=null){
@@ -856,7 +873,9 @@ claimSystem(id,item,rev);
         if(data.optJSONObject("editor")!=null)editorData=data.optJSONObject("editor");
         a.add("修改世界或剧情",this::editMenu);
         if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
-            a.add("核对领域规则（当前仅预览）",()->RuleConfigSheet.open(a));
+            a.add("核对原文规则与作者建议",()->RuleConfigSheet.open(a));
+        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
+            a.add("赠礼邀约与已回应记录",()->GiftFlow.open(a));
         if(advisorData==null)a.caption("真实对话尚未载入。");
         else if(messages.length()==0)a.caption("想了解或讨论这个世界的什么？");
         if(messages.length()>0){

@@ -135,6 +135,15 @@ def _snapshot(world):
                 rows_own=[{'label':v['label'],'value':v.get('value') if key=='attributes' else v.get('amount')} for v in d[key].values()][:32]
                 if rows_own:_source(sources,'D.'+key,label+'：'+_data(rows_own,2200))
             if d['rules']:_source(sources,'D.rules','已登记的领域规则（不是自动执行结果）：'+_data(d['rules'][:12],1000))
+            if d.get('gift_policy'):
+                # Only gifts initiated by the bound owner with actual statuses;
+                # no recipient's inventory, private motives or automatic action.
+                from actor_projection import actor_labels,actor_label
+                visible_names=actor_labels(world,view,rows[0])
+                own_gifts=[{'target':actor_label(visible_names,g.get('target')),'label':g.get('label'),
+                    'quantity':g.get('quantity'),'status':g.get('status')} for g in d.get('outgoing_gifts',[])[-12:]]
+                if own_gifts:_source(sources,'D.gifts','本人实际赠礼进度（待回应不等于转交，不能替对方决定）：'+_data(own_gifts,1500))
+
         known=portable_history_facts(rows[0],player)
         for i,f in enumerate(known[-6:]):
             text=f.get('text') or f.get('quote')

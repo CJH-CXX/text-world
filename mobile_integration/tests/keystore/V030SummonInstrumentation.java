@@ -85,11 +85,11 @@ public final class V030SummonInstrumentation extends Instrumentation{
             String actor=spawn.getString("actor_id"),card=after.getJSONObject("actor_card_refs").getString(actor);
             need(actor.startsWith("spawn_")&&"合成来客".equals(spawn.getString("name"))&&card.startsWith("character:"),"Actual new actor/receipt card mapping missing");
             click("关闭",false);
-            click("核对领域规则（当前仅预览）",true);
+            click("核对与配置领域规则",true);
             until(()->find(getUiAutomation().getRootInActiveWindow(),"规则设置")!=null&&find(getUiAutomation().getRootInActiveWindow(),"新增作者规则")!=null,"Read-only rule sheet not shown");
             need(q(obj("op","read","id",id)).getLong("revision")==rev+1,"Opening author preview modified ledger");
             need(q(obj("op","usage")).getInt("calls")==0,"Unexpected paid model");
-            result.putString("v030_summon","PASS: actual M9 synthetic setup, native preview and cancellation, explicit confirmed finite summon, exact paid-in-world balance change, actual dynamic actor card, no fake arrival, read-only rule settings and zero API calls.");
+            result.putString("v030_summon","PASS: actual M9 synthetic setup, native preview and cancellation, explicit confirmed finite summon, exact paid-in-world balance change, actual dynamic actor card, no fake arrival, rule settings inspection (no commit by opening) and zero API calls.");
             status=Activity.RESULT_OK;
         }catch(Exception|LinkageError e){result.putString("v030_summon","FAIL: "+e.getMessage());}
         finally{final MainActivity x=a;if(x!=null)runOnMainSync(x::finish);finish(status,result);}

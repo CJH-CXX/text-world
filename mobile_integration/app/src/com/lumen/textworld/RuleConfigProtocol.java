@@ -11,7 +11,7 @@ final class RuleConfigProtocol {
     static final String SCHEMA="textworld.domain-rule-candidate/1";
     static final long LIMIT=1_000_000_000_000L;
     static final Set<String> KINDS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
-        "exchange","draw","direct_gift","training","cultivation_feedback","summon")));
+        "exchange","draw","direct_gift","training","cultivation_feedback","summon","gift_policy")));
     private RuleConfigProtocol(){}
     static JSONObject copy(JSONObject o){try{return new JSONObject(o.toString());}catch(org.json.JSONException e){throw invalid("规则结构不可读。");}}
     static void set(JSONObject o,String key,Object value){try{if(value!=null)o.put(key,value);}catch(org.json.JSONException e){throw invalid("规则字段格式无效。");}}
@@ -62,6 +62,7 @@ final class RuleConfigProtocol {
             case "training":return "独立人物定时修习";
             case "cultivation_feedback":return "真实修习结果返还";
             case "summon":return "独立人物一次性到达";
+            case "gift_policy":return "独立赠礼许可";
             default:return "尚未支持的规则";
         }
     }
@@ -151,7 +152,9 @@ final class RuleConfigProtocol {
     }
     static final class Inspect {
         final String world;final long revision;
-        final String currentPlace,currentPlaceLabel;
+        final String currentPlace,currentPlaceLabel,domainSchema;
+        final GiftPolicy policy;
+        final Integer pendingGiftCount;
         final Map<String,Asset> assets;
         final Map<String,Source> sources;
         final List<String> kinds;
@@ -163,6 +166,18 @@ final class RuleConfigProtocol {
             if(array(response,"errors",256,false).length()>0)throw invalid(messages(response,"errors").get(0));
             if(integer(response.opt("revision"),1,Integer.MAX_VALUE,"世界进度")!=rev)throw invalid("世界已经变化，请重新读取规则。");
             this.world=world;this.revision=rev;
+            domainSchema=required(response.opt("domain_schema"),24,"领域版本");
+            if(!domainSchema.matches("TW-domain-[1234]"))throw invalid("该领域版本尚未支持。");
+            JSONObject rawPolicy=response.optJSONObject("gift_policy");
+            if("TW-domain-4".equals(domainSchema)){
+                if(rawPolicy==null)throw invalid("已启用赠礼的领域缺少实际授权政策。");
+                policy=new GiftPolicy(rawPolicy);
+                pendingGiftCount=(int)integer(response.opt("pending_gift_count"),0,policy.maxPending,"实际待回应赠礼数量");
+            }else{
+                if(rawPolicy!=null)throw invalid("未启用赠礼的领域不应存在赠礼许可。");
+                policy=null;
+                pendingGiftCount=response.has("pending_gift_count")?(int)integer(response.opt("pending_gift_count"),0,0,"待回应赠礼数量"):null;
+            }
             if(response.has("id")&&!world.equals(response.optString("id")))throw invalid("规则来源与当前世界不一致。");
             Map<String,Asset> a=new LinkedHashMap<>();JSONArray assetRows=array(response,"assets",8192,true);
             for(int i=0;i<assetRows.length();i++){
@@ -207,6 +222,34 @@ final class RuleConfigProtocol {
                 String label=item.optString("label","");if(label.trim().isEmpty())continue;
                 out.add(new Option(id,label+(direct?" · 已确认直属":(" · "+textValue(value))),value,item));
             }return out;
+        }
+        List<Option> actorOptions(){
+            Map<String,Integer> labels=new HashMap<>();for(Option o:entities)labels.put(o.label,labels.getOrDefault(o.label,0)+1);
+            List<Option> out=new ArrayList<>();for(Option o:entities)if(labels.get(o.label)==1)out.add(o);
+            return out;
+        }
+        List<Option> relationOptions(Option entity){
+            if(entity==null||entity.raw==null)return Collections.emptyList();
+            LinkedHashMap<String,Option> choices=new LinkedHashMap<>();
+            for(Option item:attributes(entity.raw.optJSONObject("attributes"),"text",true,true))choices.put(item.id,item);
+            JSONArray verified=array(entity.raw,"author_confirmed_relationships",32,false);
+            for(int i=0;i<verified.length();i++){
+                JSONObject row=verified.optJSONObject(i);if(row==null||!"author_confirmed_original_binding".equals(row.optString("source")))continue;
+                String key=row.optString("key"),label=row.optString("label");
+                if(id(key)&&nonBlank(label)&&!choices.containsKey(key))choices.put(key,new Option(key,label+" · 原档已确认直属绑定",null,null));
+            }
+            return new ArrayList<>(choices.values());
+        }
+        List<Option> giftItemOptions(){
+            LinkedHashMap<String,Option> rows=new LinkedHashMap<>();Set<String> collisions=new HashSet<>();
+            for(Option item:held)rows.put(item.id,new Option(item.id,"世界物品 · "+item.label,null,item.raw));
+            if(policy!=null)for(Asset a:assets.values())if("inventory".equals(a.kind)&&a.known){
+                String key=a.id.substring("inventory:".length());
+                if(rows.containsKey(key)){collisions.add(key);continue;}
+                rows.put(key,new Option(key,"领域物资 · "+a.label+" · 可用 "+amount(a.owned),a.owned,null));
+            }
+            for(String key:collisions)rows.remove(key); // ambiguous source is not silently resolved
+            return new ArrayList<>(rows.values());
         }
         String assetLabel(String id){Asset item=assets.get(id);return item==null?"未登记物资":item.label;}
     }
@@ -336,7 +379,17 @@ final class RuleConfigProtocol {
         }
     }
 
+    static final class GiftPolicy {
+        final int maxPending,maxQuantity;
+        GiftPolicy(JSONObject p){
+            if(p==null||p.length()!=2)throw invalid("赠礼许可字段不明确。");
+            maxPending=(int)integer(p.opt("max_pending"),1,32,"同时待回应上限");
+            maxQuantity=(int)integer(p.opt("max_quantity"),1,1000,"单次赠礼上限");
+        }
+        boolean equalsPolicy(GiftPolicy p){return p!=null&&maxPending==p.maxPending&&maxQuantity==p.maxQuantity;}
+    }
     static final class Preview {
+        final GiftPolicy giftPolicy;
         final String token,digest,ruleId,title,kind,operation,sourceId,sourceDigest,fromSchema,toSchema;
         final JSONObject candidate,rule;
         final boolean ready,canCommit;
@@ -348,6 +401,7 @@ final class RuleConfigProtocol {
                 throw invalid("收到不符合本机预览的响应。");
             if(response.has("id")&&!inspect.world.equals(response.optString("id")))throw invalid("预览世界不一致。");
             ready=bool(response,"ready_for_confirmation");canCommit=bool(response,"can_commit");
+            if(canCommit&&(!inspect.world.equals(response.optString("id"))||integer(response.opt("revision"),1,Integer.MAX_VALUE,"预览世界进度")!=inspect.revision))throw invalid("确认凭证不属于当前世界进度。");
             if(canCommit&&!ready)throw invalid("预览未通过完整校验，不能确认。");
             problems=new ArrayList<>();
             JSONArray lacks=array(response,"missing_fields",256,false);
@@ -373,7 +427,7 @@ final class RuleConfigProtocol {
             token=optional(response.opt("token"),240);
             if(!ready){
                 if(canCommit||response.optJSONObject("candidate")!=null||token!=null)throw invalid("未完整的规则候选不能携带提交凭证。");
-                candidate=rule=null;digest=ruleId=title=kind=operation=sourceId=sourceDigest=fromSchema=toSchema=null;return;
+                candidate=rule=null;giftPolicy=null;digest=ruleId=title=kind=operation=sourceId=sourceDigest=fromSchema=toSchema=null;return;
             }
             JSONObject c=response.optJSONObject("candidate");
             if(c==null||!SCHEMA.equals(c.optString("schema"))||!bool(c,"requires_author_confirmation")||
@@ -383,12 +437,30 @@ final class RuleConfigProtocol {
             digest=c.optString("candidate_sha256");if(!hash(digest)||(!canCommit&&token!=null)||(canCommit&&!token(token)))
                 throw invalid("缺少绑定本次预览的真实确认凭证。");
             operation=c.optString("operation");fromSchema=c.optString("base_schema");toSchema=c.optString("target_schema");
-            if(!Arrays.asList("add","replace_unexecuted").contains(operation)||!operation.equals(draft.optString("operation","add"))||
-               !fromSchema.matches("TW-domain-[123]")||!toSchema.matches("TW-domain-[23]"))throw invalid("候选机制与实际输入不一致。");
+            if(!Arrays.asList("add","replace_unexecuted","enable_gifts","amend_gift_policy").contains(operation)||
+               !operation.equals(draft.optString("operation","add"))||!fromSchema.equals(inspect.domainSchema)||
+               !fromSchema.matches("TW-domain-[1234]")||!toSchema.matches("TW-domain-[234]")||
+               toSchema.charAt(toSchema.length()-1)<fromSchema.charAt(fromSchema.length()-1))
+                throw invalid("候选机制或领域版本与实际输入不一致。");
             sourceId=optional(c.opt("source_id"),100);sourceDigest=optional(c.opt("source_digest"),64);
             String selected=optional(draft.opt("source_id"),100);
             if(!Objects.equals(sourceId,selected)||(sourceId!=null&&(!inspect.sources.containsKey(sourceId)||!hash(sourceDigest)))||
                 (sourceId==null&&sourceDigest!=null))throw invalid("候选原始来源已变化。");
+            boolean isPolicy="gift_policy".equals(draft.optString("kind"));
+            if(isPolicy){
+                String expected=inspect.policy==null?"enable_gifts":"amend_gift_policy";
+                if(!inspect.kinds.contains("gift_policy")||!expected.equals(operation)||!"TW-domain-4".equals(toSchema)||
+                    !c.has("rule")||!c.isNull("rule")||array(c,"funding_transfers",24,true).length()!=0||array(c,"reserves",256,true).length()!=0||
+                    (draft.optJSONArray("funding")!=null&&draft.optJSONArray("funding").length()!=0))
+                    throw invalid("赠礼许可不能发放奖励、创建人物或扣除资产。");
+                GiftPolicy entered=new GiftPolicy(draft.optJSONObject("fields"));giftPolicy=new GiftPolicy(c.optJSONObject("gift_policy"));
+                if(!entered.equalsPolicy(giftPolicy)||(inspect.pendingGiftCount!=null&&giftPolicy.maxPending<inspect.pendingGiftCount))
+                    throw invalid("候选许可上限与实际填写或待回应邀约不一致。");
+                kind="gift_policy";ruleId="gift_policy";title=inspect.policy==null?"开启独立赠礼许可":"调整独立赠礼上限";
+                rule=null;candidate=copy(c);return;
+            }
+            giftPolicy=null;
+            if(!Arrays.asList("add","replace_unexecuted").contains(operation))throw invalid("不能用普通规则修改赠礼许可。");
             JSONObject r=c.optJSONObject("rule");if(r==null||r.optJSONObject("trigger")==null)throw invalid("规则候选缺少机制。");
             kind=r.optJSONObject("trigger").optString("kind");title=r.optString("title");ruleId=r.optString("id");
             if(!id(ruleId)||!kind.equals(draft.optString("kind"))||!inspect.kinds.contains(kind)||
@@ -403,7 +475,7 @@ final class RuleConfigProtocol {
      * candidate, source, revision and owner transfers. Registration is not execution. */
     static JSONObject confirmed(JSONObject response,Inspect inspect,Preview p,String request){
         if(p==null||!p.canCommit||!token(p.token)||!world(inspect.world)||!token(request)||
-                response==null||!inspect.world.equals(response.optString("id"))||
+                response==null||!Boolean.TRUE.equals(response.opt("rule_config_committed"))||!inspect.world.equals(response.optString("id"))||
                 integer(response.opt("revision"),1,Integer.MAX_VALUE,"回执进度")!=inspect.revision+1)
             throw invalid("规则确认回执不完整；请重新读取当前规则，勿自动重试。");
         JSONObject r=response.optJSONObject("rule_config_receipt");if(r==null)throw invalid("没有实际规则配置回执。");
@@ -432,8 +504,30 @@ final class RuleConfigProtocol {
                 integer(c.opt("delta"),-LIMIT,LIMIT,"资产变化")!=v[2])throw invalid("配置回执不匹配已确认有限转移。");
         }
         JSONObject domain=response.optJSONObject("domain");
-        if(domain==null||!"a".equals(domain.optString("owner"))||integer(domain.opt("revision"),1,Integer.MAX_VALUE,"领域记录进度")!=inspect.revision+1)
+        if(domain==null||!p.toSchema.equals(domain.optString("schema"))||!"a".equals(domain.optString("owner"))||integer(domain.opt("revision"),1,Integer.MAX_VALUE,"领域记录进度")!=inspect.revision+1)
             throw invalid("没有该世界新登记规则的实际状态。");
+        if(p.giftPolicy!=null){
+            GiftPolicy actualPolicy=new GiftPolicy(domain.optJSONObject("gift_policy"));
+            boolean fresh="enable_gifts".equals(p.operation);
+            if(!p.giftPolicy.equalsPolicy(actualPolicy)||changes.length()!=0||
+               (fresh?!r.has("previous_rule_sha256")||!r.isNull("previous_rule_sha256"):!hash(r.optString("previous_rule_sha256"))))
+                throw invalid("未能核对实际赠礼许可或无资产变更的回执。");
+            JSONObject bal=domain.optJSONObject("balances"),inv=domain.optJSONObject("inventory");
+            if(bal==null||inv==null||bal.length()+inv.length()!=inspect.assets.size())
+                throw invalid("赠礼许可不应新增或移除任何物资。");
+            for(Asset asset:inspect.assets.values()){
+                JSONObject row=("inventory".equals(asset.kind)?inv:bal).optJSONObject(asset.id.substring(asset.kind.length()+1));
+                if(row==null||!asset.label.equals(row.optString("label"))||!Objects.equals(asset.owned,nullableAmount(row.opt("amount"))))
+                    throw invalid("赠礼许可不应扣除、锁定或发放资产。");
+            }
+            if(inspect.pendingGiftCount!=null&&domain.has("pending_gift_count")&&
+                    integer(domain.opt("pending_gift_count"),0,p.giftPolicy.maxPending,"真实待回应总量")!=inspect.pendingGiftCount)
+                throw invalid("调整赠礼许可不应改变实际邀约数量。");
+            // The UI never calls invite automatically after policy changes.
+            return r;
+        }
+        if(inspect.policy!=null&&!inspect.policy.equalsPolicy(new GiftPolicy(domain.optJSONObject("gift_policy"))))
+            throw invalid("普通规则登记不能意外改变赠礼许可。");
         JSONArray actual=array(domain,"rules",2048,true);boolean found=false;
         for(int i=0;i<actual.length();i++){JSONObject x=actual.optJSONObject(i);if(x!=null&&p.ruleId.equals(x.optString("id"))&&p.kind.equals(x.optString("trigger"))){found=true;break;}}
         if(!found)throw invalid("尚未核验规则在新世界进度下已登记。");

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lumen.textworld.next.giftqatest">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+    <application android:label="TextWorld synthetic V031 gift tests" android:allowBackup="false"/>
+    <instrumentation android:name="com.lumen.textworld.V031GiftInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
+</manifest>

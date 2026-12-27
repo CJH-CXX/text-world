@@ -51,7 +51,8 @@ class MobileSpawn(unittest.TestCase):
    first=self.records(i)
    duplicate=self.q('domain_apply',id=i,revision=rev,rule='summon1',request=req,confirmed=True,evidence=None)
    self.assertFalse(duplicate['domain_committed']);self.assertEqual(duplicate['domain_receipt'],receipt);self.assertEqual(self.records(i),first)
-   with self.assertRaises(ValueError):self.q('portable_export',id=i)
+   portable_export=self.q('portable_export',id=i);self.assertTrue(portable_export['portable_replay'])
+   portable_clone=self.import_raw(portable_export['content']);self.assertEqual(self.records(portable_clone),first)
    for _ in range(3):
     current=self.q('read',id=i)
     self.q('act',id=i,revision=current['revision'],intent='等待')
@@ -66,7 +67,7 @@ class MobileSpawn(unittest.TestCase):
   self.assertFalse(inspect['can_commit']);self.assertTrue(inspect['assets'])
   draft={'author_note':'合成作者待确认设定','title':'手册兑换','kind':'exchange','fields':{'costs':[{'asset':'balances:contribution','quantity':2}],'rewards':[{'asset':'inventory:guide','quantity':1}]},'funding':[{'asset':'inventory:guide','quantity':2,'source':'owner'}]}
   preview=self.q('rule_config_preview',id=i,revision=rev,draft=draft,online=True,key='NOT A KEY')
-  self.assertTrue(preview['ready_for_confirmation'],preview);self.assertFalse(preview['can_commit']);self.assertNotIn('token',preview)
+  self.assertTrue(preview['ready_for_confirmation'],preview);self.assertTrue(preview['can_commit']);self.assertRegex(preview['token'],r'^[0-9a-f]{32}$')
   with self.assertRaises(ValueError):self.q('rule_config_confirm',id=i,revision=rev,confirmed=True)
   self.assertEqual(self.records(i),old);self.assertEqual(self.q('usage')['calls'],0)
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -43,7 +43,7 @@ def validate_reserves(seed):
 
 def validate_rule(seed,r):
     d=_d();t=r['trigger'];kind=t['kind']
-    d.need(seed['schema'] in (VERSION,'TW-domain-3') and not r['once'],'V2 triggers are explicit repeatable mechanics')
+    d.need(seed['schema'] in (VERSION,'TW-domain-3','TW-domain-4') and not r['once'],'V2 triggers are explicit repeatable mechanics')
     if kind=='exchange':
         d.need(set(t)=={'kind'},'invalid exchange trigger')
         _schematic_effects(seed,r['effects'],'exchange')
@@ -175,7 +175,11 @@ def transition(s,rows,cmd,r):
     if kind=='direct_gift':
         t=r['trigger'];a=_entity(s,t['target'])
         d.need(_number(a,t['direct_attribute'])==s['owner'],'recipient no longer confirmed direct disciple')
-        ident=d._actual_evidence(rows,{'kind':'accepted_action','action':'give','item':t['item'],'target':t['target']},cmd['evidence'],s['owner'])
+        if s['schema']=='TW-domain-4' and t['item'] in s['inventory']:
+            from domain_gifts import return_evidence
+            ident=return_evidence(s,rows,cmd['evidence'],t)
+        else:
+            ident=d._actual_evidence(rows,{'kind':'accepted_action','action':'give','item':t['item'],'target':t['target']},cmd['evidence'],s['owner'])
         d.need(ident not in s['evidence_used'],'same gift already returned')
         out,changes=_asset_changes(s,r['effects']);out['evidence_used'].append(ident)
         return _receipt(out,rows,cmd,r,changes,{'gift_return':{'actual_item':t['item'],'recipient':t['target']}})

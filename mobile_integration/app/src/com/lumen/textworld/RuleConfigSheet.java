@@ -34,7 +34,12 @@ final class RuleConfigSheet {
     private Inspect inspect;
     private DraftForm form;
     private boolean busy=false;
+    private boolean policyOnly=false;
 
+    static void openPolicy(MainActivity a){
+        if(a.busy||a.isDestroyed()||a.isFinishing()||a.view==null||!world(a.current))return;
+        RuleConfigSheet sheet=new RuleConfigSheet(a);sheet.policyOnly=true;sheet.read();
+    }
     static void open(MainActivity a){
         if(a.busy||a.isDestroyed()||a.isFinishing()||a.view==null||!world(a.current))return;
         new RuleConfigSheet(a).read();
@@ -50,7 +55,11 @@ final class RuleConfigSheet {
         a.runJob("正在核对真实规则资料…",()->PythonBridge.invoke(a.getApplicationContext(),
                 obj("op","rule_config_inspect","id",world,"revision",revision)),r->{
             if(!panel.visible()||!current())return;
-            try{inspect=new Inspect(r,world,revision);panel.close();sources();}
+            try{
+                inspect=new Inspect(r,world,revision);panel.close();
+                if(policyOnly&&inspect.kinds.contains("gift_policy")){form=new DraftForm(null,null,"gift_policy");form.open();}
+                else sources();
+            }
             catch(RuntimeException bad){showFailure(panel,bad.getMessage(),false);}
         },reason->{if(panel.visible())showFailure(panel,reason,false);});
     }
@@ -120,7 +129,8 @@ final class RuleConfigSheet {
         if(source!=null)p.note(source.description);
         if(replacement!=null)p.note("替换未曾结算的规则："+replacement.label+"。历史已使用规则不会被覆盖。");
         for(String kind:inspect.kinds){
-            String hint=kind.equals("summon")?"明确一次到达、费用及真实供给；来者自主选择。":
+            String hint=kind.equals("gift_policy")?"明确开启或调整邀请上限；不扣库存、不替独立人物接受。":
+                kind.equals("summon")?"明确一次到达、费用及真实供给；来者自主选择。":
                 kind.equals("draw")?"设置确定整数权重及有限已有奖池。":
                 kind.equals("training")?"明确独立人物、数值单位、时间与上限。":
                 kind.equals("cultivation_feedback")?"只按已完成的真实修习凭证返还。":
@@ -156,7 +166,12 @@ final class RuleConfigSheet {
             Source source=inspect.sources.get(pv.sourceId);
             if(source!=null){p.heading("原始出处");p.note(source.description);}
             else if(f.authorNote!=null)p.note("作者明确补充："+f.authorNote.value());
-            showRule(p,pv);
+            if(pv.giftPolicy!=null){
+                p.heading("赠礼许可上限");
+                p.note("同时待回应："+pv.giftPolicy.maxPending+" 份；单次赠礼："+pv.giftPolicy.maxQuantity+" 份。");
+                if(inspect.pendingGiftCount!=null)p.note("目前有 "+inspect.pendingGiftCount+" 份实际待回应邀约。");
+                p.note("此次只登记许可，库存、对方决定、赠礼和返还均不自动发生。");
+            }else showRule(p,pv);
             JSONArray funds=pv.candidate.optJSONArray("funding_transfers");
             if(funds!=null&&funds.length()>0){
                 p.heading("此次登记将转入有限储备");
@@ -170,7 +185,7 @@ final class RuleConfigSheet {
         }
         for(String note:pv.notes)p.note(note);
         if(pv.ready&&pv.canCommit){
-            p.button("确认登记规则",()->{p.close();commit(pv);});
+            p.button(pv.giftPolicy!=null?"确认赠礼许可":"确认登记规则",()->{p.close();commit(pv);});
             p.secondary("继续编辑",()->{p.close();f.reopen();});
         }else p.button("返回完善",()->{p.close();f.reopen();});
         p.secondary("关闭",p::close);p.open();
@@ -255,7 +270,7 @@ final class RuleConfigSheet {
             busy=false;if(!p.visible())return;
             try{
                 confirmed(r,inspect,pv,request);
-                p.close();a.toast("规则已登记，尚未触发。");
+                p.close();a.toast(pv.giftPolicy==null?"规则已登记，尚未触发。":"赠礼许可已登记，尚未发出任何新的邀约。");
                 a.open(world);
             }catch(RuntimeException invalid){p.dialog.setCancelable(true);showFailure(p,invalid.getMessage(),true);}
         },reason->{busy=false;if(p.visible()){p.dialog.setCancelable(true);showFailure(p,reason,true);}});
@@ -489,6 +504,20 @@ final class RuleConfigSheet {
             panel=new Panel("完善"+kindLabel(kind),source!=null?"根据原文明示字段核对":"明确作者规则与实际有限来源");
             if(source!=null)panel.note(source.description);
             if(replacement!=null)panel.warn("仅替换尚未使用的规则；已发生结算不能删除。");
+            if("gift_policy".equals(kind)){
+                title=null;
+                authorNote=new TextField(panel.body,source==null?"作者明确许可（必填）":"作者补充说明（可选）","明确本次允许的赠礼范围",240,false,false);
+                panel.note(inspect.policy==null?"尚未开启独立赠礼许可；需你明确上限，后续每份礼物另行确认。":
+                    "当前上限：同时待回应 "+inspect.policy.maxPending+" 份；单次 "+inspect.policy.maxQuantity+" 份。");
+                if(inspect.pendingGiftCount!=null)panel.note("当前实际待回应 "+inspect.pendingGiftCount+" 份；不能低于当前已锁定邀约。");
+                TextField pending=new TextField(panel.body,"同时待回应上限（1–32）","请输入明确整数",2,true,false);
+                TextField quantity=new TextField(panel.body,"单次赠礼数量上限（1–1000）","请输入明确整数",4,true,false);
+                if(inspect.policy!=null){pending.set(String.valueOf(inspect.policy.maxPending));quantity.set(String.valueOf(inspect.policy.maxQuantity));}
+                fields.put("max_pending",()->pending.number(32));fields.put("max_quantity",()->quantity.number(1000));
+                panel.note("只开启或调整授权，不扣钱、不锁定物品，不保证对方会接受。每份邀约仍是独立明确操作。");
+                panel.button("校验赠礼许可预览",()->preview(this));
+                panel.secondary("取消配置",()->{panel.close();sources();});return;
+            }
             title=new TextField(panel.body,"规则名称","你希望如何称呼这条规则",160,false,false);
             if(replacement!=null)title.set(replacement.label);
             authorNote=new TextField(panel.body,source==null?"作者明确设定（必填）":"作者补充说明（可选）","明确来源和所希望的规则，不执行自由文字",240,false,false);
@@ -533,17 +562,18 @@ final class RuleConfigSheet {
         void word(String key,String label,int limit){TextField t=new TextField(panel.body,label,"已确认的确切名称或单位",limit,false,false);fields.put(key,t::value);}
         List<Option> attrs(SelectField actor,String type,boolean direct){
             Option current=actor.choice();
-            return current==null?Collections.emptyList():inspect.attributes(current.raw.optJSONObject("attributes"),type,true,direct);
+            return current==null?Collections.emptyList():direct?inspect.relationOptions(current):inspect.attributes(current.raw.optJSONObject("attributes"),type,true,false);
         }
         void gift(){
-            choice("item","玩家实际持有的世界物品",()->inspect.held);
-            SelectField target=new SelectField(panel.body,"真实收礼人物",()->inspect.entities);fields.put("target",target::value);
+            choice("item",inspect.policy==null?"玩家实际持有的世界物品":"真实领域物资或玩家实际持有的世界物品",inspect::giftItemOptions);
+            if(inspect.policy==null)panel.note("领域物资赠礼需要先明确开启独立赠礼许可；没有已开启许可时不借同名物资编造凭证。");
+            SelectField target=new SelectField(panel.body,"真实收礼人物",inspect::actorOptions);fields.put("target",target::value);
             SelectField relation=new SelectField(panel.body,"已公开确认的直属关系",()->attrs(target,"text",true));
             target.changed=relation::clear;fields.put("direct_attribute",relation::value);
             panel.note("只有真实受赠者自主接受的赠礼凭证才会触发。不给玩家代替其他人物同意的按钮。");
         }
         void training(){
-            SelectField actor=new SelectField(panel.body,"已有独立人物",()->inspect.entities);fields.put("actor",actor::value);
+            SelectField actor=new SelectField(panel.body,"已有独立人物",inspect::actorOptions);fields.put("actor",actor::value);
             SelectField attribute=new SelectField(panel.body,"已公开数值修习属性",()->attrs(actor,"integer",false));
             SelectField unitAttribute=new SelectField(panel.body,"实际公开单位字段",()->attrs(actor,"text",false));
             actor.changed=()->{attribute.clear();unitAttribute.clear();};
@@ -552,7 +582,7 @@ final class RuleConfigSheet {
             panel.note("不能把文字境界换算成臆造数值。独立人物必须自行开始并经过真实时间，才可能结算。");
         }
         void feedback(){
-            SelectField actor=new SelectField(panel.body,"实际独立人物",()->inspect.entities);fields.put("actor",actor::value);
+            SelectField actor=new SelectField(panel.body,"实际独立人物",inspect::actorOptions);fields.put("actor",actor::value);
             SelectField training=new SelectField(panel.body,"已登记修习规则",()->{
                 ArrayList<Option> list=new ArrayList<>();for(Option o:inspect.registered)if("training".equals(o.raw.optString("kind")))list.add(o);return list;
             });fields.put("training_rule",training::value);
@@ -618,15 +648,19 @@ final class RuleConfigSheet {
             return lines(v,empty.isChecked());
         }
         JSONObject collect(){
-            JSONObject draft=obj("operation",replacement==null?"add":"replace_unexecuted","kind",kind);
-            if(replacement!=null)set(draft,"id",replacement.id);
+            boolean policy="gift_policy".equals(kind);
+            JSONObject draft=obj("operation",policy?(inspect.policy==null?"enable_gifts":"amend_gift_policy"):(replacement==null?"add":"replace_unexecuted"),"kind",kind);
+            if(replacement!=null&&!policy)set(draft,"id",replacement.id);
             if(source!=null)set(draft,"source_id",source.id);
-            String name=title.value(),note=authorNote.value();
+            String name=title==null?null:title.value(),note=authorNote.value();
             put(draft,"title",name);put(draft,"author_note",note);
             JSONObject result=new JSONObject();
             for(Map.Entry<String,Supplier<Object>> row:fields.entrySet())put(result,row.getKey(),row.getValue().get());
-            JSONArray extra=conditions.collect();if(extra.length()>0)set(result,"conditions",extra);
-            set(draft,"fields",result);set(draft,"funding",funding.collect());return draft;
+            if(!policy){
+                JSONArray extra=conditions.collect();if(extra.length()>0)set(result,"conditions",extra);
+                set(draft,"funding",funding.collect());
+            }
+            set(draft,"fields",result);return draft;
         }
         private final class Traits {
             final Map<String,TextField> fields=new LinkedHashMap<>();final CheckBox empty;

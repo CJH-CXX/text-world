@@ -66,7 +66,7 @@ runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am i
 if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.3.0.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.3.1.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 

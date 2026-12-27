@@ -10,9 +10,10 @@ import domain_ledger as ledger
 
 SCHEMA='textworld.domain-rule-candidate/1'
 KINDS={'exchange','draw','direct_gift','training','cultivation_feedback','summon'}
-SCHEMAS=('TW-domain-1','TW-domain-2','TW-domain-3')
-LABELS={'exchange':'有限物资兑换','draw':'有限虚拟积分抽取','direct_gift':'真实赠礼返还','training':'独立人物定时修习','cultivation_feedback':'真实修习结果返还','summon':'独立人物一次性到达'}
+SCHEMAS=('TW-domain-1','TW-domain-2','TW-domain-3','TW-domain-4')
+LABELS={'exchange':'有限物资兑换','draw':'有限虚拟积分抽取','direct_gift':'真实赠礼返还','training':'独立人物定时修习','cultivation_feedback':'真实修习结果返还','summon':'独立人物一次性到达','gift_policy':'开启或调整独立赠礼许可'}
 FIELDS={
+ 'gift_policy':{'max_pending':'待回应赠礼允许同时存在几份（1—32）','max_quantity':'单次赠礼数量上限（1—1000）'},
  'exchange':{'costs':'扣除什么货币、多少','rewards':'发放什么已有物资、多少'},
  'draw':{'costs':'每次抽取消耗的货币和数量','prizes':'奖品名称、明确整数权重和每项数量'},
  'direct_gift':{'item':'真实世界中实际持有的物品ID','target':'实际收礼人物ID','direct_attribute':'已经公开确认的直属关系字段','rewards':'每次实际赠礼的有限返还物资'},
@@ -32,7 +33,7 @@ def need(ok,code,path,msg):
     if not ok:raise ConfigError(code,path,msg)
 
 def _base_response():
-    return {'schema':SCHEMA,'ready_for_confirmation':False,'can_commit':False,'status':'needs_input','committed':False,'uses_model':False,'candidate':None,'missing_fields':[],'errors':[],'notes':[], 'commit_blocker':'运行中规则版本化升级事务尚未接入。候选仅预览，不能直接修改旧存档、根事件或启用规则。'}
+    return {'schema':SCHEMA,'ready_for_confirmation':False,'can_commit':False,'status':'needs_input','committed':False,'uses_model':False,'candidate':None,'missing_fields':[],'errors':[],'notes':[], 'commit_blocker':'候选尚未完整验证和确认。不能直接修改旧根或历史事件。'}
 
 def _bounded(v,depth=0):
     need(depth<=16,'invalid_input','draft','字段嵌套过深。')
@@ -110,14 +111,32 @@ def _sources(rows,assets):
         out.append({'id':ident,'source_path':path,'description':body[:4000],'source_kind':r.get('kind'),'execution_status':r.get('execution'),'kind_hints':hint,'determinate_fields':facts,'auto_enabled':False})
     return out
 
-def _public_entities(s,actual):
+def _author_relationships(s,rows,aid):
+    # The owner authored the original checkpoint. Only exact, explicit binding
+    # fields already supplied in that source may be used; never infer from a
+    # character role or expose unrelated private data.
+    p=(rows[0].get('textworld_genesis') or {}).get('portable_world',{}).get('portable',{})
+    source=next((x for x in p.get('characters',[]) if x['id']==aid),None)
+    attrs=s['entities'].get(aid,{}).get('attributes',{});out=[]
+    if isinstance(source,dict):
+        from portable_engine.portable import IDENT,_id
+        for raw,val in source.get('attributes',{}).items():
+            # A generic field equal to 'a' is not a master relationship.
+            if raw not in ('master','master_id','direct_master','teacher','teacher_id','师尊','师父','师父ID','直属师父'):continue
+            key=raw if IDENT.fullmatch(raw) else _id('attr',raw)
+            if val==s['owner'] and attrs.get(key,{}).get('type')=='text' and attrs[key]['value']==s['owner']:
+                out.append({'key':key,'label':attrs[key]['label'],'source':'author_confirmed_original_binding'})
+    return out
+
+def _public_entities(s,actual,rows):
     out=[]
     for aid,e in s['entities'].items():
         if e['kind']!='character' or aid not in actual or aid==s['owner']:continue
         attrs={k:deepcopy(v) for k,v in e['attributes'].items() if v['scope']=='public'}
         # Only already-public field labels/types/values; do not reveal any
         # actor-private field name, relationship, motives, reserves or status.
-        if attrs:out.append({'id':aid,'label':e['label'],'attributes':attrs})
+        links=_author_relationships(s,rows,aid)
+        if attrs or links:out.append({'id':aid,'label':e['label'],'attributes':attrs,'author_confirmed_relationships':links})
     return out
 
 def _group_choices(state,owner):
@@ -126,14 +145,19 @@ def _group_choices(state,owner):
 def inspect_sources(kernel,actor,expected_revision):
     try:
         state,rows,s,tip=_snapshot(kernel,actor,expected_revision);assets=_assets(s,rows)
-        source=_sources(rows,assets);place=state.get('world',{}).get('positions',{}).get(actor)
+        source=_sources(rows,assets);w=state.get('world',{});place=w.get('positions',{}).get(actor) if actor not in w.get('busy',{}) else None
+        place_label=w.get('places',{}).get(place,{}).get('label') if place is not None else None
+        from engine.narrative import RESOURCE_LABELS
+        actual_supply=state.get('civilization',{}).get('reserves',{}).get(place,{}) if place is not None else {}
+        arrival=[{'id':k,'label':RESOURCE_LABELS.get(k,k),'available':n} for k,n in actual_supply.items() if k!='tw_merit' and type(n)is int and n>0]
+        audit=[{k:deepcopy(r[k]) for k in ('revision','rule_id','operation','source_id','from_schema','to_schema','changes')} for r in s.get('config_receipts',[])[-20:]]
         item_choices=[{'id':k,'label':v.get('label') or v.get('name') or k} for k,v in state.get('world',{}).get('items',{}).items() if v.get('owner')==actor]
         kinds=[{'id':k,'label':LABELS[k],'fields':[{'field':n,'label':label} for n,label in FIELDS[k].items()]} for k in LABELS]
         existing=[{'id':r['id'],'title':r['title'],'kind':r['trigger']['kind'],'used':any(x['rule']==r['id'] for x in s['receipts'])} for r in s['rules']]
         need(kernel.db.execute('SELECT seq,hash FROM log ORDER BY seq DESC LIMIT 1').fetchone()==tip,'stale_revision','revision','世界已变化，请重新预览。')
         return {'schema':SCHEMA,'revision':expected_revision,'domain_schema':s['schema'],'sources':source,'assets':list(assets.values()),'owner_attributes':deepcopy(s['attributes']),
-                'entities':_public_entities(s,state['actors']),'current_place':place,'held_items':item_choices,'groups':_group_choices(state,actor),
-                'kinds':kinds,'registered_rules':existing,'can_commit':False,'uses_model':False,'errors':[]}
+                'entities':_public_entities(s,state['actors'],rows),'current_place':place,'current_place_label':place_label,'arrival_supply_options':arrival,'configuration_history':audit,'held_items':item_choices,'groups':_group_choices(state,actor),
+                'gift_policy':deepcopy(s.get('gift_policy')),'pending_gift_count':sum(g['status']=='pending' for g in s.get('gifts',{}).values()),'kinds':kinds,'registered_rules':existing,'can_commit':False,'uses_model':False,'errors':[]}
     except ConfigError as exc:return {'schema':SCHEMA,'can_commit':False,'sources':[],'assets':[],'errors':[exc.info],'uses_model':False}
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):return {'schema':SCHEMA,'can_commit':False,'sources':[],'assets':[],'errors':[_error('invalid_state','world','领域状态未通过实际内核验证。')],'uses_model':False}
 
@@ -210,7 +234,7 @@ def _form(draft,s,assets,source):
     elif kind=='summon':t.update({k:deepcopy(fields[k]) for k in ('profile','place','initial_inventory')})
     return r,[]
 
-def _validate_refs(r,s,state):
+def _validate_refs(r,s,state,rows):
     t=r['trigger'];k=t['kind'];owner=s['owner'];entities=s['entities'];actual=state['actors']
     if k in ('direct_gift','training','cultivation_feedback'):
         aid=t.get('target') if k=='direct_gift' else t.get('actor')
@@ -220,11 +244,13 @@ def _validate_refs(r,s,state):
             v=attrs.get(a,{}) if isinstance(a,str) else {}
             return v.get('scope')=='public' and v.get('value') is not None and (typ is None or v.get('type')==typ)
         if k in ('direct_gift','cultivation_feedback'):
-            a=t.get('direct_attribute');need(pub(a,'text') and attrs[a]['value']==owner,'relationship_unconfirmed','fields.direct_attribute','缺少已确认且公开的直属关系字段；不能凭“可能是弟子”自动返还。')
+            a=t.get('direct_attribute');source_bound=any(x['key']==a for x in _author_relationships(s,rows,aid));need((pub(a,'text') or source_bound) and attrs[a]['value']==owner,'relationship_unconfirmed','fields.direct_attribute','缺已公开或作者原档明确绑定的直属关系字段；不能凭“可能是弟子”自动返还。')
         if k=='training':
             a=t.get('attribute');u=t.get('unit_attribute');need(pub(a,'integer') and pub(u,'text') and attrs[u]['value']==t.get('unit'),'unit_unconfirmed','fields.unit','没有明确、公开且同单位的数值修习属性；文字境界不能换算成任意数字。')
         if k=='direct_gift':
-            i=t.get('item');need(isinstance(i,str) and state.get('world',{}).get('items',{}).get(i,{}).get('owner')==owner,'item_unconfirmed','fields.item','赠礼必须绑定实际世界中玩家确实拥有的物品；领域同名物资不能代替世界物品凭证。')
+            i=t.get('item');native_item=isinstance(i,str) and state.get('world',{}).get('items',{}).get(i,{}).get('owner')==owner
+            domain_item=isinstance(i,str) and s['schema']=='TW-domain-4' and i in s['inventory'] and ledger.integer(s['inventory'][i]['amount'])
+            need(native_item or domain_item,'item_unconfirmed','fields.item','请选择实际拥有的M9物品，或已启用V4赠礼且数量明确的领域物资；不能凭同名描述配置奖励。')
         if k=='cultivation_feedback':
             a,u=t.get('owner_attribute'),t.get('owner_unit_attribute');own=s['attributes']
             need(isinstance(a,str) and isinstance(u,str) and a in own and u in own and own[a]['type']=='integer' and own[a]['value'] is not None and own[u]['type']=='text' and own[u]['value']==t.get('unit'),'unit_unconfirmed','fields.unit','玩家和人物须有真实可核对的同一修习单位。')
@@ -232,7 +258,7 @@ def _validate_refs(r,s,state):
             need(owner in members and aid in members,'group_unconfirmed','fields.group','缺少实际共同组织成员关系，不能把聚合弟子数当成成员凭证。')
     if k=='summon':
         p=t.get('place');w=state.get('world',{});c=state.get('civilization',{})
-        need(isinstance(p,str) and p in w.get('places',{}) and w.get('positions',{}).get(owner)==p,'arrival_unconfirmed','fields.place','一次到达规则需要绑定玩家当前实际地点；未知/遥远地点不能被猜作入口。')
+        need(isinstance(p,str) and p in w.get('places',{}) and w.get('positions',{}).get(owner)==p and owner not in w.get('busy',{}),'arrival_unconfirmed','fields.place','一次到达规则需要绑定玩家当前实际地点；未知/遥远地点不能被猜作入口。')
         inv=t.get('initial_inventory');need(isinstance(inv,dict),'missing_inventory','fields.initial_inventory','须明确随身物资列表或空对象；不默认生成。')
         stock=c.get('reserves',{}).get(p,{})
         for material,n in inv.items():
@@ -331,17 +357,41 @@ def _shortages(r,reserves):
         for p in r['trigger']['prizes']:out.extend(missing(p['effects'],p['id']))
     return out
 
-def _preview(kernel,actor,rev,draft,result):
-    state,rows,s,tip=_snapshot(kernel,actor,rev);assets=_assets(s,rows)
+def _policy_candidate(state,rows,s,tip,actor,rev,draft,result,source):
+    from domain_gifts import validate_policy
+    op=draft.get('operation','enable_gifts' if s['schema']!='TW-domain-4' else 'amend_gift_policy')
+    need(op in ('enable_gifts','amend_gift_policy'),'invalid_operation','operation','请选择明确开启赠礼或修改现有赠礼上限。')
+    need((op=='enable_gifts' and s['schema']!='TW-domain-4') or (op=='amend_gift_policy' and s['schema']=='TW-domain-4'),'invalid_operation','operation','当前世界的赠礼版本与操作不匹配。')
+    need(not draft.get('funding') and 'definition' not in draft,'invalid_policy','funding','赠礼政策不允许预扣资产或发放奖励。')
+    f=draft.get('fields',{});need(isinstance(f,dict) and set(f)<=set(FIELDS['gift_policy']),'invalid_policy','fields','只允许作者明确填写两项赠礼上限，不支持自动决定。')
+    missing=[{'field':'fields.'+k,'label':v} for k,v in FIELDS['gift_policy'].items() if f.get(k) is None]
+    if missing:result.update(missing_fields=missing,source=source);return result
+    try:validate_policy(f)
+    except ValueError:raise ConfigError('gift_policy_limits','fields','同时待回应赠礼须1—32份，单次赠礼数须1—1000，必须是明确整数。') from None
+    pending=[g for g in s.get('gifts',{}).values() if g['status']=='pending']
+    need(len(pending)<=f['max_pending'] and all(g['quantity']<=f['max_quantity'] for g in pending),'pending_gifts','fields','新上限不能低于仍待回应的实际锁定赠礼；请先让对方独立回应，或由主人明确取消。')
+    seed={k:deepcopy(s[k]) for k in ('owner','attributes','entities','rules','inventory','balances')}
+    seed.update(schema='TW-domain-4',reserves=deepcopy(s.get('reserves',{})),gift_policy=deepcopy(f));ledger.validate_seed(seed)
+    c={'schema':SCHEMA,'operation':op,'base_schema':s['schema'],'target_schema':'TW-domain-4','base_revision':rev,'base_tip':tip[1],'state_digest':ledger.digest(s),
+       'owner':actor,'source_id':draft.get('source_id'),'source_digest':ledger.digest(source) if source else None,'rule':None,'gift_policy':deepcopy(f),'funding_transfers':[],'reserves':[],'draft_sha256':ledger.digest(draft),'requires_author_confirmation':True}
+    c['candidate_sha256']=ledger.digest(c);result.update(status='awaiting_author_confirmation',ready_for_confirmation=True,candidate=c,source=source)
+    result['notes'].append('仅开启/调整赠礼邀请许可，不生成礼物、不发放返还、不替独立角色同意；实际邀请与回应另有事务。')
+    return result
+
+def _derive(state,rows,s,tip,actor,rev,draft,result):
+    """Pure evidence-bound candidate derivation used by live preview and replay."""
+    assets=_assets(s,rows)
     need(isinstance(draft,dict),'invalid_input','draft','规则参数必须是一个结构化对象。');_bounded(draft)
     need(set(draft)<=TOP and len(ledger.canon(draft).encode())<=96*1024,'invalid_input','draft','规则包含不支持字段或超出长度限制。')
-    operation=draft.get('operation','add');need(operation in ('add','replace_unexecuted'),'invalid_operation','operation','只支持新增或替换从未执行的旧规则候选；历史结算不能改写。')
+    operation=draft.get('operation','add');need(operation in ('add','replace_unexecuted','enable_gifts','amend_gift_policy'),'invalid_operation','operation','只支持明确新增/替换未执行规则与赠礼许可；历史结算不能改写。')
     srcs=_sources(rows,assets);sid=draft.get('source_id');source=next((x for x in srcs if x['id']==sid),None) if sid is not None else None
     need(sid is None or source is not None,'unknown_source','source_id','原始规则来源已变化或不存在，请重新选取来源。')
     note=draft.get('author_note');need(note is None or ledger.txt(note,240),'invalid_source','author_note','作者补充说明须是明确、长度合理的文本。')
     definition=draft.get('definition')
     if source is None and not note and definition is None:
         result['missing_fields']=[{'field':'author_note','label':'这条规则的来源或作者明确设定'}];return result
+    if draft.get('kind')=='gift_policy':return _policy_candidate(state,rows,s,tip,actor,rev,draft,result,source)
+    need(operation in ('add','replace_unexecuted'),'invalid_operation','operation','该操作只用于赠礼许可。')
     if definition is not None:
         need(isinstance(definition,dict) and set(definition)==RULE_KEYS and isinstance(definition.get('trigger'),dict) and ledger.txt(definition['source'],512),'invalid_definition','definition','作者机器规则须含完整来源、ID、名称、触发、条件、效果及次数。')
         need('fields' not in draft and all(k not in draft or draft[k]==definition[k] for k in ('id','title')),'ambiguous_definition','definition','不能混用同一规则的两套互相冲突结构。')
@@ -370,20 +420,23 @@ def _preview(kernel,actor,rev,draft,result):
     else:
         need(old is not None,'rule_not_found','id','未找到要替换的旧规则。')
         need(r['id'] not in s['claims'] and not any(x['rule']==r['id'] for x in s['receipts']) and not any(x.get('rule')==r['id'] for x in s.get('active_training',{}).values()),'historic_rule','id','旧规则已有领取、结算或修习记录，不能通过替换抹掉历史证据。需未来正式版本化规则机制。')
-    _validate_refs(r,s,state)
+    _validate_refs(r,s,state,rows)
     _validate_conditions(r,s,assets)
     accounts,reserves,funding=_funding(draft.get('funding',[]),s,assets)
     _check_effects(r,assets,reserves)
+    rule_assets={e['key'] for b in _all_effects(r) for e in b if e['target']=='reserves'}
     target=SCHEMAS[max(SCHEMAS.index(s['schema']),2 if kind=='summon' else 1)]
     # A pure *hypothetical* snapshot projects the exact finite transfer and
     # rule candidate for existing validator. It is not persisted or returned
     # (which could otherwise reveal hidden entity fields).
     seed={k:deepcopy(s[k]) for k in ('owner','attributes','entities','rules')}
     seed.update(schema=target,reserves=reserves,**accounts)
+    if target=='TW-domain-4':seed['gift_policy']=deepcopy(s['gift_policy'])
     seed['rules']=[x for x in seed['rules'] if old is None or x['id']!=old['id']]+[r]
     try:ledger.validate_seed(seed)
     except ledger.DomainError as exc:raise ConfigError('dsl_validation','definition',_dsl_message(exc)) from None
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):raise ConfigError('dsl_validation','definition','规则结构未通过实际领域DSL验证。') from None
+    need(all(x['asset'] in rule_assets for x in funding),'unrelated_funding','funding','储备只可用于当前候选规则明确关联的资产。')
     # Provide exact deficits rather than quietly invent a finite prize pool.
     shortages=_shortages(r,reserves)
     if shortages:
@@ -399,8 +452,20 @@ def _preview(kernel,actor,rev,draft,result):
     c={'schema':SCHEMA,'operation':operation,'base_schema':s['schema'],'target_schema':target,'base_revision':rev,'base_tip':tip[1],'state_digest':ledger.digest(s),
        'owner':actor,'source_id':sid,'source_digest':ledger.digest(source) if source else None,'rule':r,'funding_transfers':funding,'reserves':reserve_projection,'draft_sha256':ledger.digest(draft),'requires_author_confirmation':True}
     c['candidate_sha256']=ledger.digest(c)
-    need(kernel.db.execute('SELECT seq,hash FROM log ORDER BY seq DESC LIMIT 1').fetchone()==tip,'stale_revision','revision','世界已变化，此候选已过期，请重新预览。')
     result.update(status='awaiting_author_confirmation',ready_for_confirmation=True,candidate=c,source=source)
+    return result
+
+def _preview(kernel,actor,rev,draft,result):
+    state,rows,s,tip=_snapshot(kernel,actor,rev)
+    result=_derive(state,rows,s,tip,actor,rev,draft,result)
+    need(kernel.db.execute('SELECT seq,hash FROM log ORDER BY seq DESC LIMIT 1').fetchone()==tip,'stale_revision','revision','世界已变化，此候选已过期，请重新预览。')
+    if result['ready_for_confirmation']:
+        # Only the portable-root event writer is enabled in this experiment.
+        # Eligibility for confirmation is not a successful commit.
+        m=rows[0].get('textworld_genesis',{})
+        if isinstance(m.get('portable_world'),dict) and 'model_initialization' not in m:
+            result.update(can_commit=True,commit_blocker=None)
+        else:result['commit_blocker']='该根类型尚未具备原生备份重演兼容的配置写入。'
     return result
 
 def preview_rule(kernel,actor,expected_revision,draft):

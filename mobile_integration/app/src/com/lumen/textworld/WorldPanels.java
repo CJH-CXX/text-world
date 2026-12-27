@@ -123,7 +123,7 @@ final class WorldPanels {
         JSONObject d=a.view.optJSONObject("domain");
         if(d==null){if(system)a.caption("原档系统存在，但当前领域账本尚未验证，不能结算。");return system;}
         if(!"a".equals(d.optString("owner"))||d.optLong("revision")!=a.view.optLong("revision")||
-                !("TW-domain-1".equals(d.optString("schema"))||"TW-domain-2".equals(d.optString("schema"))||"TW-domain-3".equals(d.optString("schema")))){
+                !("TW-domain-1".equals(d.optString("schema"))||"TW-domain-2".equals(d.optString("schema"))||"TW-domain-3".equals(d.optString("schema"))||"TW-domain-4".equals(d.optString("schema")))){
             a.caption("领域账本与当前角色或版本不一致，未显示。");return true;
         }
         java.util.LinkedHashSet<String> currencies=new java.util.LinkedHashSet<>();
@@ -140,7 +140,9 @@ final class WorldPanels {
         JSONArray rules=d.optJSONArray("rules");
         if(system||!a.view.optBoolean("portable_system_enabled")){
             a.section("可结算规则");
-            a.add("核对领域规则（当前仅预览）",()->RuleConfigSheet.open(a));
+            a.add("核对与配置领域规则",()->RuleConfigSheet.open(a));
+            a.add("TW-domain-4".equals(d.optString("schema"))?"赠礼邀约":"开启独立赠礼许可",
+                    ()->GiftFlow.open(a,result->apply(result,system?"system":"panel")));
             if(rules==null||rules.length()==0)a.caption("尚未配置可结算规则。原档描述已保存，不会虚构商城、奖励、招募或突破。");
             else for(int i=0;i<rules.length();i++){
                 JSONObject rule=rules.optJSONObject(i);if(rule!=null)domainRule(rule,system);
@@ -207,7 +209,8 @@ final class WorldPanels {
             Object evidence=value.opt("evidence");if(evidence!=JSONObject.NULL&&!(evidence instanceof JSONObject))continue;
             JSONObject pointer=evidence instanceof JSONObject?(JSONObject)evidence:null;
             String detail=domainChanges(value.optJSONArray("changes"));
-            String label=pointer==null?"领取已登记规则":"按已结算记录 "+pointer.optInt("seq")+" 领取";
+            String label=pointer==null?"领取已登记规则":
+                "direct_gift".equals(trigger)&&GiftProtocol.offerId(pointer.optString("id"))?"凭对方实际接受记录核对返还":"凭已确认记录领取";
             final Object exact=evidence;
             a.margin(block,a.btn(label+" · "+detail,()->domainConfirm(rule,exact,system,"确认结算","",detail)),4,2);
         }
@@ -217,12 +220,20 @@ final class WorldPanels {
         java.util.ArrayList<String> lines=new java.util.ArrayList<>();
         lines.add(rule.optString("title"));if(!costs.isEmpty())lines.add("实际消耗："+costs);
         if(!rewards.isEmpty())lines.add("按已登记规则："+rewards);
-        if(evidence instanceof JSONObject)lines.add("证据：已结算记录 "+((JSONObject)evidence).optInt("seq"));
+        final boolean giftReturn="direct_gift".equals(rule.optString("trigger"))&&evidence instanceof JSONObject&&GiftProtocol.offerId(((JSONObject)evidence).optString("id"));
+        if(evidence instanceof JSONObject)lines.add(giftReturn?"证据：已核验对方的实际接受记录":"证据：已确认世界记录");
         if("draw".equals(rule.optString("trigger")))lines.add("真实有限库存抽取，不保证指定奖品。");
         ReadingActionSheet.confirm(a,verb,lines,"确认后写入真实领域账本；条件或库存变化时不会强行结算。",verb,()->{
             if(a.busy||a.view==null||!world.equals(a.current)||rev!=a.view.optInt("revision")){a.toast("世界已变化，请重新核对规则。");return;}
-            JSONObject q=obj("op","domain_apply","id",world,"revision",rev,"rule",rule.optString("id"),"request",UUID.randomUUID().toString(),"confirmed",true,"evidence",evidence==null?JSONObject.NULL:evidence);
-            a.req(q,result->{apply(result,system?"system":"panel");a.toast(result.optString("outcome","已按真实领域规则结算"));});
+            final String request=UUID.randomUUID().toString();
+            final JSONObject before=a.view;
+            JSONObject q=obj("op","domain_apply","id",world,"revision",rev,"rule",rule.optString("id"),"request",request,"confirmed",true,"evidence",evidence==null?JSONObject.NULL:evidence);
+            a.req(q,result->{
+                if(giftReturn)try{GiftProtocol.confirmedReturn(before,result,rule,(JSONObject)evidence,request);}
+                catch(RuntimeException uncertain){a.toast("返还尚未获得可核对的完整凭证；请刷新世界，勿自动重试。");a.open(world);return;}
+                apply(result,system?"system":"panel");
+                a.toast(giftReturn?"真实赠礼返还已结算。":result.optString("outcome","已按真实领域规则结算"));
+            });
         });
     }
     private String name(String code) {

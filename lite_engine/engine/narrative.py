@@ -3,7 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
 from presentation_units import currency_for_metadata
-IMPORTANT={'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
+IMPORTANT={'domain_gift':8,'domain_gift_response':9,'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
 RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
 # Static labels for the versioned shop, copied from the confirmed catalogue.
 # No runtime dependency on genesis_system and no change to legacy labels.
@@ -123,6 +123,7 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     i+=1;_fact(out,seq,i,t,'observation',a,f'{_name(root,a,viewer)}收到一条尚未证实的信息：',7,str(p.get('text','')))
                 for r in row.get('results',[]):
                     a=r.get('actor');x=r.get('action') or {};status=r.get('status');k=x.get('kind')
+                    if k=='domain_gift_response':continue  # Separate verified private receipt below.
                     visible=(viewer is None or viewer==a or (status=='accepted' and ((k=='say' and viewer in x.get('targets',[])) or (k in ('civ_teach','civ_socialize') and x.get('target')==viewer))))
                     if not visible:continue
                     if viewer is not None and viewer!=a and a in root['_spawn_names'] and status=='accepted':
@@ -130,6 +131,12 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     sentence,quote,weight=_action_sentence(root,x,_name(root,a,viewer),status,viewer)
                     if sentence is not None:
                         i+=1;_fact(out,seq,i,t,k or 'action',a,sentence,weight,quote)
+                for g in row.get('domain_gift_receipts',[]):
+                    if viewer not in (g['sender'],g['target']):continue
+                    item=f"{_short(g['label'])} ×{g['quantity']}"
+                    if g['status']=='accepted':sentence=('对方已自主接受赠礼，锁定物品实际转交：' if viewer==g['sender'] else '我已自主接受并实际取得赠礼：')+item+'。'
+                    else:sentence=('对方已自主拒绝赠礼，锁定库存已恢复：' if viewer==g['sender'] else '我已自主拒绝赠礼，没有取得：')+item+'。'
+                    i+=1;_fact(out,seq,i,t,'domain_gift_response',viewer,sentence,9)
                 w=row.get('world') or {};old=prev_world or {}
                 for a,oldbusy in (old.get('busy') or {}).items():
                     if viewer is not None and a!=viewer:continue
@@ -158,6 +165,13 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='domain_gift' and seq>after:
+            g=row.get('receipt') or {}
+            if viewer in (g.get('sender'),g.get('target')) and viewer is not None:
+                item=f"{_short(g['label'])} ×{g['quantity']}"
+                if g['status']=='pending':sentence=('已实际提出赠礼，物品暂锁待对方自主决定：' if viewer==g['sender'] else '收到一份实际的赠礼邀请，尚未决定是否接受：')+item+'。尚未完成交付。'
+                else:sentence=('我已取消待回应赠礼，物品恢复：' if viewer==g['sender'] else '对方取消了待回应赠礼：')+item+'。没有完成交付。'
+                i+=1;_fact(out,seq,i,t,'domain_gift',viewer,sentence,8)
         elif kind=='actor_spawn':
             x=row.get('spawn') or {};a=x.get('id');owner=x.get('owner');profile=x.get('profile') or {}
             # Dynamic names become known only to the actual authorized
@@ -177,6 +191,15 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                                 costs.append(f'{prop["label"]}：{change.get("before")} → {change.get("after")}')
                         if costs:
                             i+=1;_fact(out,seq,i,t,'domain_receipt',owner,'本次实际召唤已结算费用：'+'；'.join(costs)+'。',8)
+        elif kind=='domain_rule_config' and seq>after:
+            # An owner-confirmed configuration is an out-of-world setting,
+            # not a reward, gift, arrival or NPC decision. Do not inspect or
+            # pass the author draft/candidate/private future actor profile.
+            r=row.get('receipt') or {};owner=r.get('actor');operation=r.get('operation')
+            if viewer is not None and viewer==owner and r.get('revision')==seq and operation in ('add','replace_unexecuted','enable_gifts','amend_gift_policy'):
+                verb={'add':'新增','replace_unexecuted':'替换尚未执行的','enable_gifts':'开启赠礼许可并设置','amend_gift_policy':'调整赠礼许可对应的'}[operation]
+                i+=1;_fact(out,seq,i,t,'domain_rule_configured',viewer,f'你已确认{verb}一条领域规则；有限储备按实际设置更新，规则尚未触发，也未领取奖励。',8)
+                out[-1]['config_operation']=operation
         elif kind=='domain_tx' and seq>after:
             from domain_ledger import seed_at
             seed=seed_at(root);r=row.get('receipt') or {}
