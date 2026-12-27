@@ -37,7 +37,7 @@ class BridgeTests(unittest.TestCase):
    if text.strip():rows.append(dict(refs=[f['id']],text=text))
   self.assertTrue(rows);return rows
  def provider(self,i,p,n,on_delta=None,cancel=None):
-  self.assertTrue(i.startswith('你是小说的叙述编辑'));self.assertIn('facts',p);self.assertIn('current_ref_ids',p);self.assertNotIn(KEY,str(p));self.assertTrue(callable(on_delta))
+  self.assertTrue(i.startswith('你是小说叙述编辑，不是人物代理或世界导演。'));self.assertIn('facts',p);self.assertIn('current_ref_ids',p);self.assertNotIn(KEY,str(p));self.assertTrue(callable(on_delta))
   rows=self.body(p);wire=json.dumps({'paragraphs':rows},ensure_ascii=False)
   for k in range(0,len(wire),11):on_delta(wire[k:k+11])
   return {'content':wire,'finish_reason':'stop'},USAGE

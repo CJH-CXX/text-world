@@ -86,6 +86,11 @@ PYTHONPATH="assets:..:../lite_engine" python -B tests/make_v4_fixtures.py .. "$D
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/GiftProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.GiftProtocolTest "$DECODER/v031-gift.json"
 python -B tests/verify_v031_gift_device_assets.py "$ROOT/.."
+PYTHONPATH="assets:..:../lite_engine" python -B tests/make_goal_fixtures.py .. "$DECODER/v032-goal.json"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/PracticeGoalProtocolTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.PracticeGoalProtocolTest "$DECODER/v032-goal.json"
+python -B tests/test_practice_goal_ui_contract.py
+
 PYTHONPATH="assets:..:../lite_engine" python -B tests/v030_reader_review/make_runtime_receipts.py .. "$DECODER/v030-read.json"
 mkdir -p "$DECODER/reader-contract"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR" -d "$DECODER/reader-contract" tests/v030_reader_review/stub/MainActivity.java app/src/com/lumen/textworld/RewriteTarget.java app/src/com/lumen/textworld/WritingProfile.java app/src/com/lumen/textworld/RewriteReceipt.java tests/v030_reader_review/ReaderContractsTest.java
@@ -118,14 +123,14 @@ timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
 # Start on real old package and replace it only inside disposable emulator.
-if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.3.1.apk;then
- echo 'Actual historical V027 to V031 upgrade failed; no device success may be claimed.'
+if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.3.2.apk;then
+ echo 'Actual historical V027 to V032 upgrade failed; no device success may be claimed.'
  exit 1
 fi
 # Separate fresh QA install for remaining independent core/URI groups.
 "$ADB" shell am force-stop com.lumen.textworld.next
 "$ADB" shell pm clear com.lumen.textworld.next | grep -q Success
-"$ADB" install -r dist/TextWorld_M9_0.3.1.apk
+"$ADB" install -r dist/TextWorld_M9_0.3.2.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0
@@ -160,9 +165,7 @@ else QA_RESULT=1;fi
 if reset_qa;then
  if ! python -B tests/v029_portable_device_flow.py;then echo 'Android external portable/domain device group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
-# The actual companion and both real system Downloads ACTION_CLICK paths
-# (plus SEND/VIEW) ran in ci_device with exact source/permission/commit assertions.
-# The earlier duplicate provider-root-only locator did not exercise these;
-# its experimental duplicate groups are no longer used as acceptance tests.
+# Mandatory ci_device verifies actual companion and both exact Downloads file
+# grants plus SEND/VIEW; obsolete duplicate root-only probes are not acceptance.
 echo 'Real grant/Downloads/Send and View controls executed in mandatory instrumentation group.'
 exit "$QA_RESULT"

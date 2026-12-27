@@ -14,7 +14,7 @@ import world_shelf as shelf
 import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
 from save_publish import seal_sqlite,publish_new,recover,is_publish_pending
-PENDING={}; INTENTS={}; PLANS={}; RULE_CONFIG_PLANS={}; PLAYER='device-reader'
+PENDING={}; INTENTS={}; PLANS={}; RULE_CONFIG_PLANS={}; PRACTICE_GOALS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):return shelf.active_path(root,id)
@@ -239,6 +239,13 @@ def read(w,id,root,client=None,events=None):
   elif kind=='civ_work':
    wage=civ['jobs'].get(action['job'],{}).get('wage')
    if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)+' '+coin
+ # Read-only player-visible real practice choices; no synthetic realm,
+ # charge, or model action. An already-paid course can be resumed as a goal.
+ from auto_advance import practice_preview
+ pg=[];pp=w.view('a')
+ for topic in sorted(civ.get('practice_courses',{})):
+  try:pg.append(practice_preview(pp,topic))
+  except ValueError:pass
  total=revision(w.kernel);is_batch=record(w.kernel,total)['kind']=='batch'
  imported=portable_scope(w)
  seq=total if is_batch else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
@@ -291,7 +298,7 @@ def read(w,id,root,client=None,events=None):
  if continuity:
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -341,6 +348,8 @@ def _handle(q,events=None):
    for token,row in list(PLANS.items()):
     if row['world']==q['id']:PLANS.pop(token,None)
    purge_config_tokens(root,q['id'])
+   for tok,row in list(PRACTICE_GOALS.items()):
+    if row['root']==str(root.resolve()) and row['world']==q['id']:PRACTICE_GOALS.pop(tok,None)
   return result
  if op=='portable_preview':
   from portable_runtime import preview
@@ -440,7 +449,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift') or not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','practice_goal_preview') or not q.get('online',False)
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
  client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
@@ -559,6 +568,19 @@ def _handle(q,events=None):
    with closing(Studio(root/'reader.db')) as st:
     r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events,card_catalogue=card_catalogue(w) if target==current else None)
    view=read(w,id,root);return {**view,'target_revision':target,'target_source':episodes.source(w.kernel,target),'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
+  if op=='practice_goal_preview':
+   from auto_advance import practice_preview
+   rev=q.get('revision');require(type(rev)is int and rev==revision(w.kernel),'世界已变化，请刷新后再选择')
+   packet=w.view('a');course=(packet.get('civilization',{}).get('practice_session') or {}).get('topic')
+   topic=q.get('topic',course);require(isinstance(topic,str),'请先选择实际可修习的功法或技能')
+   result=practice_preview(packet,topic)
+   now=time.monotonic();path=str(root.resolve())
+   for tok,row in list(PRACTICE_GOALS.items()):
+    if row['expires']<=now or (row['root']==path and row['world']==id):PRACTICE_GOALS.pop(tok,None)
+   while len(PRACTICE_GOALS)>=32:PRACTICE_GOALS.pop(next(iter(PRACTICE_GOALS)))
+   token=uuid.uuid4().hex
+   PRACTICE_GOALS[token]={'root':path,'world':id,'revision':rev,'expires':now+600,'goal':result}
+   return {'id':id,'revision':rev,'token':token,'goal':result,'limits':{'max_batches':12,'max_minutes':720,'max_model_batches':4},'requires_confirmation':True}
   if op=='scene_plan_preview':
    from scene_choices import validate_scene_plan
    rev=q.get('revision')
@@ -574,8 +596,16 @@ def _handle(q,events=None):
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
    rev=q['revision'];require(type(rev) is int and rev==revision(w.kernel),'世界已变化，请刷新后再行动')
-   aa,people=offer_actions(w);selected_choice=None;intent_ref=None
-   if 'proposal_token' in q:
+   aa,people=offer_actions(w);selected_choice=None;intent_ref=None;goal_plan=None
+   if 'practice_goal_token' in q:
+    from auto_advance import practice_preview
+    token=q['practice_goal_token'];require(isinstance(token,str) and q.get('confirmed') is True,'请确认已预览的阶段目标及材料上限')
+    require(not any(k in q for k in ('proposal_token','scene_choice_id','choice_id','choice','intent','say','target','plan_token')) and q.get('repeat',1)==1,'阶段目标不能混合其他行动或重复次数')
+    goal_plan=PRACTICE_GOALS.get(token)
+    require(goal_plan and goal_plan['root']==str(root.resolve()) and goal_plan['world']==id and goal_plan['revision']==rev and goal_plan['expires']>time.monotonic(),'阶段预览已失效，请重新确认')
+    actual=practice_preview(w.view('a'),goal_plan['goal']['topic']);require(actual==goal_plan['goal'],'阶段条件已变化，请重新确认')
+    a=actual['action']
+   elif 'proposal_token' in q:
     from intent import validate_selected
     ref=q['proposal_token'];selected=INTENTS.get(ref)
     require(selected and selected[0]==id,'候选已失效或属于另一个存档')
@@ -631,6 +661,7 @@ def _handle(q,events=None):
     PLANS.pop(plan_token,None)
    if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
    if intent_ref is not None:INTENTS.pop(intent_ref,None)
+   if goal_plan is not None:PRACTICE_GOALS.pop(q['practice_goal_token'],None)
    events.phase('settling')
    from auto_advance import advance
    def on_commit(report):
@@ -639,7 +670,7 @@ def _handle(q,events=None):
     _log_submission(root,id,committed,q.get('display_words'))
     episodes.mark_span(root,id,w.kernel,rev,committed)
     events.phase('committed',revision=committed,worldtime=report['time'],world=id)
-   r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit)
+   r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit,until_stage=goal_plan is not None)
    committed=revision(w.kernel);require(committed==r['through'],'连续推进的账本游标不一致')
    if committed==rev:
     if r['stop_reason']=='cancelled':raise ResponseUsageError({},'provider_cancelled')

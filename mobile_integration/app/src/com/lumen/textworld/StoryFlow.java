@@ -54,6 +54,7 @@ final class StoryFlow {
         }
     }
     boolean chatPending(){return (actionPending!=null&&actionPending.active)||(advicePending!=null&&advicePending.active)||(rewritePending!=null&&rewritePending.active);}
+    boolean practicePending(){return actionPending!=null&&actionPending.active&&actionPending.args.has("practice_goal_token");}
     String pendingStatus(){
         Pending p=advicePending!=null&&advicePending.active?advicePending:actionPending!=null&&actionPending.active?actionPending:rewritePending;
         return p==null?"正在读取…":p.stopped()?"已请求停止 · 等待安全结算…":p.phase;
@@ -66,8 +67,8 @@ final class StoryFlow {
         String type=e.optString("type");
         if("phase".equals(type)){
             switch(e.optString("stage")){
-                case "settling":p.phase="正在结算真实行动…";break;
-                case "committed":p.committedRevision=e.optInt("revision");p.phase="行动已结算 · 正在准备正文…";break;
+                case "settling":p.phase=p.args.has("practice_goal_token")?"阶段修习 · 正在核对真实条件…":"正在结算真实行动…";break;
+                case "committed":p.committedRevision=e.optInt("revision");p.phase=p.args.has("practice_goal_token")?"阶段修习 · 已核对一段真实进度…":"行动已结算 · 正在准备正文…";break;
                 case "advisor":p.phase="世界意识 · 正在请求模型…";break;
                 default:break;
             }
@@ -204,12 +205,12 @@ final class StoryFlow {
         return "保留事实正文 · "+a.literaryReason(reason);
     }
     private JSONObject turn(JSONObject r,String player){
-        String detail=edition(r),decision=r.optString("decision_notice");
+        String detail=edition(r),decision=r.optString("decision_notice"),stage=PracticeGoalProtocol.recoveredNotice(r);
         if(!decision.isEmpty())detail+=(detail.isEmpty()?"":"\n")+decision;
         return obj("revision",r.optInt("revision"),"chapter_through",ReadingPolicy.chapterThrough(r),
                 "chapter_card_refs",r.optJSONArray("chapter_card_refs"),"worldtime",r.optInt("worldtime"),
                 "player",player,"text",visibleText(r),"editorial",detail,"display_cards",r.optJSONObject("display_cards"),"outcome",
-                (!r.optString("plan_result").isEmpty()?r.optString("plan_result")+" · "+r.optString("outcome"):
+                (!stage.isEmpty()?stage:!r.optString("plan_result").isEmpty()?r.optString("plan_result")+" · "+r.optString("outcome"):
                  "已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome")));
     }
     // Runs on the serialized worker before switching the visible world.
@@ -395,8 +396,12 @@ final class StoryFlow {
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
             pendingBubble(waiting,actionPending,true);
             if(!actionPending.active){
-                a.margin(waiting,smallLink(a.useApi?"核对后重试（可能再次计费）":"核对后重试",a.ACCENT,()->checkAction(true)),2,1);
-                a.margin(waiting,smallLink("刷新世界，不重试",a.MUTED,()->checkAction(false)),1,6);
+                if(actionPending.args.has("practice_goal_token"))
+                    a.margin(waiting,smallLink("刷新世界，重新预览阶段",a.ACCENT,()->checkAction(false)),2,6);
+                else{
+                    a.margin(waiting,smallLink(a.useApi?"核对后重试（可能再次计费）":"核对后重试",a.ACCENT,()->checkAction(true)),2,1);
+                    a.margin(waiting,smallLink("刷新世界，不重试",a.MUTED,()->checkAction(false)),1,6);
+                }
             }
         }
         if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
@@ -510,7 +515,7 @@ claimSystem(id,item,rev);
         passage(entry,t.optString("text"));
         String outcome=t.optString("outcome"),editorial=t.optString("editorial");
         String notice=ReadingPolicy.failureNotice(outcome,editorial);
-        if(!notice.isEmpty())a.margin(entry,a.text(notice,12,a.WARNING),2,8);
+        if(!notice.isEmpty())a.margin(entry,a.text(notice,12,notice.startsWith(PracticeGoalProtocol.NOTICE_PREFIX)?a.MUTED:a.WARNING),2,8);
         if(detailsVisible){
             a.margin(entry,a.text(a.clockTime(t.optInt("worldtime")),12,a.MUTED),2,2);
             if(!editorial.isEmpty()&&!editorial.equals(notice))a.margin(entry,a.text(editorial,12,a.MUTED),0,4);
@@ -543,6 +548,7 @@ claimSystem(id,item,rev);
         }),-2,-2);
         a.margin(actions,tools,2,1);
         ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
+        PracticeGoalFlow.render(a,actions,this::practiceAllowed,this::startPracticeGoal);
         if(items.length()==0)return;
         if(!showChoices&&selected.isEmpty()){
             a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
@@ -721,8 +727,23 @@ claimSystem(id,item,rev);
         }
         a.toast("场景已变化，剩余行动已停止。已完成的回合仍保留。");
     }
-    private void submit(JSONObject args,String words,boolean typed,Plan plan) {
-        if(a.busy||a.view==null)return;
+    private boolean practiceAllowed(){
+        if(a.busy||a.view==null||!"reader".equals(a.page)||!world.equals(a.current)||actionPending!=null||rewritePending!=null)return false;
+        if(multiMode||!selected.isEmpty()){a.toast("阶段目标是独立行动，请先退出多选或清空行动计划。");return false;}
+        String unsent=input!=null&&"reader".equals(inputChannel)?input.getText().toString():draft;
+        if(unsent!=null&&!unsent.trim().isEmpty()){a.toast("请先处理输入框尚未发送的行动。");return false;}
+        return true;
+    }
+    private void startPracticeGoal(PracticeGoalProtocol.Preview goal){
+        if(!practiceAllowed()||goal==null||!goal.matches(a.view,world))return;
+        try{submit(goal.authorize(a.view,world),(goal.goal.paid?"继续已付修习：":"修习至阶段：")+goal.goal.label+"（"+goal.goal.target+"）",false,null,goal);}
+        catch(RuntimeException invalid){a.toast("阶段条件已变化，请重新预览。");}
+    }
+    private void submit(JSONObject args,String words,boolean typed,Plan plan){submit(args,words,typed,plan,null);}
+    private void submit(JSONObject args,String words,boolean typed,Plan plan,PracticeGoalProtocol.Preview goal) {
+        if(a.busy||a.view==null||args.has("practice_goal_token")!=(goal!=null))return;
+        if(goal!=null&&(typed||plan!=null||args.length()!=2||!Boolean.TRUE.equals(args.opt("confirmed"))
+            ||goal.revision!=a.view.optInt("revision")||!world.equals(goal.world)))return;
         final int revision=a.view.optInt("revision");String startingPlace=a.panels.location();
         final String bubble=plan==null?words:plan.submitted==0?plan.display:"";
         final int ordinal=plan==null?1:++plan.submitted;
@@ -742,6 +763,7 @@ claimSystem(id,item,rev);
             JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,pending.session);
             if(!save.equals(r.optString("id")))throw new IllegalStateException("响应世界与请求不一致，请核对已结算进度。");
             if(r.getInt("revision")<=revision)throw new IllegalStateException("本次未推进，请核对世界状态。");
+            if(goal!=null)goal.verifyResponse(r);
             if(plan!=null&&plan.total>1){
                 r.put("plan_result","行动 "+ordinal+"/"+plan.total+" · "+words+(pending.stopped()?" · 已停止后续生成":""));
             }
@@ -766,6 +788,9 @@ claimSystem(id,item,rev);
         a.runJob("核对真实存档版本…",()->PythonBridge.invoke(a.getApplicationContext(),obj("op","read","id",world)),r->{
             if(r.optInt("revision")!=p.revision){
                 actionPending=null;a.open(world);a.toast("存档已经变化，未重复执行这次行动。");return;
+            }
+            if(p.args.has("practice_goal_token")){
+                actionPending=null;a.view=r;jumpReader=true;redrawGame();a.toast("旧阶段授权不再发送。请按当前已付进度重新预览。");return;
             }
             if(!retry){actionPending=null;a.view=r;jumpReader=true;redrawGame();return;}
             if(p.args.has("proposal_token")){actionPending=null;draft=p.words;jumpReader=true;redrawGame();a.toast("候选已失效，请重新解析后确认。");return;}

@@ -1,0 +1,2 @@
+Same original alternate author Markdown text and same verified synthetic source
+{"v031_candidates": 1, "v031_accepted": 0, "v031_reasons": ["unrecorded_direct_speech"], "v032_candidates": 5, "v032_accepted": 5, "v032_reasons": []}

@@ -6,7 +6,7 @@ These are provisional editorial text, not new world facts. No database writes
 or artificial typing, and no callbacks for individual tokens.
 """
 import json,re,time
-from .presentation import MAX_RAW,normalize_response,screen_paragraphs,PresentationError
+from .presentation import MAX_RAW,normalize_response,screen_paragraphs,PresentationError,plain_completed_chunks
 
 SCHEMA='tw.ane.stream/1'
 # Transport sends only assistant content; reject explicit reasoning blocks here
@@ -64,10 +64,11 @@ def complete_rows(raw):
     # Ambiguous JSON-like prefix, arbitrary wrappers or explicit reasoning only
     # cannot be a plaintext paragraph even if they contain blank lines.
     if t.startswith(('{','"','```','<')) or (t.startswith('[') and not REF_LINE.match(t)):return [],'pending'
-    ends=list(BREAK.finditer(t))
-    if not ends:return [],'pending'
-    # Once a paragraph ends at a blank line, later content cannot change it.
-    return [p for p in BREAK.split(t[:ends[-1].end()]) if p.strip()][:40],'plaintext_prefix'
+    # Explicit paragraph-terminal citation + newline is also a firm
+    # boundary; do not delay the whole scene for a missing Markdown blank.
+    complete,_tail=plain_completed_chunks(t)
+    if not complete:return [],'pending'
+    return complete[:40],'plaintext_prefix'
 
 class NarrativeStream:
     def __init__(self,emit,source,current,target,notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False):

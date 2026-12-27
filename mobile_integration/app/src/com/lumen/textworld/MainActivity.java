@@ -209,9 +209,11 @@ public final class MainActivity extends Activity {
         streamControls.setVisibility(View.VISIBLE);
         PythonBridge.StreamSession session=activeStream;
         LinearLayout bar=row();pad(bar,12,2);
-        TextView hint=text(session.cancelled()?"正在停止；已结算行动不撤回":"可停止后续生成，已提交行动保留",12,MUTED);flex(bar,hint);
-        Button stop=btn(session.cancelled()?"等待安全结束":"停止生成",()->{});
-        stop.setEnabled(!session.cancelled());stop.setContentDescription("停止生成");
+        boolean practicing=story!=null&&story.practicePending();
+        TextView hint=text(session.cancelled()?"正在停止；已结算行动不撤回":
+            practicing?"可停止后续修习，已结算部分保留":"可停止后续生成，已提交行动保留",12,MUTED);flex(bar,hint);
+        Button stop=btn(session.cancelled()?"等待安全结束":practicing?"停止修习":"停止生成",()->{});
+        stop.setEnabled(!session.cancelled());stop.setContentDescription(practicing?"停止修习":"停止生成");
         // Do not use the normal busy-gated click helper. This flag can be
         // changed immediately while native Python is receiving network data.
         stop.setOnClickListener(v->{if(activeStream==session){session.cancel();streamPhase("正在停止");refreshStreamControls();}});

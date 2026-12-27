@@ -114,7 +114,12 @@ class V028Test(unittest.TestCase):
       self.assertIn('b',k.state()['civilization']['groups']['opening_sect']['members'])
       refs=chapter_card_refs(self.catalogue(w),k,'a',before,through)
       self.assertTrue(any(c['kind']=='organization' and c['ref'] in refs for c in self.catalogue(w)['cards']))
-     self.assertTrue(rr['length_warning'],'sparse fixture must not fake target length')
+     # V032 recognizes a genuinely short ordinary follow-up as a
+     # transition rather than demanding a 400-word narrative artificially.
+     if rr['scene_weight']=='过渡':
+      self.assertEqual(rr['target_chars'],[100,260])
+      self.assertEqual(bool(rr['length_warning']),rr['length_chars']<100)
+     else:self.assertTrue(rr['length_warning'],'sparse fixture must not fake target length')
      print('v028-native',mode,index+1,'chars',rr['length_chars'],'target',rr['target_chars'],'batch_count',rr['interval']['batch_count'],'merged',rr['interval']['compressed_routine_count'],'projection_alias',rr['interval']['projection_alias_count'],'facts_unchanged=True')
  def test_no_fabricated_player_affection_or_inner_in_live_stream(self):
   w=self.make('urban','guard');k=w.kernel;before,through=self.settle(w,[MODES['urban'][-1][0][1]])
