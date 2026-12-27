@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 SHORT_ID = re.compile(r"[A-Za-z0-9_.:-]{1,100}\Z")
 MERIT = 'tw_merit'
 VERSION = 'textworld.genesis/1'
-PROFILE = {'name','gender','age','appearance','personality','background','identity','talents','extra'}
+PROFILE = {'name','gender','age','appearance','personality','background','identity','talents','abilities','extra'}
 GOODS = {'ration':('粮食','food',2), 'water':('清水','water',1)}
 TASK = 'first_water'
 NAMES = ('沈禾','陆青','唐槿','季原','顾晴','柳川','宁远','林溪')
@@ -62,8 +62,11 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     c=catalog or catalogue()
     given={} if selection is None else copy.deepcopy(selection)
     fields={'family','subgenre','title','character','entry','difficulty','tags','system','player',
-            'book_memory','rebirth_at','rules','random_profile','seed','opening_mode'}
+            'book_memory','rebirth_at','rules','random_profile','seed','opening_mode','randomized_values'}
     need(isinstance(given,dict) and not (set(given)-fields),'unknown setup field')
+    from .randomizer import provenance_for,CONFIG_FIELDS,CHARACTER_FIELDS
+    random_meta=given.get('randomized_values',{})
+    need(isinstance(random_meta,dict) and set(random_meta)<=set(CONFIG_FIELDS)|{'character.'+k for k in CHARACTER_FIELDS},'randomized_values 无效')
     family=given.get('family','自定义');need(family in c['families'],'unknown family')
     f=c['families'][family]; subtype=given.get('subgenre',f['subgenres'][0])
     need(subtype in f['subgenres'],'unknown subgenre')
@@ -100,7 +103,7 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
     for k,v in {**randomized,**values}.items():
         if k=='age':need(type(v) is int and 0<=v<=2000,'invalid age')
         else:v=txt(v,600)
-        charfacts[k]={'value':v,'origin':'user' if k in values else 'system_assumption'}
+        charfacts[k]={'value':v,'origin':provenance_for(given,'character.'+k,v) if k in values else 'system_assumption'}
         if k=='name':prof['name']=v
         elif k=='identity':prof['occupation']=v
     if charfacts:prof['creation_details']=copy.deepcopy(charfacts)
@@ -111,17 +114,17 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
         point=txt(given.get('rebirth_at'),80)
         need(m['time_origin'] in ('待确认',point) or not imported,'rebirth point conflicts with imported chronology')
         m['time_origin']=point
-        m['constraints']['initial_facts'].append({'text':'重新开局的时间锚点：'+point,'origin':'user','status':'confirmed'})
+        m['constraints']['initial_facts'].append({'text':'重新开局的时间锚点：'+point,'origin':provenance_for(given,'rebirth_at',point),'status':'confirmed'})
     if actual_entry=='穿书':
         memory=txt(given.get('book_memory'),800)
-        m['initial_events'].append({'actor':who,'time':0,'text':'我记得书中写过（未经现实验证）：'+memory,'status':'confirmed','origin':'user'})
+        m['initial_events'].append({'actor':who,'time':0,'text':'我记得书中写过（未经现实验证）：'+memory,'status':'confirmed','origin':provenance_for(given,'book_memory',memory)})
     if given.get('title'):m['title']=txt(given['title'],80)
     elif not imported:m['title']=subtype+'世界'
     rules=given.get('rules',[])
     need(isinstance(rules,list) and len(rules)<=30,'invalid hard rule list')
     for rule in rules:
         m['constraints']['hard_rules'].append({'text':txt(rule),'origin':'user','status':'pending','code':'unimplemented'})
-    m['constraints']['creative_tendencies'].extend({'text':t,'origin':'user','status':'preference'} for t in tags if t!='系统')
+    m['constraints']['creative_tendencies'].extend({'text':t,'origin':provenance_for(given,'tags',tags),'status':'preference'} for t in tags if t!='系统')
     m['pending'].append(f['pending']+'：题材设定不等于已执行机制。')
     need(isinstance(sc.get('civilization'),dict),'TextWorld panels require a civilization world')
     civ=sc['civilization'];place=sc['world_state']['positions'][who]
@@ -153,7 +156,7 @@ def propose(source, selection=None, *, fmt='text', catalog=None):
        'difficulty':diff,'difficulty_effect':'导入的原状态优先' if imported else '仅调整各地点初始库存；无主角保护',
        'tags':tags,'system':{'enabled':flag,'owner':who,'station':place},'random_seed':seed,
        'character_fields':charfacts,'source_sha256':m['source']['sha256'],'genre_pending':f['pending'],
-       'provenance':{k:('user' if k in given else 'system_assumption') for k in ('family','subgenre','title','entry','difficulty','system','tags')}}
+       'provenance':{k:(provenance_for(given,k,given[k]) if k in given else 'system_assumption') for k in ('family','subgenre','title','entry','difficulty','system','tags')}}
     return m
 
 
@@ -302,7 +305,7 @@ def panels(w, actor):
                                               for key,name in [('hunger','饥饿'),('thirst','口渴')]]),
             _panel('profile','profile','人物档案',[_line('姓名',p['profile'].get('name',actor))]+[
                 _line({'gender':'性别','age':'年龄','appearance':'外貌','personality':'性格','background':'背景',
-                'talents':'天赋描述（非规则权限）','extra':'补充'}.get(k,k),r['value']) for k,r in cfg['character_fields'].items() if k not in ('name','identity')]),
+                'talents':'天赋描述（非规则权限）','abilities':'能力描述（非规则权限）','extra':'补充'}.get(k,k),r['value']) for k,r in cfg['character_fields'].items() if k not in ('name','identity')]),
             _panel('inventory','inventory','随身物资',[_line(LABELS.get(k,k),n) for k,n in v['inventory'].items() if n>0])]
         # Only one's own observed interactions; never expose numeric trust/affinity or others' mental states.
         ps.append(_panel('relations','relations','我的来往记录',[

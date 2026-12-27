@@ -10,6 +10,28 @@ def picked(test,why,steps=20):
  raise AssertionError(why)
 def coords(n):
  x,y,X,Y=map(int,re.findall(r'\d+',n.get('bounds')));sh('input','tap',str((x+X)//2),str((y+Y)//2))
+def select_doc(prefix):
+ for attempt in range(4):
+  tree=state();matches=[n for n in tree.iter('node') if saf(n) and n.get('text','').startswith(prefix)]
+  if not matches:
+   if any(n.get('package')=='com.lumen.textworld.next' and n.get('text')=='剧情互动' for n in tree.iter('node')):return
+   time.sleep(1);continue
+  node=matches[0];parents={kid:par for par in tree.iter('node') for kid in par}
+  candidate=node
+  # DocumentsUI often makes only the row/card clickable; choose its own document
+  # row, never the grid or a different file.
+  while candidate not in (None,tree) and candidate.get('clickable')!='true':
+   parent=parents.get(candidate)
+   if parent is None or not saf(parent):break
+   candidate=parent
+  coords(candidate if candidate is not None else node);time.sleep(1)
+  after=state()
+  if any(n.get('package')=='com.lumen.textworld.next' and n.get('text')=='剧情互动' for n in after.iter('node')):return
+  confirm=next((n for n in after.iter('node') if saf(n) and n.get('text','').strip().lower() in ('open','打开','開啟','select','选择','選取') and n.get('enabled')=='true'),None)
+  if confirm is not None:coords(confirm);time.sleep(1)
+ # Subsequent find reports real failure. Preserve the exact XML for diagnostics.
+ snap('07-picker-followup')
+
 def exact(v):
  return picked(lambda n:n.get('text')==v,'Missing '+v)
 def scroll_top():
@@ -41,7 +63,7 @@ def test():
   coords(picked(lambda n:saf(n) and n.get('text','').strip().lower() in ('downloads','下载','下载内容'),'No Downloads location'))
   node=same_picker_doc(prefix,8)
  if node is None:raise AssertionError('Expected THIS exported synthetic file: '+prefix)
- coords(node);find('剧情互动',28);find('02:00',24);snap('07-imported-world')
+ select_doc(prefix);find('剧情互动',28);find('02:00',24);snap('07-imported-world')
  menu('书架');find('宗门收徒世界',20)
  assert len([n for n in state().iter('node') if n.get('text')=='宗门收徒世界'])==2,'Import must create an additional save'
  menu('发现题材');tap('人工智能',True);tap('下一步 · 角色设定',True);tap('预览开篇',True);tap('确认进入');find('剧情互动',24)

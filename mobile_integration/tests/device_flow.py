@@ -30,7 +30,7 @@ def run():
  try:
   find('从哪里开始',20);tap('发现题材');find('宗门收徒');snap('01-discover');tap('宗门收徒')
   tap('下一步 · 角色设定',True);tap('预览开篇',True);tap('确认进入')
-  find('当前行动',18);find('世界意识');snap('02-reader')
+  find('显示行动建议',18,True);tap('显示行动建议',True);find('当前行动');find('世界意识');snap('02-reader')
   tap('就地取水',True);tap('确认行动');tap('再想想');tap('确认行动');tap('执行')
   find('02:00',18);tap('系统');find('领取奖励',10,True);tap('领取奖励',True)
   tap('兑换一份',True);tap('确认兑换');find('已领取',10,True);snap('03-system')

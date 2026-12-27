@@ -2,7 +2,7 @@ package com.lumen.textworld;
 import java.io.*;import java.net.*;import java.nio.charset.StandardCharsets;import java.security.MessageDigest;import javax.net.ssl.HttpsURLConnection;import org.json.*;import android.content.*;import android.content.pm.*;import android.net.Uri;import android.util.Base64;import java.util.Arrays;
 public final class GithubUpdate {
  public static final String REPO="CJH-CXX/text-world",PACKAGE="com.lumen.textworld.next",PREFIX="releases-next/",WEB="https://github.com/"+REPO;
- public static final int CURRENT=5; static final long CAP=100L*1024*1024;
+ public static final int CURRENT=6; static final long CAP=100L*1024*1024;
  interface Sink{void put(InputStream in,long length)throws Exception;}
  private static void read(String path,Sink sink)throws Exception{
   if(!path.matches(PREFIX+"[A-Za-z0-9_.-]+")||path.contains(".."))throw new IllegalArgumentException("不合法的发布路径");

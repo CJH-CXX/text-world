@@ -51,3 +51,23 @@ w.close()
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
 
 发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。
+
+## V0.2.3 纯本地随机配置和玩家可知开篇事实
+此功能不请求模型、不创建数据库、不推进世界，只生成可编辑候选。题材 17 类、53 子题材均支持；也支持已扩展分类的泛用候选。手填输入默认保留，单项按钮明确指定目标，全部填充与重新抽取区分。选中的题材不因“全随机角色”而被悄悄替换；显式重抽分类时，若旧子题材不兼容才补抽子题材，并在 changed 中列出。
+
+    from genesis_system import randomize,propose,validate
+    editable = {"family":"科幻","subgenre":"科技发展","character":{"age":24,"name":"叶舟","gender":"男"}}
+    result = randomize(editable, ["appearance"], overwrite=True, seed=8)
+    filled = randomize(result["config"], ["all"], source="雨港初冬。", overwrite=False)
+    draft = propose(filled["source"],filled["config"])
+    assert validate(draft)["ok"]
+
+可随机字段：family/subgenre/title、name/gender/age/appearance/personality/background/identity/talents/abilities/extra、entry/book_memory/rebirth_at、difficulty/tags/system/source。返回 config、source、changed、warnings、seed；config.randomized_values 是仅供来源识别的字典，用户编辑后的不同值自动标为 user。未修改的随机角色值保留 system_assumption 来源。年龄和身份配合常识范围，手填特殊年龄或身份不被系统改写且给出警告，随机能力描述不能获得内核实际技能/权限；外貌与性格亦为候选，只有后续结构化编译与已实现规则才会影响实际状态。
+ 
+穿书/重生入口支持配套记忆或时间单项随机，选到该入口且配套空白时补足候选，优先保留作者手填；不可把候选记忆当成已经验证的现实知识。难度仍按初始资源规则变化。标签是多选字符串数组（随机2–4个典型标签，有系统可额外选系统），手动列表据实保存。除显式系统开关外，标签只进入创作倾向，不向人物施加强制剧情、关系或结局。
+ 
+初始叙事新接口 initial_facts(manifest, actor=None) 是编译前的视角筛选候选；initial_facts_from_runtime(root, actor=None, initial_observations=()) 只读取已经确认的根记录及可信宿主提供的该角色真实初始观察。返回 tw.opening.facts/1 的 I 系列事实与来源摘要，不读取他人的背景、秘密、私有信念或未来事件；初始历史和矛盾只按 known_to（知情范围）过滤。开篇事实是生成文学开头的素材输入，本模块不声称自动文学质量或执行未实现世界规则。禁止向角色端提供作者完整 review_summary。
+ 
+新增随机和开篇事实回归7项，合计30项：53题材/6入口、性别年龄身份约束、单项与全随机、用户修改后的 provenance、多标签真内核保存及化为非强制创作倾向、能力非法动作拒绝、历史隐私/未来观察过滤；全部为本地真实校验和内核运行，没有付费接口。
+
+发布版只附合成回归。演示日志和开发过程中的历史私有数据不分发。

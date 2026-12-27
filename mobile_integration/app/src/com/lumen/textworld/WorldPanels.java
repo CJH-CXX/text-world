@@ -215,7 +215,8 @@ final class WorldPanels {
                 })).show());
         a.add("导出本世界备份",a::startExport);
         a.section("当前段落");
-        a.add("AI 润色本段  ·  1 次请求", this::literary);
+        a.add("AI 重新小说化本段  ·  最多 2 次请求", this::literary);
+        a.add("叙事篇幅与节奏", a.settings::narrativeSettings);
         String passage = a.view.optString("passage");
         if (!passage.isEmpty()) a.add("反馈这段叙事", () -> {
             String[] labels = {"喜欢这段文风","人机感严重","人物表现不合理","剧情推进过慢","剧情推进过快"};
@@ -242,14 +243,14 @@ final class WorldPanels {
     private void literary() {
         JSONObject request = obj("op", "literary", "id", a.current, "revision", a.view.optInt("revision"));
         if (!a.online(request)) return;
-        new AlertDialog.Builder(a).setTitle("请 DeepSeek 润色本段？")
-                .setMessage("将发起一次模型请求。只预览文稿，世界不会推进。")
+        new AlertDialog.Builder(a).setTitle("请 DeepSeek 重新小说化本段？")
+                .setMessage("最多发起两次计费请求，生成与审核。只更新正文缓存，已结算的行为与世界时间不会改变；失败保留原稿。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("润色", (d, i) -> a.req(request, r -> {
-                    boolean ok = "verified".equals(r.optString("literary_status"));
-                    String reason = ok ? "" : "\n\n" + a.literaryReason(r.optString("literary_reason"));
-                    new AlertDialog.Builder(a).setTitle(ok ? "润色预览" : "保留事实正文")
-                            .setMessage(r.optString("text") + reason).setPositiveButton("关闭", null).show();
+                    boolean ok = "verified".equals(r.optString("literary_status"))||"reviewed".equals(r.optString("literary_status"));
+                    a.view=r;
+                    if(ok){a.story.rewrite(r);a.screen("reader");a.toast("小说正文已保存，世界没有推进。");}
+                    else new AlertDialog.Builder(a).setTitle("保留原正文").setMessage(a.literaryReason(r.optString("literary_reason"))).setPositiveButton("关闭",null).show();
                 })).show();
     }
 

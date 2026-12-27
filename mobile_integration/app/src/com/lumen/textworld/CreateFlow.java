@@ -31,10 +31,10 @@ import static com.lumen.textworld.MainActivity.strs;
 final class CreateFlow {
     private static final String[] STEPS = {"选择题材", "角色设定", "预览开篇"};
     private static final String[] FIELDS = {
-            "gender", "age", "appearance", "personality", "background", "identity", "talents", "extra"
+            "gender", "age", "appearance", "personality", "background", "identity", "talents", "abilities", "extra"
     };
     private static final String[] LABELS = {
-            "性别", "年龄", "外貌", "性格", "出身背景", "初始身份", "天赋与能力", "补充设定"
+            "性别", "年龄", "外貌", "性格", "出身背景", "初始身份", "天赋", "能力", "补充设定"
     };
     private static final String[] MODES = {"标准 · 单总代理", "真实 · 独立 NPC"};
 
@@ -116,7 +116,9 @@ final class CreateFlow {
 
     private void write(LinearLayout parent, String key, String title, String hint,
                            boolean multi, int limit) {
-        label(parent, title);
+        LinearLayout top=a.row();TextView captionView=a.text(title,13,a.MUTED);a.flex(top,captionView);
+        Button dice=a.btn("随机",()->randomize(key));dice.setContentDescription("随机"+title);
+        top.addView(dice,a.dp(65),a.dp(44));a.margin(parent,top,7,2);
         EditText editor = new EditText(a);
         editor.setHint(hint);
         editor.setHintTextColor(a.MUTED);
@@ -136,8 +138,7 @@ final class CreateFlow {
         editor.setText(draft.getString(key, ""));
         editor.setId(View.generateViewId());
         editor.setSaveEnabled(false);
-        View caption = parent.getChildAt(parent.getChildCount() - 1);
-        caption.setLabelFor(editor.getId());
+        captionView.setLabelFor(editor.getId());
         editor.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -179,11 +180,14 @@ final class CreateFlow {
         ArrayList<String> names = new ArrayList<>();
         families.keys().forEachRemaining(names::add);
         String family = value("family");
+        a.margin(a.body,a.primary("全部随机",this::randomAll),3,10);
+        a.margin(a.body,a.btn("随机分类",()->randomize("family")),2,3);
         select(a.body, "分类", names.toArray(new String[0]), family, name -> {
             preset(name, families.optJSONObject(name).optJSONArray("subgenres").optString(0));
             go(0);
         });
 
+        a.margin(a.body,a.btn("随机子题材",()->randomize("subgenre")),2,3);
         String[] genres = strs(families.getJSONObject(family).getJSONArray("subgenres"));
         LinearLayout row = null;
         for (int i = 0; i < genres.length; i++) {
@@ -218,11 +222,14 @@ final class CreateFlow {
 
     private void player() throws Exception {
         a.caption(value("family") + "   /   " + value("subgenre"));
+        a.margin(a.body,a.primary("全部随机",this::randomAll),3,7);
+        a.margin(a.body,a.btn("随机角色全部字段",()->randomize("name","gender","age","appearance","personality","background","identity","talents","abilities","extra")),2,3);
         write(a.body, "name", "角色姓名", "留空随机生成", false, 600);
         select(a.body, "进入方式", strs(a.catalog.getJSONArray("entry")), value("entry"), entry -> {
             draft.putString("entry", entry);
             go(1);
         });
+        a.margin(a.body,a.btn("随机进入方式",()->randomize("entry")),2,3);
         if ("穿书".equals(value("entry"))) {
             write(a.body, "book_memory", "原著记忆 · 必填", "你记得原著里发生过什么？", true, 800);
         } else if ("重生".equals(value("entry"))) {
@@ -238,6 +245,7 @@ final class CreateFlow {
         system.setOnCheckedChangeListener((button, checked) -> draft.putBoolean("system", checked));
         a.margin(a.body, system, 4, 0);
         a.caption("开启后可接任务、赚贡献点并兑换物资。");
+        a.margin(a.body,a.btn("随机是否开启系统",()->randomize("system")),2,4);
 
         LinearLayout extra = a.col();
         Button more = a.btn("", () -> {});
@@ -262,6 +270,7 @@ final class CreateFlow {
     private void advanced(LinearLayout extra) throws Exception {
         select(extra, "难度", strs(a.catalog.getJSONArray("difficulty")), draft.getString("difficulty", "普通"),
                 difficulty -> draft.putString("difficulty", difficulty));
+        a.margin(extra,a.btn("随机难度",()->randomize("difficulty")),2,4);
         select(extra, "运行模式", MODES, MODES[draft.getInt("mode")],
                 mode -> draft.putInt("mode", mode.equals(MODES[1]) ? 1 : 0));
         a.margin(extra, a.text("联网使用真实模式时，每名被唤醒的角色可能单独计费。", 13, a.MUTED), 0, 6);
@@ -289,6 +298,7 @@ final class CreateFlow {
                         }).show();
             });
             a.margin(extra, pick, 3, 6);
+            a.margin(extra,a.btn("随机多个剧情标签",()->randomize("tags")),2,4);
         }
         for (int i = 0; i < FIELDS.length; i++) {
             write(extra, FIELDS[i], LABELS[i], i == 1 ? "选填，0–2000 岁" : "选填", i >= 2, 500);
@@ -346,6 +356,12 @@ final class CreateFlow {
     }
 
     private JSONObject request(boolean ai) throws Exception {
+        JSONObject config=config();
+        String source=value("source");if(source.isEmpty())source="我想进入一个"+value("subgenre")+"世界。";
+        return obj("op","preview","source",source,"config",config,"engine",ai?"model":"rules");
+    }
+
+    private JSONObject config() throws Exception {
         JSONObject character = obj();
         String name = value("name");
         if (!name.isEmpty()) character.put("name", name);
@@ -363,9 +379,30 @@ final class CreateFlow {
         if (!value("title").isEmpty()) config.put("title", value("title"));
         if ("穿书".equals(entry)) config.put("book_memory", value("book_memory"));
         if ("重生".equals(entry)) config.put("rebirth_at", value("rebirth_at"));
-        String source = value("source");
-        if (source.isEmpty()) source = "我想进入一个" + value("subgenre") + "世界。";
-        return obj("op", "preview", "source", source, "config", config, "engine", ai ? "model" : "rules");
+        if(!value("randomized_values").isEmpty())config.put("randomized_values",new JSONObject(value("randomized_values")));
+        return config;
+    }
+    private void randomAll(){
+        new AlertDialog.Builder(a).setTitle("重新随机整个世界和角色？").setMessage("将替换当前草稿中的题材、剧情标签和角色设定，不创建存档、不调用模型。可继续编辑。")
+          .setNegativeButton("取消",null).setPositiveButton("全部随机",(d,i)->randomize("all","family","subgenre")).show();
+    }
+    private void randomize(String... fields){
+        try{
+            JSONObject cfg=config();String before=cfg.toString(),source=value("source");
+            a.req(obj("op","randomize","source",source,"config",cfg,"fields",new JSONArray(Arrays.asList(fields))),r->{
+                if(!before.equals(config().toString())||!source.equals(value("source"))){a.toast("草稿已修改，请重新随机");return;}
+                JSONObject c=r.getJSONObject("config");JSONObject person=c.optJSONObject("character");
+                for(String k:new String[]{"family","subgenre","entry","difficulty","title","book_memory","rebirth_at"}){
+                    draft.putString(k,c.optString(k,""));
+                }
+                for(String k:FIELDS)draft.putString(k,person==null?"":person.optString(k,""));
+                draft.putString("name",person==null?"":person.optString("name",""));
+                draft.putString("source",r.optString("source",source));draft.putBoolean("system",c.optBoolean("system"));
+                ArrayList<String> t=new ArrayList<>();JSONArray labels=c.optJSONArray("tags");if(labels!=null)t.addAll(Arrays.asList(strs(labels)));draft.putStringArrayList("tags",t);
+                JSONObject provenance=c.optJSONObject("randomized_values"); draft.putString("randomized_values",provenance==null?"":provenance.toString());
+                candidate=null;if(step==1)expanded=true;a.screen("create");a.toast("随机候选已填入，可继续修改");
+            });
+        }catch(Exception ex){a.toast("请先核对年龄或当前草稿格式");}
     }
 
     private void preview(boolean ai) {
@@ -442,9 +479,14 @@ final class CreateFlow {
         a.caption(MODES[draft.getInt("mode")] + "   ·   " + draft.getString("difficulty", "普通")
                 + (draft.getBoolean("system") ? "   ·   已开启系统" : ""));
         a.caption("确认进入后，这个世界会保存在本机书架。");
+        android.widget.CheckBox openNarrative=new android.widget.CheckBox(a);
+        openNarrative.setText("联网小说化开篇（最多 2 次请求）");openNarrative.setTextColor(a.TEXT);
+        openNarrative.setChecked(a.useApi);openNarrative.setVisibility(a.useApi?View.VISIBLE:View.GONE);a.margin(a.body,openNarrative,2,4);
         actions("修改", "确认进入", () -> {
             String mode = draft.getInt("mode") == 0 ? "ultra" : "multi";
-            a.req(obj("op", "create", "token", candidate.optString("token"), "mode", mode), result -> {
+            JSONObject createRequest=obj("op","create","token",candidate.optString("token"),"mode",mode,"write_opening",openNarrative.isChecked());
+            if(openNarrative.isChecked()&&!a.online(createRequest))return;
+            a.req(createRequest, result -> {
                 String id = result.getString("id");
                 draft = new Bundle();
                 preset("东方仙侠", "凡人修仙");

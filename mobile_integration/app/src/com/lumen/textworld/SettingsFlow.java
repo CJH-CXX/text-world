@@ -46,12 +46,43 @@ final class SettingsFlow {
 
         a.section("阅读");
         a.add("字号与行距", a::readStyle);
+        a.add("叙事篇幅与节奏", this::narrativeSettings);
         a.section("应用更新");
         LinearLayout updates = a.col();
         a.body.addView(updates);
         githubSettings(updates);
     }
 
+    void narrativeSettings() {
+        a.req(obj("op","episode_settings"), r -> {
+            LinearLayout box=a.col();a.pad(box,15,10);
+            CheckBox enabled=option(box,"联网时自动将有价值回合写成小说",r.optBoolean("enabled",true));
+            String[] lengths={"自动","短","中","长","超长"},paces={"慢节奏","均衡","快节奏"},suggestions={"按需","展开"};
+            android.widget.Spinner length=select(box,"篇幅",lengths,r.optString("length","自动"));
+            android.widget.Spinner pace=select(box,"叙事节奏（只影响表达，不自动推进时间）",paces,r.optString("pace","均衡"));
+            android.widget.Spinner choice=select(box,"可执行建议",suggestions,r.optString("suggestions","按需"));
+            hint(box,"自动：普通有意义情节约 600–1000 字，重要情节约 1000–2000 字。短/中/长/超长为参考目标，素材不足会缩短。联网每个有价值回合最多增加 2 次计费请求；离线与失败保留事实稿。设置仅影响未来生成。");
+            ScrollViewForDialog wrap=new ScrollViewForDialog(a,box);
+            new AlertDialog.Builder(a).setTitle("叙事篇幅与节奏").setView(wrap)
+              .setNegativeButton("取消",null).setPositiveButton("保存",(d,i)->a.req(obj("op","set_episode_settings","settings",
+                    obj("enabled",enabled.isChecked(),"length",String.valueOf(length.getSelectedItem()),"pace",String.valueOf(pace.getSelectedItem()),"suggestions",String.valueOf(choice.getSelectedItem()))),saved->{
+                        if(a.view!=null)a.view.put("episode_options",saved);
+                        if("reader".equals(a.page))a.screen("reader");
+                        a.toast("叙事设置已保存");
+              })).show();
+        });
+    }
+    private static final class ScrollViewForDialog extends android.widget.ScrollView {
+        ScrollViewForDialog(Context c,android.view.View content){super(c);addView(content);}
+    }
+    private android.widget.Spinner select(LinearLayout host,String title,String[] values,String initial){
+        hint(host,title);
+        android.widget.Spinner s=new android.widget.Spinner(a);
+        android.widget.ArrayAdapter<String> ad=new android.widget.ArrayAdapter<>(a,android.R.layout.simple_spinner_item,values);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(ad);
+        for(int i=0;i<values.length;i++)if(values[i].equals(initial))s.setSelection(i);
+        s.setContentDescription(title);host.addView(s,-1,a.dp(52));return s;
+    }
     private void hint(LinearLayout host, String text) {
         a.margin(host, a.text(text, 13, a.MUTED), 3, 6);
     }

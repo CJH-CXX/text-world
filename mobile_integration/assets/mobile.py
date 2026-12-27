@@ -8,6 +8,7 @@ from billing import budget_settings,set_budget,reserve,settle,totals
 from genesis_system import catalogue,propose,validate,initialize,panels,system_command
 from genesis_system.adapter import metadata
 from ane_engine import Studio
+import mobile_episode as episodes
 from engine.narrative import RESOURCE_LABELS
 PENDING={}; INTENTS={}; PLAYER='device-reader'
 def require(x,m):
@@ -70,22 +71,33 @@ class Meter:
   except Exception:
    settle(self.root,req,None);raise
   settle(self.root,req,usage);return reply,usage
-def read(w,id,root):
- m=metadata(w); panel=panels(w,'a'); aa,people=offer_actions(w);total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'}
- if after<total:
-  with closing(Studio(root/'reader.db')) as s:
-   cfgkey=j(s.settings(PLAYER).__dict__) if hasattr(s,'settings') else ''
-   s.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
-   saved=s.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,total,cfgkey)).fetchone()
-   if saved:output=json.loads(saved[0])
-   else:
-    output=s.render(w.kernel,id,PLAYER,'a',after=after)
-    with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,total,cfgkey,j(output)))
+def read(w,id,root,client=None):
+ m=metadata(w); panel=panels(w,'a');aa,people=offer_actions(w);total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
+ with closing(Studio(root/'reader.db')) as st:
+  options=episodes.prefs(st,PLAYER)
+  if after<total:
+   ep=episodes.episode(st,w,id,PLAYER,total,client)
+   if not episodes.ok(ep):
+    cfgkey=j(st.settings(PLAYER).__dict__) if hasattr(st,'settings') else ''
+    st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
+    saved=st.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,total,cfgkey)).fetchone()
+    if saved:output=json.loads(saved[0])
+    else:
+     output=st.render(w.kernel,id,PLAYER,'a',after=after)
+     with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,total,cfgkey,j(output)))
+  else:
+   seq=episodes.last_batch(w.kernel) or 1
+   ep=episodes.load(st,id,w.kernel,seq)
+  if episodes.ok(ep):
+   output={**output,'text':ep['text'],'passage_id':ep.get('passage_id','')}
+ fallback=''
  if not output.get('text'):
   chapter=w.story('a');fallback=chapter.get('text','').strip()
   text=fallback if fallback else m['opening']['text']
  else:text=output['text']
- return {**book(w,id),'revision':total,'text':text,'source':('当前回合 · 限知事实' if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')),'passage':output.get('passage_id',''),'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
+ source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
+ if episodes.ok(ep):source='已确认的小说开篇' if total==1 else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
+ return {**book(w,id),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'people':people,'panel':panel,'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -107,7 +119,12 @@ def handle(q):
   from world_backup import import_world
   return import_world(root,q.get('content'))
  if op=='catalog':return catalogue()
+ if op=='randomize':
+  from genesis_system import randomize
+  return randomize(q['config'],fields=q.get('fields',['all']),source=q.get('source',''),overwrite=True)
  if op=='usage':return totals(root)
+ if op=='episode_settings':return episodes.settings(root,PLAYER)
+ if op=='set_episode_settings':return episodes.settings(root,PLAYER,q['settings'])
  if op=='budget_settings':return budget_settings(root)
  if op=='set_budget':return set_budget(root,q['settings'])
  if op=='preview':
@@ -123,11 +140,20 @@ def handle(q):
   PENDING.clear();token=uuid.uuid4().hex;PENDING[token]=m
   return {'title':m['title'],'opening':m['opening']['text'],'warnings':v['warnings'],'token':token,'generator':'DeepSeek · 已请求并收到结构化结果' if use_model else '本机规则候选 · 无模型请求','details':brief(m)}
  if op=='create':
+  # Explicit online opening is permitted only after the user confirmed the candidate.
+  opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash')) if q.get('online') is True and q.get('write_opening') is True else None
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
   id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
   try:initialize(w,m,confirmed=True)
   finally:w.close()
-  os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token']);return {'id':id}
+  os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token'])
+  if opening_client is not None:
+   # Creation already committed. Failure to render does not conceal the created save.
+   try:
+    with closing(FastWorld(root/(id+'.sqlite'),offline=True,pool=WORLD_POOL)) as live, closing(Studio(root/'reader.db')) as st:
+     episodes.episode(st,live,id,PLAYER,1,opening_client)
+   except Exception:pass
+  return {'id':id}
  if op=='shelf':
   result=[]
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
@@ -159,13 +185,11 @@ def handle(q):
    return {'status':prop['status'],'clarification':prop.get('clarification',''),'token':token,'options':[dict(o,display=action_preview(w,o)) for o in opts],'revision':rev}
   if op=='literary':
    require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
-   from ane_engine.literary import render_literary
-   rows=w.kernel.records();require(q.get('revision')==len(rows),'世界已变化，请刷新')
-   last=max((i for i,r in enumerate(rows) if r.get('kind')=='batch'),default=-1)
-   require(last>=0,'还没有已结算的行动，请先在世界里行动一次')
+   current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
+   target=episodes.last_batch(w.kernel) or 1
    with closing(Studio(root/'reader.db')) as st:
-    r=render_literary(st,w.kernel,id,PLAYER,'a',after=last,provider=client,max_output_tokens=512)
-   return {k:r.get(k,'') for k in ('text','status','literary_status','passage_id','literary_reason','through')}
+    r=episodes.episode(st,w,id,PLAYER,target,client,force=True)
+   view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
    rev=q['revision'];require(type(rev) is int and rev==revision(w.kernel),'世界已变化，请刷新后再行动')
@@ -199,8 +223,14 @@ def handle(q):
    else:
     text=q.get('say','').strip();target=q.get('target');require(isinstance(text,str) and 0<len(text)<=500 and target in {p['id'] for p in people},'请选择身边的人，并写下想说的话（1–500 字）');a={'kind':'say','targets':[target],'text':text}
    r=w.player_turn('a',a,rev)
-   res=read(w,id,root)
+   res=read(w,id,root,client)
    statuses=[i['status'] for i in r['own_results']]
+   issues=r.get('decision_issues',{});issues={k:v for k,v in issues.items() if k in ('discarded_beliefs','normalized_aliases','fallback_actions','invalid_belief_envelopes') and type(v) is int and v>=0}
+   res['decision_issues']=issues
+   notices=[]
+   if issues.get('discarded_beliefs') or issues.get('invalid_belief_envelopes'):notices.append('部分 NPC 的无效记忆依据未被采纳')
+   if issues.get('fallback_actions'):notices.append(str(issues['fallback_actions'])+' 个 NPC 的无效行为由规则接管')
+   res['decision_notice']='；'.join(notices)
    res['outcome']='行动已结算' if statuses==['accepted'] else ('行动未完成：'+','.join(statuses) if statuses else '本批次没有玩家行动。')
    return res
   elif op=='system':system_command(w,'a',q['request'],q['revision'],q['operation'],q['item'])
@@ -228,7 +258,9 @@ def dispatch(raw):
  try: data=handle(json.loads(raw));return j({'ok':True,'data':data})
  except Exception as e:
   # Do not serialize HTTP requests, prompts, stack traces, headers or credentials.
-  if isinstance(e,ValueError):msg=str(e)[:170]
+  if isinstance(e,ValueError):
+   safe={'belief evidence is not owned by actor':'模型返回了无权限记忆依据，本回合未写入，请重试。','invalid reply envelope':'模型行为格式无效，本回合未写入。','invalid beliefs':'模型记忆格式无效，本回合未写入。','invalid action':'模型返回非法行为，本回合未写入。','recipient is not in private local perception':'模型尝试联系不在场人物，本回合未写入。'}
+   msg=safe.get(str(e),str(e)[:170])
   elif hasattr(e,'code'):msg='服务返回 HTTP '+str(e.code)+'，请核对密钥和模型可用性。'
   elif isinstance(e,(TimeoutError,OSError)):msg='网络或本机读写失败，请检查连接，可手动重试。'
   else:msg='无法完成本次操作（'+type(e).__name__+'）。请重新打开此存档。'

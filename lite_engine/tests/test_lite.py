@@ -88,7 +88,7 @@ class Tests(unittest.TestCase):
             self.assertGreater(len(state['history'][id]),3)
             self.assertTrue(any(r['action']['kind']!='wait' for r in state['history'][id]))
         self.assertEqual(self.fixture.requests,[])
-    def test_invalid_evidence_no_commit(self):
+    def test_invalid_model_belief_discarded_and_action_commits(self):
         self.w.kernel.schedule(0,'c','secret')
         before=self.w.kernel.records()
         def fake(system,data,max_tokens):
@@ -96,8 +96,10 @@ class Tests(unittest.TestCase):
             d['c']['beliefs']=[{'claim':'unverified','confidence':.9,'evidence':['not-an-observation']}]
             return {'actors':d},{}
         self.w.client=fake
-        with self.assertRaises(ValueError):self.w.step()
-        self.assertEqual(self.w.kernel.records(),before)
+        result=self.w.step()
+        self.assertEqual(result['decision_issues']['discarded_beliefs'],1)
+        self.assertEqual(len(self.w.kernel.records()),len(before)+1)
+        self.assertNotIn('unverified',self.w.kernel.state()['beliefs']['c'])
     def test_offline_narration_actor_scope(self):
         self.w.offline=True
         self.w.kernel.schedule(0,'c','private-phrase')

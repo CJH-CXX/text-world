@@ -27,33 +27,37 @@ final class StoryFlow {
     private EditText input;
     private LinearLayout transcript, actions, confirm;
     private View focus;
-    private boolean expanded, earlier, logFailed, ready;
+    private boolean expanded, earlier, logFailed, ready, showChoices;
     private int offset=-1, advisorOffset=-1;
     private String inputChannel="";
 
     StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext()); }
 
     static final class LogBook extends SQLiteOpenHelper {
-        LogBook(Context context){super(context,"story-transcript.db",null,1);}
+        LogBook(Context context){super(context,"story-transcript.db",null,2);}
         @Override public void onCreate(SQLiteDatabase db){
             db.execSQL("CREATE TABLE turns (world TEXT NOT NULL, rev INTEGER NOT NULL, "
-                    +"player TEXT, prose TEXT, clock INTEGER, outcome TEXT, PRIMARY KEY (world,rev))");
+                    +"player TEXT, prose TEXT, clock INTEGER, outcome TEXT, editorial TEXT DEFAULT '', PRIMARY KEY (world,rev))");
         }
-        @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int version){}
+        @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int version){if(oldVersion<2)db.execSQL("ALTER TABLE turns ADD COLUMN editorial TEXT DEFAULT ''");}
         void record(String id,JSONObject t) {
             ContentValues v=new ContentValues();
             v.put("world",id);v.put("rev",t.optInt("revision"));
             v.put("player",t.optString("player"));v.put("clock",t.optInt("worldtime"));
-            v.put("prose",t.optString("text"));v.put("outcome",t.optString("outcome"));
+            v.put("prose",t.optString("text"));v.put("outcome",t.optString("outcome"));v.put("editorial",t.optString("editorial"));
             getWritableDatabase().insertOrThrow("turns",null,v);
+        }
+        void rewrite(String id,int rev,String prose,String editorial){
+            ContentValues v=new ContentValues();v.put("prose",prose);v.put("editorial",editorial);
+            getWritableDatabase().update("turns",v,"world=? AND rev=?",new String[]{id,Integer.toString(rev)});
         }
         ArrayList<JSONObject> read(String world,int through){
             ArrayList<JSONObject> page=new ArrayList<>();
             try(Cursor rows=getReadableDatabase().rawQuery(
-                    "SELECT rev,player,prose,clock,outcome FROM turns WHERE world=? AND rev<=? ORDER BY rev DESC LIMIT "+(PAGE+1),
+                    "SELECT rev,player,prose,clock,outcome,editorial FROM turns WHERE world=? AND rev<=? ORDER BY rev DESC LIMIT "+(PAGE+1),
                     new String[]{world,Integer.toString(through)})){
                 while(rows.moveToNext())page.add(obj("revision",rows.getInt(0),"player",rows.getString(1),
-                        "text",rows.getString(2),"worldtime",rows.getInt(3),"outcome",rows.getString(4)));
+                        "text",rows.getString(2),"worldtime",rows.getInt(3),"outcome",rows.getString(4),"editorial",rows.getString(5)));
             }
             Collections.reverse(page);return page;
         }
@@ -71,9 +75,18 @@ final class StoryFlow {
         }
         return value;
     }
+    private String edition(JSONObject r){
+        JSONObject e=r.optJSONObject("episode");if(e==null)return "";
+        String status=e.optString("literary_status","factual"),reason=e.optString("literary_reason","");
+        if("reviewed".equals(status)||"verified".equals(status)){
+            return "小说化表达 · "+e.optInt("length_chars")+" 字 · "+("verified".equals(status)?"已通过规则校验":"经模型审核；世界账本为准")+(e.optString("length_warning").isEmpty()?"":"\n"+e.optString("length_warning"));
+        }
+        if(!"fallback".equals(status)||reason.isEmpty()||Arrays.asList("routine_short","auto_disabled","offline_no_provider").contains(reason))return "";
+        return "保留事实正文 · "+a.literaryReason(reason);
+    }
     private JSONObject turn(JSONObject r,String player){
         return obj("revision",r.optInt("revision"),"worldtime",r.optInt("worldtime"),
-                "player",player,"text",visibleText(r),"outcome","已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome"));
+                "player",player,"text",visibleText(r),"editorial",edition(r),"outcome","已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome"));
     }
     // Runs on the serialized worker before switching the visible world.
     void load(JSONObject data) {
@@ -89,7 +102,7 @@ final class StoryFlow {
             if(!logFailed)try{log.record(id,entry);}catch(SQLiteException e){logFailed=true;}
             rows.add(entry);
         } else if(!missed&&!data.optString("passage").isEmpty()) {
-            try {rows.get(rows.size()-1).put("text",visibleText(data));}catch(JSONException ignored){}
+            try {JSONObject last=rows.get(rows.size()-1);last.put("text",visibleText(data));last.put("editorial",edition(data));}catch(JSONException ignored){}
         }
         earlier=rows.size()>PAGE;
         turns.clear();turns.addAll(rows.subList(Math.max(0,rows.size()-PAGE),rows.size()));
@@ -98,16 +111,23 @@ final class StoryFlow {
         if(!id.equals(world)){
             draft="";question="";advisorOffset=-1;
         }
-        world=id;selected.clear();expanded=false;offset=-1;input=null;
+        world=id;selected.clear();expanded=false;showChoices=false;offset=-1;input=null;
     }
     void updated(JSONObject data){
         if(!turns.isEmpty()&&!data.optString("passage").isEmpty()){
             JSONObject last=turns.get(turns.size()-1);
             if(last.optInt("revision")==data.optInt("revision")){
-                try {last.put("text",visibleText(data));} catch(JSONException ignored){}
+                try {last.put("text",visibleText(data));last.put("editorial",edition(data));} catch(JSONException ignored){}
             }
         }
         selected.clear();expanded=false;
+    }
+    void rewrite(JSONObject data){
+        int rev=data.optInt("target_revision");String prose=visibleText(data),status=edition(data);
+        for(JSONObject t:turns)if(t.optInt("revision")==rev){try{t.put("text",prose).put("editorial",status);}catch(JSONException ignored){}}
+        final String id=world;
+        a.worker.execute(()->{try{log.rewrite(id,rev,prose,status);}catch(SQLiteException ignored){}});
+        offset=-1;
     }
     void restore(Bundle state){
         world=state.getString("world","");
@@ -184,6 +204,7 @@ final class StoryFlow {
             outcome="";
         }
         passage(entry,t.optString("text"));
+        if(!t.optString("editorial").isEmpty())a.margin(entry,a.text(t.optString("editorial"),12,a.MUTED),0,8);
         if(!outcome.isEmpty()&&!"行动已结算".equals(outcome))
             a.margin(entry,a.text(outcome,14,0xffebc489),0,8);
     }
@@ -203,12 +224,19 @@ final class StoryFlow {
     private void options()throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
         JSONArray items=a.view.getJSONArray("actions");
+        JSONObject prefs=a.view.optJSONObject("episode_options");
+        boolean collapsed=prefs!=null&&"按需".equals(prefs.optString("suggestions"))&&!showChoices&&selected.isEmpty();
+        if(collapsed){
+            a.margin(actions,a.btn("显示行动建议",()->{showChoices=true;refreshOptions();}),5,2);
+            return;
+        }
         LinearLayout head=a.row();
         a.flex(head,a.label("当前行动",16,a.TEXT));
         TextView hint=a.text(selected.isEmpty()?"可多选":"已选 "+selected.size()+" 项  ·  清空",13,a.ACCENT);
         hint.setGravity(Gravity.CENTER);hint.setMinHeight(a.dp(44));
         if(!selected.isEmpty())a.click(hint,()->{selected.clear();refreshOptions();});
         head.addView(hint);a.margin(actions,head,5,0);
+        if(selected.isEmpty()&&prefs!=null&&"按需".equals(prefs.optString("suggestions")))a.margin(actions,a.btn("收起行动建议",()->{showChoices=false;refreshOptions();}),1,3);
         int shown=expanded?items.length():Math.min(4,items.length());
         for(int i=0;i<shown;i++){
             final int index=i;
@@ -257,7 +285,7 @@ final class StoryFlow {
         for(Map.Entry<Integer,JSONObject> item:selected.entrySet())
             list.append(letter(item.getKey())).append("   ").append(item.getValue().optString("label")).append("\n");
         if(selected.size()>1)list.append("\n每项结算一个回合。遇到失败、地点变化或选项失效会停止，已完成的回合会保留。");
-        if(a.useApi)list.append("\n将使用 DeepSeek，每回合可能产生多次计费请求。");
+        if(a.useApi)list.append("\n将使用 DeepSeek，每回合可能额外调用最多两次生成与审核正文；重大叙事或生成失败会暂停后续计划。");
         new AlertDialog.Builder(a).setTitle("按选择顺序行动？").setMessage(list)
                 .setNegativeButton("再想想",null).setPositiveButton("执行",(d,w)->{
                     ArrayDeque<JSONObject> plan=new ArrayDeque<>(selected.values());
@@ -288,28 +316,33 @@ final class StoryFlow {
         } catch(JSONException e){a.problem("请检查行动内容。");return;}
         a.hideKeyboard();
         String sent=input.getText().toString();
-        a.runJob("正在行动 · "+words.substring(0,Math.min(18,words.length())),()->{
+        // Do not present stale actions while the newly settled response is generating.
+        actions.setVisibility(View.GONE);confirm.setVisibility(View.GONE);a.dock.setVisibility(View.GONE);
+        a.runJob("正在结算与生成正文 · "+words.substring(0,Math.min(18,words.length())),()->{
             JSONObject r=PythonBridge.invoke(a.getApplicationContext(),args);
             if(r.getInt("revision")<=revision)throw new IllegalStateException("本次未推进，请重新打开世界核对。");
             try{log.record(world,turn(r,words));}catch(SQLiteException e){logFailed=true;}
             return r;
         },r->{
+            actions.setVisibility(View.VISIBLE);confirm.setVisibility(View.VISIBLE);a.dock.setVisibility(View.VISIBLE);
             if(typed&&sent.equals(input.getText().toString()))input.setText("");
-            a.view=r;expanded=false;selected.clear();
+            a.view=r;expanded=false;showChoices=false;selected.clear();
             JSONObject entry=turn(r,words);turns.add(entry);
             if(turns.size()>PAGE*2){
                 turns.subList(0,turns.size()-PAGE).clear();earlier=true;drawTurns();
             }else append(entry);
             a.updateClock();
             options();latest();
+            if(!r.optString("decision_notice").isEmpty())a.toast(r.optString("decision_notice"));
             boolean ok="行动已结算".equals(r.optString("outcome"));
             if(ok&&plan!=null&&!plan.isEmpty()){
-                if(startingPlace.equals(a.panels.location()))advance(plan);
+                if(!edition(r).isEmpty())a.toast("叙事已结束，已暂停剩余行动；请读完再决定。");
+                else if(startingPlace.equals(a.panels.location()))advance(plan);
                 else a.problem("地点已经改变，剩余行动已停止。请在新地点重新选择。");
             }
             else a.toast(!ok?r.optString("outcome","请核对本次结果")+(plan!=null&&!plan.isEmpty()?"，已停止后续行动":""):
                     logFailed?"已结算，对话记录保存失败":"已结算 · 已自动保存");
-        },msg->a.problem(msg+(plan!=null&&!plan.isEmpty()?"\n后续行动已停止。":"")));
+        },msg->{actions.setVisibility(View.VISIBLE);confirm.setVisibility(View.VISIBLE);a.dock.setVisibility(View.VISIBLE);a.problem(msg+(plan!=null&&!plan.isEmpty()?"\n后续行动已停止。":""));});
     }
 
     private void compose(boolean advisor) {
@@ -343,10 +376,11 @@ final class StoryFlow {
         ArrayList<String> labels=new ArrayList<>();
         for(int i=0;i<nearby.length();i++)labels.add("对"+nearby.optJSONObject(i).optString("name")+"说话");
         labels.add("让 AI 解析输入 · 1 次请求");
-        labels.add("查看近期已知事件");
+        labels.add("查看近期已知事件");labels.add("叙事篇幅与节奏");
         new AlertDialog.Builder(a).setTitle("更多操作").setItems(labels.toArray(new String[0]),(d,i)->{
             if(i==nearby.length())propose();
-            else if(i>nearby.length())a.screen("history");
+            else if(i==nearby.length()+1)a.screen("history");
+            else if(i==nearby.length()+2)a.settings.narrativeSettings();
             else{
                 JSONObject target=nearby.optJSONObject(i);
                 String prefix="对"+target.optString("name")+"说：";

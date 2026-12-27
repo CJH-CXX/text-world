@@ -255,7 +255,7 @@ class FastWorld(LiteWorld):
             self.client=model_client;self.offline=offline;self.closed=False
             self.kernel.db.execute('CREATE TABLE IF NOT EXISTS lite_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL)')
             self.kernel.db.commit();row=self.kernel.db.execute("SELECT value FROM lite_settings WHERE key='mode'").fetchone()
-            self.mode=row[0] if row else 'ultra';self.calls=[];self.routes={}
+            self.mode=row[0] if row else 'ultra';self.calls=[];self.routes={};self.decision_issues={}
             if mode is not None:self.set_mode(mode)
             self.kernel.revision() # Validate before any metadata/read endpoint uses this lease.
         except BaseException:
@@ -275,7 +275,7 @@ class FastWorld(LiteWorld):
             batch_decide=lambda packets:self.decide_batch(packets,player,action))
         s=self.kernel.verify()
         return {'time':s['time'],'mode':self.mode,'offline':self.offline,'before':before,
-                'through':self.kernel.revision(),'routes':dict(self.routes),'calls':list(self.calls),'results':results}
+                'through':self.kernel.revision(),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
 
     def story(self,actor=None,after=0):
         return narrative.render(self.kernel.collect('actor' if actor else 'god',actor,after),title='文字世界')
