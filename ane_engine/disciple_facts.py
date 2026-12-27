@@ -53,6 +53,9 @@ def _disciple(kernel,f,r,viewer,side,seq,ordinals=()):
     q=deepcopy(f);status=r['status'];peer=r['target'] if side=='master' else r['master']
     name=_visible_label(kernel,viewer,seq,peer)
     group=_group(r['group'])
+    actual=kernel.state(through=seq)
+    g=(actual.get('civilization') or {}).get('groups',{}).get(r['group'],{})
+    if viewer in (g.get('members') or {}) and isinstance(g.get('label'),str) and g['label'].strip():group=g['label'][:80]
     text={
       ('pending','master'):'我已向'+name+'提出收徒邀请，对方尚未决定，未登记师徒关系。',
       ('pending','disciple'):'我收到'+name+'的收徒邀请，尚未决定是否接受。',

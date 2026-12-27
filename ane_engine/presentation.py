@@ -7,6 +7,7 @@ from decimal import Decimal,InvalidOperation
 from urllib.error import HTTPError,URLError
 from copy import deepcopy
 from .disciple_guard import unsupported_discipleship,binding_supported
+from .archive_org_guard import unsupported_archive_org
 
 MAX_RAW=40000
 ID=re.compile(r'(?:[EBISRP][0-9]+(?:\.[0-9]+){0,3})\Z')
@@ -481,7 +482,7 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False,disciple_context=False):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False,disciple_context=False,archive_org_labels=()):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
     player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
@@ -523,6 +524,7 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
             cited_facts=[known[i] for i in refs]
+            if unsupported_archive_org(bare,cited_facts,archive_org_labels):raise PresentationError('unsettled_historical_org_claim')
             if disciple_context and unsupported_discipleship(bare,cited_facts,player_name):raise PresentationError('unsettled_discipleship_claim')
             if _unsupported_membership(bare,cited_facts):raise PresentationError('unsettled_membership_claim')
             if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')

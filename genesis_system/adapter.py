@@ -347,9 +347,9 @@ def panels(w, actor):
             {'label':s['actors'][other].get('name',other),'interactions':rel['interactions'],'source':'自己的交往记录或已确认开局关系'}
             for other,rel in v['relations'].items() if other in s['actors']]))
         ps.append(_panel('organizations','organization','身边的组织',[
-            {'label':('初建宗门' if gid=='opening_sect' else '绑定宗门' if gid==sy.get('quest_group') else gid),
+            {'label':g.get('label') or ('初建宗门' if gid=='opening_sect' else '绑定宗门' if gid==sy.get('quest_group') else gid),
              'id':gid,'status':g['status'],'status_text':{'proposed':'初建','active':'已形成'}.get(g['status'],g['status']),
-             'own_role':g.get('members',{}).get(actor),
+             'own_role':g.get('members',{}).get(actor),**({'own_role_text':('已确认现任管理者' if g.get('members',{}).get(actor)=='founder' else None),'archive_existing':True} if g.get('archive_existing') is True else {}),
              'known_members':len(g.get('members',{})),'goal':g.get('goal','')}
             for gid,g in v['groups'].items()]))
         ps.append(_panel('jobs','tasks','当地工作',[{'label':job['label'],'item':jid,

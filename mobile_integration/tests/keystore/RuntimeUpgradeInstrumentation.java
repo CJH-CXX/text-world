@@ -76,7 +76,7 @@ public final class RuntimeUpgradeInstrumentation extends Instrumentation{
     }
     private void after(Bundle result)throws Exception{
         Context c=getTargetContext();long version=c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();
-        need(version==16,"Expected exact newer APK code16");
+        need(version==17,"Expected exact newer APK code17");
         File mark=new File(c.getNoBackupFilesDir(),STATE);
         need(mark.isFile()&&mark.length()>0&&mark.length()<=65536,"Old QA fixture lost");
         JSONObject old=new JSONObject(new String(Files.readAllBytes(mark.toPath()),StandardCharsets.UTF_8));

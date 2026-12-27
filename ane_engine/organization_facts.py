@@ -7,14 +7,15 @@ separate legally visible result. No private motivations, profile, balance,
 or unjoined group's roster is included. No fabricated cause or rank.
 """
 from .actor_views import visible_actor_labels,UNKNOWN_CONTACT
+from .archive_org import include_archive_registration
 
 def _groups(state):
     c=state.get('civilization') or {}
     g=c.get('groups') or {}
     return g if isinstance(g,dict) else {}
-def _label(group):
+def _label(group,verified_label=None):
     from presentation_units import organization_label
-    name=organization_label(group)
+    name=verified_label if isinstance(verified_label,str) and verified_label.strip() else organization_label(group)
     return name[:80] if isinstance(name,str) and any('\u3400'<=x<='\u9fff' for x in name) else '本人所属组织'
 
 def visible_membership_facts(kernel,rows,viewer,after,through):
@@ -54,7 +55,7 @@ def visible_membership_facts(kernel,rows,viewer,after,through):
                 if not isinstance(known,str) or not known or known==UNKNOWN_CONTACT or known==a:
                     safe_actor=None;name='一名成员'
                 else:safe_actor=a;name=known
-                group=_label(gid);event='加入' if joined else '退出'
+                group=_label(gid,new.get('label') or old.get('label'));event='加入' if joined else '退出'
                 sentence=f'{name}在{group}的登记中实际{event}；这是组织成员身份变化，不代表拜师、亲传、忠诚或感情变化。'
                 ix=85000+j;rid=f'E{seq}.{ix}'
                 out.append({'id':rid,'seq':seq,'index':ix,'time':row['time'],'kind':'civ_member_change','actor':safe_actor,'sentence':sentence,'weight':9,
@@ -64,5 +65,6 @@ def visible_membership_facts(kernel,rows,viewer,after,through):
     return out
 
 def include_membership(kernel,rows,facts,viewer,after,through):
+    facts=include_archive_registration(rows,facts,viewer,after,through)
     added=visible_membership_facts(kernel,rows,viewer,after,through)
     return sorted(facts+added,key=lambda f:(f['seq'],f['index'])) if added else facts

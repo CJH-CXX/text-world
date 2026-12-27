@@ -18,7 +18,7 @@ def snapshot(world):
     from portable_runtime import _legacy_export_portable,portable_state
     p=json.loads(_legacy_export_portable(world)['content']);rows=world.kernel.records();state=world.kernel.verify();d=state.get('domain')
     orig=portable_state(world);initial=P.initial_revision(orig)
-    advanced=bool(len(rows)>initial and d and (d['schema'] in ('TW-domain-2','TW-domain-3','TW-domain-4','TW-domain-5') or d.get('receipts') or d.get('config_receipts') or d.get('gift_receipts')))
+    advanced=bool(len(rows)>initial and d and (d['schema'] in ('TW-domain-2','TW-domain-3','TW-domain-4','TW-domain-5') or d.get('receipts') or d.get('config_receipts') or d.get('gift_receipts') or state.get('organization_migrations') or any(e.get('kind')=='civ_org_migration' for e in rows)))
     if not advanced:return p,rows,state,False
     p['resources']['domain_version']=d['schema'];p['resources']['domain_reserves']=copy.deepcopy(d.get('reserves',{}))
     if d['schema']=='TW-domain-5':p['resources']['discipleship_policy']=copy.deepcopy(d['discipleship_policy'])
@@ -37,7 +37,7 @@ def snapshot(world):
         p['characters'].append({'id':aid,'name':person['name'],'role':person.get('occupation'),'attributes':{},'location_id':loc,'reported_location_id':loc,
             'position_status':'runtime_confirmed' if loc else 'unknown','source_path':'/extensions/runtime_checkpoint/actual_actor_arrivals','position_evidence':[]})
     place=p['current_state']['location_id'];p['current_state']['scene_actor_ids']=['a']+[x['id'] for x in p['characters'] if place is not None and x['location_id']==place and x['id'] not in state['world'].get('busy',{})]
-    rt=p['extensions']['runtime_checkpoint'];rt.update(requires_event_replay=True,configuration_history=copy.deepcopy(d.get('config_receipts',[])),
+    rt=p['extensions']['runtime_checkpoint'];rt.update(requires_event_replay=True,**({'organization_migrations':copy.deepcopy(state['organization_migrations'])} if state.get('organization_migrations') else {}),configuration_history=copy.deepcopy(d.get('config_receipts',[])),
         gift_receipts=copy.deepcopy(d.get('gift_receipts',[])),gifts=copy.deepcopy(d.get('gifts',{})),gift_accounts=copy.deepcopy(d.get('gift_accounts',{})),gift_counter=d.get('gift_counter',0),
         **({'discipleship_policy':copy.deepcopy(d['discipleship_policy']),'disciple_offers':copy.deepcopy(d['disciple_offers']),'disciple_bindings':copy.deepcopy(d['disciple_bindings']),'disciple_receipts':copy.deepcopy(d['disciple_receipts']),'disciple_counter':d['disciple_counter']} if d['schema']=='TW-domain-5' else {}),
         domain_rules=copy.deepcopy(d['rules']),actual_actor_arrivals=[e['receipt']['spawned'] for e in rows if e.get('kind')=='actor_spawn'],domain_state_sha256=P.digest(d),

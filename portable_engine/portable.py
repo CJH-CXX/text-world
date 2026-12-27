@@ -531,7 +531,7 @@ def requires_event_replay(p):
     ext=p.get('extensions',{});rt=ext.get('runtime_checkpoint',{}) if isinstance(ext,dict) else {}
     if not isinstance(rt,dict):rt={}
     return bool(isinstance(ext,dict) and 'runtime_replay' in ext or rt.get('requires_event_replay') is True or
-                p.get('metadata',{}).get('provenance')=='runtime_export' and (p.get('resources',{}).get('domain_version') in ('TW-domain-3','TW-domain-4','TW-domain-5') or any(rt.get(k) for k in ('domain_receipts','configuration_history','gift_receipts','gifts','gift_accounts'))))
+                p.get('metadata',{}).get('provenance')=='runtime_export' and (p.get('resources',{}).get('domain_version') in ('TW-domain-3','TW-domain-4','TW-domain-5') or any(rt.get(k) for k in ('domain_receipts','configuration_history','gift_receipts','gifts','gift_accounts','organization_migrations'))))
 
 def _validate(p):
     """Strict local schema checks, provenance consistency and references.

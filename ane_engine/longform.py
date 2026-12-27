@@ -16,9 +16,10 @@ from .style_policy import theme,select_skills
 from .style_presets import presentation_preferences
 from .episode_span import prepare_interval,MAX_CURRENT_FACTS
 from .editorial_flow import scene_brief,check_editorial_flow,prose_profile
-from .portable_history import is_portable_root,continuation_revision,portable_continuation,portable_model_projection,is_initial_import_observation,PortableHistoryError
+from .portable_history import is_portable_root,continuation_revision,portable_continuation,portable_model_projection,is_initial_import_observation,PortableHistoryError,administrative_import_only
 from .actor_views import visible_actor_labels,dynamic_visible_context,display_dynamic_fact,spawn_enabled
-from .settlement_facts import augment_settlement_facts,settlement_notices,CONFIG_KIND
+from .settlement_facts import augment_settlement_facts,settlement_notices,CONFIG_KIND,ADMIN_KINDS
+from .archive_org import owner_archive_snapshots
 from .scene_material import prepare_scene_material,readable_text,count_review_failures
 from .organization_facts import include_membership
 from .disciple_facts import include_discipleship
@@ -151,6 +152,11 @@ def _snapshot(kernel,viewer,bound,rows,st,current,history,gate=None):
             add('own_identity','玩家自身身份：'+occupation[:120]+'。','profile.occupation')
         paths=[str(places.get(r.get('to'),{}).get('label',r.get('to')))[:120] for r in w.get('routes',[])][:6]
         if paths:add('visible_routes','玩家所在地点的已知可通行地点：'+'、'.join(paths)+'。','world.routes')
+    archives=owner_archive_snapshots(state,viewer)
+    if gate is not None:gate['archive_org_labels']=tuple(info['name'] for _,info in archives)
+    for text,info in archives:
+        add('archive_org_snapshot',text,'actor-own.organization_migration/current_roster')
+        out[-1]['archive_org']=info
     if st.psychology!='关闭':
         co=p.get('cognition',{});dr=c.get('drives',{});hints=[]
         if co.get('fatigue',0)>=.7:hints.append('自己的疲劳已高')
@@ -165,6 +171,7 @@ def _project(f,scope,names,phase):
     if 'compression' in f:x['compression']=deepcopy(f['compression'])
     if isinstance(f.get('settlement'),dict):x['settlement']=deepcopy(f['settlement'])
     if isinstance(f.get('membership'),dict):x['membership']=deepcopy(f['membership'])
+    if isinstance(f.get('archive_org'),dict):x['archive_org']=deepcopy(f['archive_org'])
     return x
 
 def _draft(raw,source,current,target,scene,st):
@@ -308,7 +315,10 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
         bound=len(rows) if through is None else through
         if type(bound)is not int or type(after)is not int or not 0<=after<=bound<=len(rows) or bound<portable_anchor:
             raise PortableHistoryError('portable_checkpoint_invalid')
-        untouched=all(r.get('kind')=='schedule' for r in rows[portable_anchor:bound])
+        # Default checkpoint read stays at the original scene after only
+        # administrative events. An explicit admin event interval still
+        # has its own deterministic factual notice, not a regenerated opening.
+        untouched=all(r.get('kind')=='schedule' for r in rows[portable_anchor:bound]) or ((after<portable_anchor or opening) and administrative_import_only(rows,portable_anchor,bound))
         if untouched:
             return _portable_base(studio,kernel,world_id,player_id,viewer,rows,bound,settings,scene)
         if opening:raise PortableHistoryError('portable_opening_already_continued')
@@ -393,7 +403,7 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
         rows,current,history,coverage=_facts(kernel,viewer,base,st,portable_anchor)
         result['interval']=coverage
         result['settlement_notices']=settlement_notices(current)
-        admin_only=bool(current) and all(f['kind']==CONFIG_KIND for f in current)
+        admin_only=bool(current) and all(f['kind'] in ADMIN_KINDS for f in current)
         domain_seed=rows[0].get('domain_seed') or (rows[0].get('textworld_genesis') or {}).get('portable_world',{}).get('domain_seed') or {}
         settlement_context=domain_seed.get('schema') in ('TW-domain-4','TW-domain-5') or any(isinstance(f.get('settlement'),dict) for f in current+history)
         disciple_context=domain_seed.get('schema')=='TW-domain-5' or any((f.get('settlement') or {}).get('kind') in ('disciple','disciple_reward','disciple_feedback','domain_training') for f in current+history)
@@ -426,6 +436,7 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
         names,snap=_snapshot(kernel,viewer,base['through'],rows,st,current,history,gate=actor_gate)
         settlement_context=settlement_context or bool(actor_gate.get('gift_enabled'))
         disciple_context=disciple_context or bool(actor_gate.get('disciple_enabled'))
+        archive_org_labels=tuple(sorted(set(actor_gate.get('archive_org_labels',()))|{f['archive_org']['name'] for f in current+history if isinstance(f.get('archive_org'),dict)}))
         if actor_gate.get('active'):
             current=[display_dynamic_fact(f,names,viewer) for f in current]
             history=[display_dynamic_fact(f,names,viewer) for f in history]
@@ -444,7 +455,9 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
             result['sections'][0]['paragraphs']=ps;result['sections'][0]['source_index']=idx
             result.update({'text':facttext,'factual_text':facttext,'renderer':'interval_factual','length_chars':words(facttext)})
         if admin_only:
-            result['literary_reason']='administrative_config_only';result['renderer']='verified_configuration_notice';return finish()
+            migration=any(f['kind']=='civ_org_migration' for f in current)
+            result['literary_reason']='administrative_org_migration_only' if migration else 'administrative_config_only'
+            result['renderer']='verified_organization_registration_notice' if migration else 'verified_configuration_notice';return finish()
         if not cfg.enabled and not force:result['literary_reason']='auto_disabled';return finish()
         if provider is None:return finish()
         if len(current)>MAX_CURRENT_FACTS:raise EpisodeRejected('too_many_current_facts')
@@ -485,6 +498,8 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
             payload['settlement_scope']='赠礼邀请仅锁定库存、等待对方独立决定，未完成交付；只有明确已接受的当前实际回执才转交，拒绝或取消只恢复原锁定物品。返还奖励必须有另外实际结算的returned回执，不因接受自动返还。规则配置是有限储备/设置的确认，不是已触发规则、领奖、赠送、入门或剧情完成。不得因赠礼推断好感、忠诚、亲传身份，或虚构数量/对方财产。'
         if disciple_context:
             payload['discipleship_scope']='收徒邀请尚未决定；普通加入组织不等于拜师。只有明确当前已接受的直接师徒登记回执才绑定，拒绝/取消未登记，离开组织后的 ended 回执表示关系失效。亲传绑定不等于好感、效忠或服从。另行实际 rewarded/credited 回执才有奖励或本人增长；不可自动发奖，不写其他人物的修习私密数据、储备或未结算数值。'
+        if archive_org_labels:
+            payload['organization_archive_scope']='原档组织登记只映射已明确确认的原有具名成员，不是今日新创宗、新入宗、收徒、直接绑定或发奖。原档声明人数与当前真实运行名册人数是两项不同事实；不得称未具名者已登记、拿历史总数冒充当前成员数或弟子数。原档金库未知，不能写成零或已转入资产，历史身份不推出好感、忠诚、师徒或新奖励。实际后续入宗/离宗、独立接受及真实结算仅引用新事件。'
         if actor_gate.get('active'):
             payload['actor_arrival_scope']='新人物实际到场不等于入宗、拜师、效忠或好感改变。只有真实当事人决定或可验证规则才有相关后果；不得猜测来客私有资料、修为或资产，仅用给定已知名字与事实。未知在场者只称未识之人，勿写后台人物ID。'
         if portable_anchor is not None:
@@ -528,7 +543,7 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
         # trim optional material before establishing live source agreement.
         trim_optional()
         if live_requested:
-            stream=NarrativeStream(on_stream,source,current,target,notes,player_name=names.get(viewer,viewer),psychology=st.psychology,portable_context=portable_anchor is not None,spawn_context=bool(actor_gate.get('active')),spawned_labels=actor_gate.get('visible',()),settlement_context=settlement_context,disciple_context=disciple_context)
+            stream=NarrativeStream(on_stream,source,current,target,notes,player_name=names.get(viewer,viewer),psychology=st.psychology,portable_context=portable_anchor is not None,spawn_context=bool(actor_gate.get('active')),spawned_labels=actor_gate.get('visible',()),settlement_context=settlement_context,disciple_context=disciple_context,archive_org_labels=archive_org_labels)
             stream.start(base['source_hash'],initial)
             result['stream_status']='live'
         elif callable(on_stream) or cancel is not None:result['stream_status']='unavailable'
@@ -563,7 +578,7 @@ def render_episode(studio,kernel,world_id,player_id,viewer,*,after=0,through=Non
             except PresentationError:raise EpisodeRejected(result['stream_error']) from None
         else:candidates,flags=normalize_response(raw)
         result['output_format']=flags['format']
-        paragraphs,bad,_,_=screen_paragraphs(candidates,source,current,flags,target,notes,player_name=names.get(viewer,viewer),psychology=st.psychology,portable_context=portable_anchor is not None,spawn_context=bool(actor_gate.get('active')),spawned_labels=actor_gate.get('visible',()),settlement_context=settlement_context,disciple_context=disciple_context)
+        paragraphs,bad,_,_=screen_paragraphs(candidates,source,current,flags,target,notes,player_name=names.get(viewer,viewer),psychology=st.psychology,portable_context=portable_anchor is not None,spawn_context=bool(actor_gate.get('active')),spawned_labels=actor_gate.get('visible',()),settlement_context=settlement_context,disciple_context=disciple_context,archive_org_labels=archive_org_labels)
         result['rejected_paragraphs']=bad
         result['presentation_diagnostics']={'candidate_paragraphs':len(candidates),'prechecked_paragraphs':len(paragraphs),'rejected_reasons':count_review_failures(bad),'invalid_rows':flags['invalid_rows'],'fact_count':len(source),'current_fact_count':len(current)}
         if not paragraphs:raise EpisodeRejected(result['stream_error'] or (bad[0]['reason'] if bad else 'draft_shape'))

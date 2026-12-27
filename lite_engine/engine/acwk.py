@@ -45,8 +45,11 @@ class Kernel:
         s['social']={a:social.initial(p) for a,p in s['actors'].items()}
         s['memory']={a:memory.initial() for a in s['actors']}
         s['cognition']={a:cog.initial(p) for a,p in s['actors'].items()}
-        for e in rows[1:]:
-            if e['kind']=='schedule': s['pending'].append(e)
+        for seq,e in enumerate(rows[1:],2):
+            if e['kind']=='civ_org_migration':
+                from organization_migration import apply_event
+                apply_event(s,root,e,seq)
+            elif e['kind']=='schedule': s['pending'].append(e)
             elif e['kind'] in ('civ_shock','civ_upgrade'):s['civilization']=e['civilization']
             elif e['kind']=='actor_spawn':
                 from domain_spawn import apply_m9

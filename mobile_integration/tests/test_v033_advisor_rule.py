@@ -162,6 +162,7 @@ class Tests(unittest.TestCase):
         with closing(FastWorld(self.root/(i+'.sqlite'),offline=True)) as w:return w.kernel.records()
     def test_real_mobile_token_no_mutation_until_confirmation(self):
         i=self.import_data();other=self.import_data();before=self.records(i);rev=len(before)
+        before_view=self.q('read',id=i);pending=before_view['portable_continuation']['pending_choices'];self.assertTrue(pending)
         with patch.object(lite.DeepSeek,'__call__',side_effect=AssertionError('local proposed rule paid call')):
             r=self.q('advisor_rule_preview',id=i,revision=rev,text=EXCHANGE,online=True,allow_model=True) # no Key needed for local exact text
             self.assert_ready(r);self.assertRegex(r['token'],'^[a-f0-9]{32}$')
@@ -175,6 +176,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(committed['domain']['inventory']['guide']['amount'],1)
             self.assertEqual(self.records(i)[:-1],before)
             self.assertEqual(self.records(i)[-1]['kind'],'domain_rule_config')
+            self.assertTrue(committed['portable_continuation']['can_continue_import'])
+            self.assertEqual(committed['portable_continuation']['pending_choices'],pending)
+            self.assertEqual(committed['portable_continuation']['pending_threads'],before_view['portable_continuation']['pending_threads'])
+            for kind,content in [('native_backup',self.q('backup_export',id=i)['content']),('external_json',self.q('portable_export',id=i)['content'])]:
+                p=self.q('portable_preview',kind=kind,content=content,source_digest=hashlib.sha256(content.encode()).hexdigest())
+                z=self.q('portable_confirm',token=p['token'],source_digest=p['source_digest'],mode='multi',confirmed=True)['id']
+                v=self.q('read',id=z);self.assertTrue(v['portable_continuation']['can_continue_import'])
+                self.assertEqual(v['portable_continuation']['pending_choices'],pending);self.assertEqual(v['chapter_source'],before_view['chapter_source'])
             self.assertEqual(self.q('usage')['calls'],0)
             again=self.q('rule_config_confirm',**args);self.assertFalse(again['rule_config_committed'])
             self.assertEqual(self.records(i)[-1]['kind'],'domain_rule_config')

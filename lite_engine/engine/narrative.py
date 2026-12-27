@@ -3,7 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
 from presentation_units import currency_for_metadata
-IMPORTANT={'domain_disciple':8,'domain_disciple_response':9,'domain_gift':8,'domain_gift_response':9,'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
+IMPORTANT={'civ_org_migration':9,'domain_disciple':8,'domain_disciple_response':9,'domain_gift':8,'domain_gift_response':9,'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
 RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
 # Static labels for the versioned shop, copied from the confirmed catalogue.
 # No runtime dependency on genesis_system and no change to legacy labels.
@@ -170,6 +170,10 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='civ_org_migration' and seq>after:
+            r=row.get('receipt') or {}
+            if viewer==r.get('owner') and viewer is not None:
+                i+=1;_fact(out,seq,i,t,'civ_org_migration',viewer,f'原档中的组织「{_short(r["name"])}」已按明确确认名单登记为实际运行组织，共{r["operational_member_count"]}位具名成员。不是新成立或新入宗；没有发放历史奖励或凭空转移金库。',9)
         elif kind=='domain_disciple' and seq>after:
             g=row.get('receipt') or {}
             if viewer in (g.get('master'),g.get('target')) and viewer is not None:

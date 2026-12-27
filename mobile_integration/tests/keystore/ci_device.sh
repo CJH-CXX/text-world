@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V034OrganizationInstrumentation.java" "tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -33,6 +33,7 @@ QASPAWN
 python -B tests/make_v032_goal_device_assets.py .. "$D/instrument-assets"
 python -B tests/make_v033_advisor_device_asset.py .. "$D/instrument-assets"
 python -B tests/make_v033_disciple_device_assets.py .. "$D/instrument-assets"
+python -B tests/make_v034_org_device_assets.py .. "$D/instrument-assets"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/instrument-assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
@@ -70,7 +71,7 @@ V033_RC=0
 if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.3.3.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.3.4.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
@@ -112,6 +113,7 @@ v033_run(){
 }
 v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
 v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
+v033_run V034OrganizationInstrumentation v034-organization-device administrative_preserved_pending historical_never_selectable explicit_preview_no_commit actual_named_mapping_no_reward owner_only_proposed uncertain_source_blocked
 else echo "Focused real URI controls; previous Keystore/JNI/creation tests remain separate evidence.";fi
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is
 # not automatable. The test APK fixture Activity is not a production picker.

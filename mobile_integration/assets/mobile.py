@@ -14,7 +14,7 @@ import world_shelf as shelf
 import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
 from save_publish import seal_sqlite,publish_new,recover,is_publish_pending
-PENDING={}; INTENTS={}; PLANS={}; RULE_CONFIG_PLANS={}; PRACTICE_GOALS={}; PLAYER='device-reader'
+PENDING={}; INTENTS={}; PLANS={}; RULE_CONFIG_PLANS={}; PRACTICE_GOALS={}; PLAYER='device-reader'; ORG_MIGRATION_PLANS={}
 def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):return shelf.active_path(root,id)
@@ -195,7 +195,7 @@ class Meter:
  def presentation_stream(self,inst,pk,limit,on_delta=None,cancel=None):
   return self._meter(lambda i,p,n:self.real.presentation_stream(i,p,n,on_delta=on_delta,cancel=cancel or self.is_cancelled),inst,pk,limit)
 def portable_scope(w,include_continuation=True):
- from ane_engine.portable_history import is_portable_root,continuation_revision,portable_continuation
+ from ane_engine.portable_history import is_portable_root,continuation_revision,portable_continuation,has_player_continuation
  raw=record(w.kernel,1)
  if not is_portable_root(raw):return {'portable_world':False,'portable_system_enabled':False,'portable_continuation':None,'domain':None}
  # The portable root and nested domain seed have already passed actual
@@ -203,13 +203,16 @@ def portable_scope(w,include_continuation=True):
  from portable_engine.portable import verify_root_extension
  from domain_ledger import view as domain_view
  ext=raw['textworld_genesis']['portable_world'];verify_root_extension(ext)
- base=continuation_revision(w.kernel)
- total=revision(w.kernel);actual=episodes.last_batch(w.kernel)
+ rows=w.kernel.records();base=continuation_revision(w.kernel,rows)
+ total=len(rows)
  p=ext['portable']
  systems=[{'id':x['id'],'label':x['label'],'currency_id':x.get('currency_id')} for x in p.get('systems',[]) if x.get('owner')=='a' and x.get('enabled') is True]
  result={'portable_world':True,'portable_system_enabled':bool(systems),'portable_systems':systems,
-         'portable_continuation':None,'portable_anchor':base,'domain':domain_view(w.kernel,'a')}
- if include_continuation and actual<=base:
+         'portable_continuation':None,'portable_anchor':base,'domain':domain_view(w.kernel,'a'),'organization_migrations':[r for r in w.kernel.verify().get('organization_migrations',{}).values() if r.get('owner')=='a']}
+ # Only a real accepted bound-player batch consumes the old narrative choices.
+ # Rule/organization configuration, trades, gifts and NPC-only or failed player
+ # batches remain actual events, but do not execute an imported suggestion.
+ if include_continuation and not has_player_continuation(rows,base,total,'a'):
   full=portable_continuation(w.kernel,'a',through=total)
   # Archive excerpts and source chapters are deliberately NOT repeated in
   # every UI response. The owner explicitly pages portable_history.
@@ -218,17 +221,18 @@ def portable_scope(w,include_continuation=True):
 def settlement_notices_for(w,after,through):
  from ane_engine.settlement_facts import augment_settlement_facts,settlement_notices,CONFIG_KIND
  from ane_engine.disciple_facts import include_discipleship
+ from ane_engine.archive_org import include_archive_registration,EVENT
  if type(after)is not int or type(through)is not int or not 0<=after<=through:return []
  relevant=False
  for i in range(after+1,through+1):
   e=record(w.kernel,i)
-  if e.get('kind') in ('domain_gift','domain_disciple','domain_rule_config',CONFIG_KIND) or (e.get('kind')=='batch' and (e.get('domain_gift_receipts') or e.get('domain_disciple_receipts'))) or (e.get('kind')=='domain_tx' and any(isinstance((e.get('receipt') or {}).get(key),dict) for key in ('gift_return','disciple_reward','feedback','training'))):
+  if e.get('kind') in ('domain_gift','domain_disciple','domain_rule_config',CONFIG_KIND,EVENT) or (e.get('kind')=='batch' and (e.get('domain_gift_receipts') or e.get('domain_disciple_receipts'))) or (e.get('kind')=='domain_tx' and any(isinstance((e.get('receipt') or {}).get(key),dict) for key in ('gift_return','disciple_reward','feedback','training'))):
    relevant=True;break
  if not relevant:return []
  facts=collect(w.kernel,mode='actor',actor='a',after=after,through=through)['facts']
  rows=narrative_rows(w.kernel,after,through)
  facts=include_discipleship(w.kernel,rows,augment_settlement_facts(rows,facts,'a',after,through),'a',after,through)
- return settlement_notices(facts)
+ return settlement_notices(include_archive_registration(rows,facts,'a',after,through))
 def read(w,id,root,client=None,events=None):
  m=metadata(w);coin=currency(w);panel=visible_panel(w);cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
  # Current, player-visible prices only. This is display metadata, never
@@ -298,7 +302,10 @@ def read(w,id,root,client=None,events=None):
  # The first read may expose a bounded known checkpoint; never request
  # opening prose or automatically perform a pending original choice.
  continuity=imported.get('portable_continuation')
- if continuity:
+ # If an independent actor or a rejected player attempt produced a real
+ # post-import batch, keep that actual chapter visible and attach the still
+ # unexecuted archive choices separately. Never replace new facts with old text.
+ if continuity and seq<=imported.get('portable_anchor',0):
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
  return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
@@ -353,6 +360,8 @@ def _handle(q,events=None):
    purge_config_tokens(root,q['id'])
    for tok,row in list(PRACTICE_GOALS.items()):
     if row['root']==str(root.resolve()) and row['world']==q['id']:PRACTICE_GOALS.pop(tok,None)
+   for tok,row in list(ORG_MIGRATION_PLANS.items()):
+    if row['root']==str(root.resolve()) and row['world']==q['id']:ORG_MIGRATION_PLANS.pop(tok,None)
   return result
  if op=='portable_preview':
   from portable_runtime import preview
@@ -452,7 +461,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','domain_disciple','practice_goal_preview') or not q.get('online',False)
+ offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','domain_disciple','practice_goal_preview','organization_import_inspect','organization_import_preview','organization_import_confirm') or not q.get('online',False)
  # Advisor rule proposals default offline; ordinary advisor calls still use their existing stream protocol.
  if op=='advisor_rule_preview':
   require(type(q.get('allow_model',False)) is bool,'模型解析授权必须明确')
@@ -492,6 +501,32 @@ def _handle(q,events=None):
     require(rev==revision(w.kernel),'世界已变化，请重新核对规则')
     result['token']=config_token(root,id,rev,draft,candidate)
    return {'id':id,'revision':rev,**result,'usage':totals(root)}
+  if op in ('organization_import_inspect','organization_import_preview','organization_import_confirm'):
+   from organization_migration import inspect_sources,preview as org_preview,execute as org_execute
+   rev=q.get('revision');require(type(rev)is int and rev>=1,'迁移版本无效')
+   path=str(root.resolve());now=time.monotonic()
+   if op=='organization_import_inspect':
+    require(rev==revision(w.kernel),'世界已变化，请刷新')
+    return {'id':id,**inspect_sources(w.kernel,'a')}
+   if op=='organization_import_preview':
+    require(rev==revision(w.kernel),'世界已变化，请重新核对')
+    result=org_preview(w.kernel,'a',q.get('org_id'),q.get('members'),rev);candidate=result['candidate']
+    for token,row in list(ORG_MIGRATION_PLANS.items()):
+     if row['expires']<=now or (row['root']==path and row['world']==id):ORG_MIGRATION_PLANS.pop(token,None)
+    while len(ORG_MIGRATION_PLANS)>=32:ORG_MIGRATION_PLANS.pop(next(iter(ORG_MIGRATION_PLANS)))
+    token=uuid.uuid4().hex;ORG_MIGRATION_PLANS[token]={'root':path,'world':id,'revision':rev,'candidate':candidate,'expires':now+600,'request':None}
+    return {'id':id,'revision':rev,'token':token,**result}
+   require(q.get('confirmed') is True and isinstance(q.get('token'),str) and isinstance(q.get('request'),str),'需明确确认具名历史组织名单')
+   stored=ORG_MIGRATION_PLANS.get(q['token'])
+   require(stored and stored['root']==path and stored['world']==id and stored['revision']==rev and stored['expires']>now,'源组织迁移预览已失效')
+   c=stored['candidate'];require(q.get('candidate_sha256')==c['candidate_sha256'] and q.get('source_digest')==c['source_digest'],'确认的来源或名单与实际预览不一致')
+   require(stored['request'] in (None,q['request']),'此预览已用于另一请求')
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   stored['request']=q['request'];events.phase('settling');before=revision(w.kernel)
+   receipt=org_execute(w.kernel,'a',q['request'],rev,c['org_id'],[m['actor'] for m in c['selected_members']],c['candidate_sha256'],c['source_digest'],confirmed=True)
+   changed=revision(w.kernel)>before
+   if changed:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   return {**read(w,id,root),'organization_migration_receipt':receipt,'organization_migration_committed':changed,'outcome':'原有组织已按明确确认的具名名单登记，不算新成立、新入宗或收徒，未发奖励。' if changed else '此组织迁移已结算，未重复登记。'}
   if op in ('rule_config_inspect','rule_config_preview','rule_config_confirm'):
    from rule_config import inspect_sources,preview_rule,commit_rule
    rev=q.get('revision')

@@ -387,7 +387,8 @@ final class StoryFlow {
                     ||("disciple".equals(kind)&&java.util.Arrays.asList("pending","accepted","rejected","cancelled","ended").contains(state))
                     ||("disciple_reward".equals(kind)&&"rewarded".equals(state))
                     ||("disciple_feedback".equals(kind)&&"credited".equals(state))
-                    ||("domain_training".equals(kind)&&java.util.Arrays.asList("training_started","training_completed","training_interrupted").contains(state));
+                    ||("domain_training".equals(kind)&&java.util.Arrays.asList("training_started","training_completed","training_interrupted").contains(state))
+                    ||("organization_migration".equals(kind)&&"registered".equals(state));
                 boolean realReward=java.util.Arrays.asList("returned","rewarded","credited").contains(state);
                 if(!valid||!ref.matches("E[1-9][0-9]*\\.[1-9][0-9]*")||n.optLong("revision")<=0||n.optLong("revision")>rev
                     ||n.optBoolean("reward")!=realReward||title.isEmpty()||title.length()>100||text.isEmpty()||text.length()>600||!seen.add(ref))continue;
@@ -907,6 +908,8 @@ claimSystem(id,item,rev);
             a.add("核对原文规则与作者建议",()->RuleConfigSheet.open(a));
         if(AdvisorRuleFlow.supported(a.view))
             a.margin(a.body,smallLink("按原话提出规则",a.ACCENT,advisorRules::open),2,4);
+        if(OrganizationMigrationFlow.supported(a.view))
+            a.margin(a.body,smallLink("原档组织映射",a.ACCENT,()->OrganizationMigrationFlow.open(a)),2,4);
         if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
             a.add("赠礼邀约与已回应记录",()->GiftFlow.open(a));
         if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)

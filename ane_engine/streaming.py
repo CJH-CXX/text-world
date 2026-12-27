@@ -71,8 +71,8 @@ def complete_rows(raw):
     return complete[:40],'plaintext_prefix'
 
 class NarrativeStream:
-    def __init__(self,emit,source,current,target,notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False,disciple_context=False):
-        self.emit=emit;self.source=source;self.current=current;self.target=target;self.notes=notes;self.player_name=player_name;self.psychology=psychology;self.portable_context=portable_context;self.spawn_context=spawn_context;self.spawned_labels=tuple(spawned_labels);self.settlement_context=settlement_context;self.disciple_context=disciple_context
+    def __init__(self,emit,source,current,target,notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False,disciple_context=False,archive_org_labels=()):
+        self.emit=emit;self.source=source;self.current=current;self.target=target;self.notes=notes;self.player_name=player_name;self.psychology=psychology;self.portable_context=portable_context;self.spawn_context=spawn_context;self.spawned_labels=tuple(spawned_labels);self.settlement_context=settlement_context;self.disciple_context=disciple_context;self.archive_org_labels=tuple(archive_org_labels)
         self.content='';self.delta_count=0;self.emitted=[];self.delivered_count=0;self.accepted=[];self.rows=[];self.format='pending'
         self.over_limit=False;self.callback_failed=False;self.started=time.monotonic()
     def event(self,typ,**values):
@@ -102,7 +102,7 @@ class NarrativeStream:
         self.rows=rows;self.format=fmt
         try:
             normalized,flags=normalize_response(rows)
-            accepted,_,_,_=screen_paragraphs(normalized,self.source,self.current,flags,self.target,self.notes,player_name=self.player_name,psychology=self.psychology,portable_context=self.portable_context,spawn_context=self.spawn_context,spawned_labels=self.spawned_labels,settlement_context=self.settlement_context,disciple_context=self.disciple_context)
+            accepted,_,_,_=screen_paragraphs(normalized,self.source,self.current,flags,self.target,self.notes,player_name=self.player_name,psychology=self.psychology,portable_context=self.portable_context,spawn_context=self.spawn_context,spawned_labels=self.spawned_labels,settlement_context=self.settlement_context,disciple_context=self.disciple_context,archive_org_labels=self.archive_org_labels)
         except PresentationError:return
         self.accepted=accepted
         # Prefix parsing is append-only. Should a malformed provider change

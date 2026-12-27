@@ -31,7 +31,7 @@ if verify_only:
     raise SystemExit(0)
 out=p/'dist/public/releases-next';out.mkdir(parents=True,exist_ok=True)
 name=orig.name;data=orig.read_bytes();sig=lambda d:sha256(d).hexdigest()
-j={'schema':'TW-release-1','package':package,'versionCode':version,'versionName':version_name,'abi':'arm64-v8a','apk':'releases-next/'+name,'size':len(data),'sha256':sig(data),'notes':'世界意识真实规则提案及二次确认、V5明确收徒许可与独立人物接受或拒绝，实际有限奖励与修习反馈；旧档与阶段玩法保留。','chunks':[]}
+j={'schema':'TW-release-1','package':package,'versionCode':version,'versionName':version_name,'abi':'arm64-v8a','apk':'releases-next/'+name,'size':len(data),'sha256':sig(data),'notes':'新增原档组织具名名单核对和明确确认，历史总人数与实际运行成员分开，未知金库不转资产、不自动招募或奖励；原先收徒、阶段与旧档保留。','chunks':[]}
 for i,start in enumerate(range(0,len(data),1024*1024),1):
  x=data[start:start+1024*1024];n=name+'.part'+str(i).zfill(3);(out/n).write_bytes(x);j['chunks'].append({'path':'releases-next/'+n,'size':len(x),'sha256':sig(x)})
 (out/'latest.json').write_text(json.dumps(j,indent=2,ensure_ascii=False)+'\n')

@@ -111,6 +111,9 @@ class FastKernel(Kernel):
             check(hashlib.sha256((prev+body).encode()).hexdigest()==h,'hash mismatch')
             e=json.loads(body)
             if n==0:s=_root(e)
+            elif e['kind']=='civ_org_migration':
+                from organization_migration import apply_event
+                root=json.loads(self.db.execute('SELECT body FROM log WHERE seq=1').fetchone()[0]);apply_event(s,root,e,seq)
             else:_apply(s,e)
             # Narrow projection, solely for the optional existing system reward/receipt API.
             summary={'kind':e['kind']}

@@ -8,7 +8,8 @@ from copy import deepcopy
 
 GIFT_KINDS={'domain_gift','domain_gift_response'}
 CONFIG_KIND='domain_rule_configured'
-STATUSES={'pending','accepted','rejected','cancelled','returned','configured','ended','rewarded','credited','training_started','training_completed','training_interrupted'}
+ADMIN_KINDS=frozenset((CONFIG_KIND,'civ_org_migration'))
+STATUSES={'pending','accepted','rejected','cancelled','returned','configured','ended','rewarded','credited','training_started','training_completed','training_interrupted','registered'}
 _RESPONSE_SCHEMA='TW-gift-response-1'
 _OFFER_SCHEMA='TW-gift-receipt-1'
 _CONF_SCHEMA='textworld.domain-rule-config-event/1'
@@ -113,12 +114,13 @@ def settlement_notices(facts):
         kind=info['kind'];status=info['status']
         if kind=='disciple':
             label={'pending':'收徒邀请待回应','accepted':'师徒关系已实际登记','rejected':'收徒邀请被拒绝','cancelled':'收徒邀请已取消','ended':'师徒登记已失效'}[status]
-        else:label={'pending':'赠礼待回应','accepted':'赠礼已接受／实际转交','rejected':'赠礼被拒绝','cancelled':'赠礼已取消','returned':'实际返还已结算','configured':'规则设置已确认','rewarded':'收徒奖励已实际结算','credited':'本人修习反馈已实际结算','training_started':'修习已开始','training_completed':'本人修习已结算','training_interrupted':'修习已中断'}[status]
+        else:label={'registered':'原档组织登记确认','pending':'赠礼待回应','accepted':'赠礼已接受／实际转交','rejected':'赠礼被拒绝','cancelled':'赠礼已取消','returned':'实际返还已结算','configured':'规则设置已确认','rewarded':'收徒奖励已实际结算','credited':'本人修习反馈已实际结算','training_started':'修习已开始','training_completed':'本人修习已结算','training_interrupted':'修习已中断'}[status]
         row={'ref':f['id'],'revision':f['seq'],'kind':kind,'status':status,'title':label,
              'text':f['sentence'],'reward':status in ('returned','rewarded','credited')}
         if kind=='gift':
             row.update({'label':info['label'],'quantity':info['quantity'],'side':info['side']})
         elif kind=='disciple':row.update({'counterparty':info['counterparty'],'group':info['group'],'side':info['side']})
+        elif kind=='organization_migration':row.update({k:info[k] for k in ('name','operational_member_count','declared_member_count','treasury_status')})
         # Configuration notice is non-fiction administrative status, not a
         # reward card. Pending/rejection/cancel never look like a reward.
         out.append(row)

@@ -50,6 +50,8 @@ final class WorldPanels {
             links.addView(a.space(10));
             a.flex(links, a.btn("叙事偏好", this::preferences));
             a.margin(a.body, links, 8, 0);
+            if(OrganizationMigrationFlow.supported(a.view))
+                a.margin(a.body,a.btn("原档组织映射",()->OrganizationMigrationFlow.open(a,result->apply(result,"panel"))),5,1);
         }
         int count = 0;
         for (int i = 0; i < groups.length(); i++) {
@@ -274,7 +276,8 @@ final class WorldPanels {
     }
 
     private void detail(LinearLayout card, JSONObject row) {
-        String label = name(row.optString("label"));
+        OrganizationMigrationProtocol.Receipt mapped=row.has("known_members")?OrganizationMigrationProtocol.receiptFor(a.view,row.optString("id")):null;
+        String label = mapped==null?name(row.optString("label")):mapped.candidate.name;
         String value = name(row.optString("value"));
         if(row.opt("value") instanceof Number && !row.optString("currency").isEmpty())value+=" "+row.optString("currency");
         if (row.has("max")) value += " / " + row.optString("max");
@@ -285,7 +288,8 @@ final class WorldPanels {
         }
         if (row.has("known_members")) {
             value = name(row.optString("status")) + "   ·   已知 " + row.optInt("known_members") + " 人";
-            if (!row.isNull("own_role")) value += "   ·   " + name(row.optString("own_role"));
+            if (!row.isNull("own_role")) value += "   ·   " +
+                (mapped!=null&&"founder".equals(row.optString("own_role"))?row.optString("own_role_text","现任运行管理者"):name(row.optString("own_role")));
             if (!row.optString("goal").isEmpty()) value += "\n" + name(row.optString("goal"));
         }
         boolean balance = "贡献点".equals(label);

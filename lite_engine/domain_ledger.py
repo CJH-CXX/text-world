@@ -210,6 +210,9 @@ def replay(rows):
     state=initialize(seed);need(state['owner'] in rows[0]['actors'],'invalid domain owner');_currency_check(rows[0],state)
     seen=set()
     for i,event in enumerate(rows[1:],1):
+        if event.get('kind')=='civ_org_migration':
+            rid=(event.get('command') or {}).get('request_id');need(key(rid) and rid not in seen,'duplicate domain/migration request')
+            seen.add(rid);continue
         if event.get('kind')==CONFIG_EVENT:
             from rule_config.commit import replay_event
             cmd=event.get('command') or {};need(cmd.get('request_id') not in seen,'duplicate domain request')

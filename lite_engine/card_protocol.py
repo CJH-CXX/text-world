@@ -195,9 +195,11 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
   rows=[_row('type','组织类型',ORG_TYPE.get(g.get('type'),'未公开')),_row('status','实际组织状态',ORG_STATUS.get(g.get('status'),'未公开')),
         _row('member_count','可知成员数',len(members))]
   if mine:
-   rows.append(_row('role','本人角色',ROLE_TEXT.get(members[actor],'成员')));rows+=_count_rows('vault','本人权限内公共库存',g.get('vault'))
+   rows.append(_row('role','本人角色','已确认现任管理者' if g.get('archive_existing') is True and members[actor]=='founder' else ROLE_TEXT.get(members[actor],'成员')))
+   if g.get('archive_existing') is True:rows.append(_row('archive_treasury','原档金库','未知，未转入当前账本'))
+   rows+=_count_rows('vault','本人权限内公共库存',g.get('vault'))
   if isinstance(g.get('goal'),str):rows.append(_row('public_goal','公开目标',g['goal']))
-  add('organization',gid,organization_label(gid),'member' if mine else 'observed',rows)
+  add('organization',gid,_label(g.get('label'),organization_label(gid)),'member' if mine else 'observed',rows)
  if here is not None:
   rows=[_row('place','当前场所',loc(here)),_row('access','处境','身处此处，仅记录实际资源和工作')]
   rows+=_count_rows('stock','可见库存',c.get('stocks'))

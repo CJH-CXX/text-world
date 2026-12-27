@@ -10,7 +10,7 @@ from .studio import Studio, Settings, Quality, _narrative, _subjective_facts, _s
 from .style_presets import presentation_preferences
 from .repository import js
 from .actor_views import spawn_enabled,visible_actor_labels,display_dynamic_fact
-from .settlement_facts import augment_settlement_facts,CONFIG_KIND
+from .settlement_facts import augment_settlement_facts,CONFIG_KIND,ADMIN_KINDS
 from .organization_facts import include_membership
 from .disciple_facts import include_discipleship
 
@@ -201,8 +201,8 @@ def render_literary(studio,kernel,world_id,player_id,viewer,*,after=0,through=No
     if provider is None:return finish()
     try:
         rows,facts=_source_facts(kernel,viewer,base,st)
-        if facts and all(f['kind']==CONFIG_KIND for f in facts):
-            result['literary_reason']='administrative_config_only';return finish()
+        if facts and all(f['kind'] in ADMIN_KINDS for f in facts):
+            result['literary_reason']='administrative_org_migration_only' if any(f['kind']=='civ_org_migration' for f in facts) else 'administrative_config_only';return finish()
         labels=visible_actor_labels(kernel,viewer,through=base['through'],rows=rows) if spawn_enabled(rows[0]) else {}
         name=str(labels.get(viewer) or rows[0]['actors'].get(viewer,{}).get('name') or viewer)
         sole,grammar=_grammar(facts,st,viewer,name)

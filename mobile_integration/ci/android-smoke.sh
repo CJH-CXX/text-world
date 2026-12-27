@@ -99,6 +99,11 @@ PYTHONPATH="assets:..:../lite_engine" python -B tests/make_disciple_fixtures.py 
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/DiscipleProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.DiscipleProtocolTest "$DECODER/v5-disciple.json"
 python -B tests/test_disciple_ui_contract.py
+PYTHONPATH="assets:..:../lite_engine" python -B tests/make_org_fixtures.py .. "$DECODER/v034-org.json"
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/OrganizationMigrationProtocolTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.OrganizationMigrationProtocolTest "$DECODER/v034-org.json"
+python -B tests/test_org_ui_contract.py
+
 
 
 
@@ -134,14 +139,14 @@ timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
 # Start on real old package and replace it only inside disposable emulator.
-if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.3.3.apk;then
- echo 'Actual historical V027 to V033 upgrade failed; no device success may be claimed.'
+if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.3.4.apk;then
+ echo 'Actual historical V027 to V034 upgrade failed; no device success may be claimed.'
  exit 1
 fi
 # Separate fresh QA install for remaining independent core/URI groups.
 "$ADB" shell am force-stop com.lumen.textworld.next
 "$ADB" shell pm clear com.lumen.textworld.next | grep -q Success
-"$ADB" install -r dist/TextWorld_M9_0.3.3.apk
+"$ADB" install -r dist/TextWorld_M9_0.3.4.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0

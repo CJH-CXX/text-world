@@ -102,6 +102,11 @@ public final class V033AdvisorRuleInstrumentation extends Instrumentation {
     private static void sameChapter(JSONObject x,JSONObject y)throws Exception{
         for(String k:new String[]{"chapter_after","chapter_through","chapter_source","worldtime"})
             need(String.valueOf(x.opt(k)).equals(String.valueOf(y.opt(k))),"Rule registration altered chapter/time: "+k);
+        JSONObject cx=x.getJSONObject("portable_continuation"),cy=y.getJSONObject("portable_continuation");
+        need(cy.getBoolean("can_continue_import")&&cx.getJSONArray("pending_choices").length()>0,"Pure rule configuration consumed original choice");
+        for(String k:new String[]{"pending_choices","pending_threads","checkpoint"})
+            need(RuleConfigProtocol.same(cx.opt(k),cy.opt(k)),"Rule registration changed pending source: "+k);
+
     }
     private void unchanged(String id,JSONObject before)throws Exception{
         JSONObject actual=read(id);need(rev(actual)==rev(before)&&domain(actual).toString().equals(domain(before).toString()),"Proposal or first review changed real ledger");
