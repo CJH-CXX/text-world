@@ -4,7 +4,7 @@ from public_files import GAME,SOURCE,EXTRA
 base=Path(__file__).resolve().parents[1]
 dev=sys.argv[1:]==['--dev-checkpoint']
 if sys.argv[1:] and not dev: raise SystemExit('Supported switch: --dev-checkpoint')
-dist=base/'dist';dist.mkdir(exist_ok=True);name=dist/('TextWorld_0.3.1-dev_source.zip' if dev else 'TextWorld_M9_0.3.1_src.zip')
+dist=base/'dist';dist.mkdir(exist_ok=True);name=dist/('TextWorld_0.3.2-dev_source.zip' if dev else 'TextWorld_M9_0.3.2_src.zip')
 def path_for(n):
  if n in ('save_publish.py','portable_runtime_replay.py','actor_projection.py','portable_runtime.py','portable_projection.py','world_delete.py','world_shelf.py','world_editor.py','mobile.py','mobile_episode.py','billing.py','world_advisor.py','world_backup.py'):return 'mobile_integration/assets/'+n
  if n.startswith(('genesis_system/','ane_engine/','portable_engine/','rule_config/')):return n
@@ -29,7 +29,7 @@ with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED) as out:
    if not n.startswith('notices/'):out.writestr(path_for(n),checkpoint(path_for(n)))
   out.writestr('DEVELOPMENT-SNAPSHOT.txt','Development source only. No signing keys, APK, or public update manifest. Not a production release.\n')
  else:
-  with zipfile.ZipFile(dist/'TextWorld_M9_0.3.1.apk') as apk,zipfile.ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
+  with zipfile.ZipFile(dist/'TextWorld_M9_0.3.2.apk') as apk,zipfile.ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
    assert set(game.namelist())==set(GAME)
    for n in GAME:
     if not n.startswith('notices/'):out.writestr(path_for(n),game.read(n))

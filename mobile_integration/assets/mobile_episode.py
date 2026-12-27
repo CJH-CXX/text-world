@@ -86,7 +86,7 @@ def range_start(k,seq,previous):
  return seq-1
 def advance_summary(report):
  # Only already committed public progress; no private NPC data, routes or raw requests.
- allowed=('before','through','minutes','batches','committed','completed_actions','stop_reason','stop_label','model_batches','calls')
+ allowed=('before','through','minutes','batches','committed','completed_actions','stop_reason','stop_label','model_batches','calls','practice_completed','practice_goal')
  out={k:report[k] for k in allowed if k in report}
  return out
 def mark_span(root,world,k,after,through,report=None,cancelled=False):

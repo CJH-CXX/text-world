@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lumen.textworld.next.practiceqatest">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+    <application android:label="TextWorld V032 synthetic stage tests" android:allowBackup="false"/>
+    <instrumentation android:name="com.lumen.textworld.V032PracticeGoalInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
+</manifest>

@@ -2,7 +2,7 @@
 name: Offline Android device smoke
 on:
   push:
-    branches: ['dev/v0.3.1']
+    branches: ['dev/v0.3.2']
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
@@ -34,6 +34,7 @@ jobs:
             **/mobile_integration/evidence/[01]*.png
             **/mobile_integration/evidence/runtime-upgrade-*.txt
             **/mobile_integration/evidence/v031-gift-device.txt
+            **/mobile_integration/evidence/v032-goal-device.txt
             **/mobile_integration/evidence/[01]*.xml
             **/mobile_integration/evidence/29-*.png
             **/mobile_integration/evidence/29-*.xml

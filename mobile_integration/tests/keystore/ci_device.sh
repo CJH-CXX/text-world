@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -30,6 +30,7 @@ from pathlib import Path
 from test_v030_mobile_spawn import source
 Path(sys.argv[1]).write_text(json.dumps(source(),ensure_ascii=False),'utf-8')
 QASPAWN
+python -B tests/make_v032_goal_device_assets.py .. "$D/instrument-assets"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/instrument-assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
@@ -66,7 +67,7 @@ runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am i
 if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.3.1.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.3.2.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
@@ -81,6 +82,15 @@ grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"
 "${A[@]}" shell am force-stop com.lumen.textworld.next
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.V030SummonInstrumentation | tee "$D/summon.txt"
 grep -q "INSTRUMENTATION_CODE: -1" "$D/summon.txt"
+# Actual V032 stage authorization and genuine progressed/cancel-safe native cases.
+"${A[@]}" shell am force-stop com.lumen.textworld.next
+"${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.V032PracticeGoalInstrumentation | tee "$D/goal-v032.txt"
+cp "$D/goal-v032.txt" evidence/v032-goal-device.txt
+grep -q 'INSTRUMENTATION_CODE: -1' "$D/goal-v032.txt"
+for flag in preview_no_debit paid_resume_without_repeat science_actual_skill new_event_before_spend ordinary_no_fabricated_goal; do
+  grep -q "$flag=true" "$D/goal-v032.txt" || { echo "Missing actual stage marker $flag";exit 1; }
+done
+
 
 else echo "Focused real URI controls; previous Keystore/JNI/creation tests remain separate evidence.";fi
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is

@@ -1,0 +1,10 @@
+test_actual_next_stage_and_new_session_only_once (test_v032_goal_narration.GoalNarrationTests.test_actual_next_stage_and_new_session_only_once) ... ok
+test_already_paid_resource_stop_and_no_unearned_breakthrough (test_v032_goal_narration.GoalNarrationTests.test_already_paid_resource_stop_and_no_unearned_breakthrough) ... ok
+test_real_external_interrupt_only_before_first_material_charge (test_v032_goal_narration.GoalNarrationTests.test_real_external_interrupt_only_before_first_material_charge) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.152s
+
+OK
+V032 goal actual target_reached new_sessions 1 understanding 400 span 2 5 provider_calls 1
+V032 goal actual resource_limit new_sessions 0 understanding 290 span 2 3 provider_calls 1

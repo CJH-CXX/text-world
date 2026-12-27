@@ -85,6 +85,7 @@ final class ReadingPolicy {
     static String quietPhase(String phase,boolean stopped){
         if(stopped)return "正在安全停止…";
         if(phase==null||phase.isEmpty())return "正在处理…";
+        if(phase.startsWith("阶段修习 · "))return phase;
         if(phase.contains("已结算"))return "行动已结算，正文生成中…";
         if(phase.contains("暂稿")||phase.contains("接收真实小说")||phase.contains("接收模型正文"))return "正文生成中（暂稿）…";
         if(phase.contains("确认最终"))return "正在完成正文…";

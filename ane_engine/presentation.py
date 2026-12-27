@@ -31,7 +31,8 @@ def _unsupported_transition(text,cited_facts,cited):
     for pattern,allowed in TRANSITIONS:
         for m in re.finditer(pattern,text):
             if NEGATION.search(text[max(0,m.start()-18):m.start()]):continue
-            if not kinds&allowed and m.group() not in cited: return True
+            roster_supported=('正式加入' in m.group() and 'civ_member_change' in kinds and not _unsupported_membership(text,cited_facts))
+            if not roster_supported and not kinds&allowed and m.group() not in cited:return True
     for m in NPC_PRIVATE.finditer(text):
         if m.group() not in cited:return True
     return False
@@ -256,6 +257,27 @@ def _settlement_claim(text,facts,player_name=None):
         if not any(f.get('kind') in ('relationship_change','civ_join','org_join') and m.group() in str(f.get('text','')) for f in current):return True
     return False
 
+# A roster delta visible to a member proves no personal relationship or
+# promotion. Do not use this narrow evidence to grant apprenticeship or
+# change the group, actor, or direction. This is a finite claim guard, not
+# general proof of all possible Chinese prose.
+_MEMBER_RANK=re.compile(r'(?:正式收徒|拜[^。！？；，\n]{0,10}为师|(?:成为|成了|已是|已成为)[^。！？；，\n]{0,12}(?:亲传弟子|门徒|首席弟子|长老)|纳为[^。！？；，\n]{0,8}弟子|认主|承诺效忠|无条件服从|因而(?:爱上|喜欢上)|好感(?:提升|增加))')
+_MEMBER_JOIN=re.compile(r'(?:正式加入|实际加入|已加入|加入了|正式退出|实际退出|已退出|退出了)')
+def _unsupported_membership(text,facts):
+    cur=[f for f in facts if f.get('phase')=='current']
+    members=[f.get('membership') for f in cur if isinstance(f.get('membership'),dict)]
+    if not members:return False
+    for m in _MEMBER_RANK.finditer(text):
+        if NEGATION.search(text[max(0,m.start()-20):m.start()]) or _INTENT_CUES.search(text[max(0,m.start()-20):m.start()]):continue
+        if not any(f.get('kind') in ('relationship_change','org_join') and m.group() in str(f.get('text','')) for f in cur):return True
+    for m in _MEMBER_JOIN.finditer(text):
+        if NEGATION.search(text[max(0,m.start()-20):m.start()]) or _INTENT_CUES.search(text[max(0,m.start()-20):m.start()]):continue
+        status='joined' if '加入' in m.group() else 'left'
+        phrase=_clause(text,m.start(),m.end())
+        # A true new member of another group is not licensed by this one.
+        if not any(v.get('status')==status and v.get('member','') in phrase and (v.get('group','') in phrase or any(x in phrase for x in ('该组织','这个组织','该宗门','此宗门'))) for v in members):return True
+    return False
+
 class PresentationError(ValueError):pass
 
 def safe_error(exc):
@@ -278,7 +300,7 @@ def safe_error(exc):
     return 'provider_failure'
 
 def _ids(x):
-    if isinstance(x,str):x=re.split(r'[,，、\s]+',x.strip())
+    if isinstance(x,str):x=re.split(r'[,，、;；\s]+',x.strip())
     if not isinstance(x,list) or any(not isinstance(i,str) or not ID.fullmatch(i.strip()) for i in x):return None
     return list(dict.fromkeys(i.strip() for i in x))
 
@@ -289,19 +311,46 @@ def _plain_refs(text):
         ids=_ids(m.group(1))
         if ids is None or not ids:return m.group(0)
         refs.extend(ids);return ''
-    text=re.sub(r'[〔\[]\s*((?:[EBISRP]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBISRP]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
+    text=re.sub(r'[〔\[]\s*((?:[EBISRP]\d+(?:\.\d+){0,3})(?:\s*[,，、;；]\s*[EBISRP]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
     return text.strip(),list(dict.fromkeys(refs))
 
+# A terminal citation followed by a newline is an explicit paragraph
+# boundary. Many providers omit the extra Markdown blank line. The same
+# boundary routine serves completed streaming prefixes and final parsing.
+_PLAIN_CITATION_END=re.compile(r'[〔\[]\s*[EBISRP]\d+(?:\.\d+){0,3}(?:[ \t]*[,，、;；][ \t]*[EBISRP]\d+(?:\.\d+){0,3})*[ \t]*[〕\]][ \t]*$')
+_PLAIN_NEWLINE=re.compile(r'\r?\n')
+def plain_completed_chunks(text):
+    """Return (completed chunks, unclosed tail). Never guess at partial prose.
+
+    A blank line or a terminal explicit reference plus newline completes a
+    paragraph. Arbitrary '\n' inside a paragraph is kept. The caller must
+    still validate every reference and claim before showing or storing it.
+    """
+    chunks=[];start=0
+    for m in _PLAIN_NEWLINE.finditer(text):
+        raw=text[start:m.start()]
+        # A blank line after any nonempty content is the usual Markdown
+        # boundary; an explicitly cited single line needs no second newline.
+        tail=raw.rsplit('\n',1)[-1].rstrip('\r')
+        if _PLAIN_CITATION_END.search(tail) or (not tail.strip() and raw.strip()):
+            if raw.strip():chunks.append(raw.strip())
+            start=m.end()
+        elif not raw.strip():
+            start=m.end()
+    return chunks,text[start:]
+
 def _plain(text,truncated):
-    text=text.strip()
     items=[]
-    for p in re.split(r'\n\s*\n',text):
+    done,tail=plain_completed_chunks(text.lstrip())
+    blocks=done+([tail.strip()] if tail.strip() else [])
+    if truncated and tail.strip():
+        partial,_=_plain_refs(tail)
+        if not re.search(r'[。！？」』）]$',partial):blocks.pop()
+    for p in blocks:
         p=p.strip()
         if not p or re.fullmatch(r'(?:#{1,6}\s*)?(?:正文|小说正文|文本|改写|小说片段|开篇)(?:[：:]?)',p):continue
         para,refs=_plain_refs(p)
         if para:items.append({'refs':refs,'text':para,'refs_inferred':not bool(refs)})
-    if truncated and items and not re.search(r'[。！？」』）]$',items[-1]['text']):
-        items.pop()
     return items
 
 def _recover_json_prefix(text,field='paragraphs'):
@@ -404,8 +453,13 @@ def _replace_exact_quotes(text,known,refs):
     def substitute(m):
         q=next(x for x in m.groups() if x is not None)
         matches=[i for i,f in known.items() if f.get('quote')==q]
-        if len(matches)!=1:raise PresentationError('unrecorded_direct_speech')
-        i=matches[0]
+        # Verbatim commonplace lines like 好。 may appear repeatedly in one
+        # world. A uniquely explicit matching event ref disambiguates them.
+        # Without that exact evidence, ambiguity remains a hard rejection.
+        explicit=[i for i in matches if i in refs]
+        if len(explicit)==1:i=explicit[0]
+        elif len(matches)==1:i=matches[0]
+        else:raise PresentationError('unrecorded_direct_speech')
         if i not in refs:refs.append(i)
         return '{{Q:'+i+'}}'
     return QUOTED.sub(substitute,text)
@@ -462,6 +516,7 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
             cited_facts=[known[i] for i in refs]
+            if _unsupported_membership(bare,cited_facts):raise PresentationError('unsettled_membership_claim')
             if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
             if portable_context and _unsupported_portable_result(bare,cited_facts):raise PresentationError('portable_unsettled_result')
             if spawn_context and _spawn_claim(bare,cited_facts,spawned_labels):raise PresentationError('spawn_unsettled_decision')

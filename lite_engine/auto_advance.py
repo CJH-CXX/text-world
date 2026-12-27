@@ -21,6 +21,7 @@ STOPS={
     'target_reached':'已完成明确指定的次数或研究目标。',
     'research_bottleneck':'实验未达到条件，暂停继续消耗材料。',
     'practice_bottleneck':'修习未达到条件，暂停继续消耗材料。',
+    'stage_plan_limit':'已达到本次确认的修习次数上限，阶段尚未达成。',
     'resource_limit':'材料、工作机会或前置条件不足，暂停。',
     'new_event':'有新的可见事件或接触，需要你决定。',
     'urgent_need':'身体需求已进入紧急范围，暂停。',
@@ -89,17 +90,32 @@ def _cancelled(cancel):
     except Exception:return True
 
 def practice_preview(packet,topic):
-    """No request/charge: player-visible explicit stage authorization ceiling."""
+    """No request/charge: preview one fixed, existing knowledge stage.
+    Already-paid active sessions are never charged again; the returned
+    allowance covers only *new* starts. A plan is finite and never promises
+    success or changes a completed stage's target.
+    """
     c=packet.get('civilization',{});course=c.get('practice_courses',{}).get(topic)
-    if not course or course.get('status')!='ready':raise ValueError('practice unavailable')
-    remaining=(course['target']-course['understanding']+course['gain']-1)//course['gain']
+    session=c.get('practice_session');active=bool(session)
+    if not isinstance(topic,str) or not course or (
+        active and (session.get('topic')!=topic or course.get('status')!='busy')
+    ) or (not active and course.get('status')!='ready'):
+        raise ValueError('practice unavailable')
+    level=course['understanding'];target=session['target'] if active else course['target']
+    if type(target)is not int or type(level)is not int or target<=0:raise ValueError('practice stage unavailable')
+    remaining=max(0,(target-level+course['gain']-1)//course['gain'])
+    needed=max(0,remaining-(1 if active else 0))
     funded=min(c['inventory'].get(k,0)//n for k,n in course['input'].items())
-    cap=min(MAX_REPEAT,remaining,funded)
-    if cap<1:raise ValueError('insufficient materials')
-    return {'topic':topic,'current':course['understanding'],'target':course['target'],
-            'max_sessions':cap,'max_training_minutes':cap*course['minutes'],
-            'max_materials':{k:n*cap for k,n in course['input'].items()},
-            'can_reach_with_initial_budget':cap>=remaining}
+    cap=min(MAX_REPEAT,needed,funded)
+    if not active and cap<1:raise ValueError('insufficient materials')
+    time_left=max(0,session['until']-packet['time']) if active else 0
+    return {'schema':'TW-stage-preview-1','topic':topic,'label':course['label'],'current':level,'target':target,
+            'max_sessions':cap,'max_new_sessions':cap,'already_paid_session':active,
+            'active_remaining_minutes':time_left,
+            'max_training_minutes':time_left+cap*course['minutes'],
+            'max_materials':{k:n*cap for k,n in course['input'].items() if cap},
+            'can_reach_with_initial_budget':cap>=needed,
+            'action':{'kind':'wait'} if active else {'kind':'civ_practice','topic':topic}}
 
 def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False):
     """Execute an authorized immediate action and only its mechanically safe sequel.
@@ -114,11 +130,13 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
         raise ValueError('advance bounds invalid')
     first=w.view(actor);kind=action['kind']
     if type(until_stage)is not bool:raise ValueError('until_stage must be explicit boolean')
-    if until_stage:
-        if kind!='civ_practice':raise ValueError('stage progression requires practice action')
-        repeat=practice_preview(first,action.get('topic'))['max_sessions']
     practicing=kind=='civ_practice' or (kind=='wait' and bool(first.get('civilization',{}).get('practice_session')))
     topic=action.get('topic') if kind=='civ_practice' else (first.get('civilization',{}).get('practice_session') or {}).get('topic')
+    stage=None;new_starts=0
+    if until_stage:
+        if not practicing:raise ValueError('stage progression requires practice action or already-paid session')
+        stage=practice_preview(first,topic)
+        if action!=stage['action']:raise ValueError('stage action does not match actual active course')
     practice_completed=0
     baseline_attempts=first.get('civilization',{}).get('practice_records',{}).get(topic,{}).get('attempts',0)
     if repeat>1 and kind not in REPEATABLE:raise ValueError('this action cannot be repeated automatically')
@@ -137,7 +155,7 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
         if next_time>initial_time+max_minutes:stop='time_limit';break
         if batches and _urgent(current):stop='urgent_need';break
         action_now=next_action
-        if batches and _direct_stimulus_due(w,actor,next_time):
+        if (batches or stage is not None) and _direct_stimulus_due(w,actor,next_time):
             # Deliver a known due stimulus without automatically spending
             # materials or completing an extra work/learning action first.
             action_now={'kind':'wait'}
@@ -171,6 +189,7 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             except Exception:pass
         if len(own_rows)!=1 or own_rows[0]['status']!='accepted':stop='action_conflict';break
         if action_now==action:done+=1
+        if action_now.get('kind')=='civ_practice':new_starts+=1
         if _cancelled(cancel):stop='cancelled';break
         # Arrival is a real end point, even if there are new faces.
         if practicing:
@@ -187,9 +206,19 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
         if practicing:
             if current.get('civilization',{}).get('practice_session'):
                 next_action={'kind':'wait'}
-            elif kind=='wait' or done>=repeat:
+            elif stage is not None:
                 course=current.get('civilization',{}).get('practice_courses',{}).get(topic,{})
-                stop='resource_limit' if until_stage and course.get('status')=='materials' else 'completed';break
+                # A new start is always tied to the exact previewed stage.
+                # A classmate's teaching may have legitimately completed it.
+                level=course.get('understanding')
+                if type(level)is int and level>=stage['target']:stop='target_reached';break
+                if course.get('status')!='ready' or course.get('target')!=stage['target']:
+                    stop='resource_limit';break
+                if new_starts>=stage['max_new_sessions']:
+                    stop='stage_plan_limit';break
+                next_action={'kind':'civ_practice','topic':topic}
+            elif kind=='wait' or done>=repeat:
+                stop='completed';break
             else:
                 next_action=deepcopy(action)
         elif travel:
@@ -210,4 +239,5 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             'minutes':current['time']-initial_time,'batches':batches,'committed':through>base,
             'completed_actions':done,'practice_completed':practice_completed,'stop_reason':stop,'stop_label':STOPS[stop],
             'mode':w.mode,'offline':w.offline,'calls':calls,'model_batches':model_batches,
-            'routes':route_counts,'decision_issues':issues,'own_results':own}
+            'routes':route_counts,'decision_issues':issues,'own_results':own,
+            **({'practice_goal':{'topic':stage['topic'],'label':stage['label'],'target':stage['target'],'initial':stage['current'],'current':current.get('civilization',{}).get('knowledge',{}).get(topic,{}).get('understanding'),'new_sessions':new_starts,'authorized_new_sessions':stage['max_new_sessions'],'already_paid_session':stage['already_paid_session'],'active':bool(current.get('civilization',{}).get('practice_session'))}} if stage else {})}
