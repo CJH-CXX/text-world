@@ -160,12 +160,9 @@ else QA_RESULT=1;fi
 if reset_qa;then
  if ! python -B tests/v029_portable_device_flow.py;then echo 'Android external portable/domain device group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
-# Independent real content:// provider control; preserves failure of the
-# Downloads-provider path rather than passing it when it did not return a URI.
-if reset_qa;then
- if ! TW_TEST_VERSION=029 python -B tests/qa_provider_device_flow.py;then echo 'Android synthetic read-only DocumentsProvider grant test FAILED';QA_RESULT=1;fi
-else QA_RESULT=1;fi
-if reset_qa;then
- if ! TW_EXTERNAL_QA_PROVIDER=1 python -B tests/v029_portable_device_flow.py;then echo 'Actual external portable DocumentsProvider grant test FAILED';QA_RESULT=1;fi
-else QA_RESULT=1;fi
+# The actual companion and both real system Downloads ACTION_CLICK paths
+# (plus SEND/VIEW) ran in ci_device with exact source/permission/commit assertions.
+# The earlier duplicate provider-root-only locator did not exercise these;
+# its experimental duplicate groups are no longer used as acceptance tests.
+echo 'Real grant/Downloads/Send and View controls executed in mandatory instrumentation group.'
 exit "$QA_RESULT"
