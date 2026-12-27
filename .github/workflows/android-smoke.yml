@@ -1,10 +1,9 @@
 # Optional: copy to .github/workflows/android-smoke.yml. Disabled until manually installed/triggered.
 name: Offline Android device smoke
 on:
-  workflow_dispatch:
   push:
-    branches: [dev/v0.2.8]
-    paths: ["mobile_integration/**","lite_engine/**","ane_engine/**","genesis_system/**",".github/workflows/android-smoke.yml"]
+    branches: ['dev/v0.2.8']
+  workflow_dispatch:
 permissions: { contents: read }
 jobs:
   android:
@@ -17,6 +16,8 @@ jobs:
         with: { python-version: '3.13' }
       - name: Boot, install, act, restart
         shell: bash
+        env:
+          TW_SAF_ONLY: '1'
         run: |
           set -euo pipefail
           if [[ -f mobile_integration/ci/android-smoke.sh ]]; then
@@ -40,4 +41,5 @@ jobs:
             **/mobile_integration/evidence/v028-*.xml
             **/mobile_integration/evidence/shelf-*.png
             **/mobile_integration/evidence/shelf-*.xml
+            **/mobile_integration/evidence/qa-provider-*
             **/mobile_integration/evidence/ci-start.txt

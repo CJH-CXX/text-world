@@ -6,11 +6,13 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/QaDocumentsProvider.java" "tests/keystore/QaFixturePickerActivity.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
-"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
+mkdir -p "$D/assets"
+gzip -cd tests/backup_v024_fixture.json.gz > "$D/assets/qa-native.json"
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" -A "$D/assets" --manifest tests/keystore/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 34 -o "$D/test.apk"
 (cd "$D/dex" && zip -q "$D/test.apk" classes.dex)
 "$BUILD_TOOLS/zipalign" -f 4 "$D/test.apk" "$D/aligned.apk"
 "$BUILD_TOOLS/apksigner" sign --ks "$TW_KEYSTORE" --ks-pass env:TW_KS_PASS --out "$D/test-signed.apk" "$D/aligned.apk"
@@ -34,3 +36,9 @@ grep -q "INSTRUMENTATION_CODE: -1" "$D/bridge.txt"
 "${A[@]}" shell am force-stop com.lumen.textworld.next
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.CreationLoadingInstrumentation | tee "$D/creation.txt"
 grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"
+
+# Separate actual result/grant acceptance even when a DocumentsUI UI path is
+# not automatable. The test APK fixture Activity is not a production picker.
+"${A[@]}" shell am force-stop com.lumen.textworld.next
+"${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.QaActivityResultInstrumentation | tee "$D/real-grant.txt"
+grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt"

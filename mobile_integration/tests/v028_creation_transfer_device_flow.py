@@ -51,9 +51,19 @@ def select_exact_file(filename):
         if confirm is not None:
             coords(confirm);time.sleep(.8);return returned(state())
         return False
-    tree=state();node,row=exact_nodes(tree)
+    tree=state()
+    to_list=next((n for n in tree.iter('node') if saf(n) and n.get('content-desc')=='List view'),None)
+    if to_list is not None:
+        coords(to_list);time.sleep(.8);tree=state()
+    node,row=exact_nodes(tree)
     print('Actual JSON document exact title',node.get('bounds'),'row focused',row.get('focused'),'clickable',row.get('clickable'),flush=True)
     coords(node)
+    if check_after():return
+    # Real fast double-tap on the exact enabled file row. Some keyboard or
+    # pointer configurations select on the first atom and open on the second.
+    tree=state();node,row=exact_nodes(tree);x,y,X,Y=map(int,re.findall(r'\d+',node.get('bounds','')))
+    xx=(x+X)//2;yy=(y+Y)//2
+    sh(f'input touchscreen tap {xx} {yy}; input touchscreen tap {xx} {yy}')
     if check_after():return
     # AOSP list row may be focusable but report non-clickable. An explicit
     # tap on the document leading icon (never the trailing preview icon)
@@ -86,6 +96,8 @@ def select_exact_file(filename):
     sh('input','swipe',str(X0),str(Y0),str(X0),str(Y0),'750')
     if check_after():return
     snap('v028-picker-selection-unresolved')
+    art.joinpath('qa-provider-picker-activity.txt').write_bytes(sh('dumpsys','activity','activities'))
+    art.joinpath('qa-provider-picker-log.txt').write_bytes(cmd('logcat','-d','-t','500'))
     raise AssertionError('System DocumentsUI did not return the exact enabled document after title/keyboard/grid/selection; no actual URI result')
 def run():
     qa_only()
