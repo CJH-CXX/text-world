@@ -12,7 +12,7 @@
 - 离线规则模式明确标识；真实 DeepSeek 在线需要玩家自己的 API Key。
 - 匿名 GitHub 检查更新，应用自动下载并逐块校验；Android 仍要求用户确认覆盖安装。
 
-当前发布为 ARM64 Android 10+（v0.2.0 体验版），保留旧版签名。首次安装使用维护者分发的完整 APK；之后在设置中检查更新。由于上传接口单请求大小有限，仓库保存 18 个有序 APK 分块和 [更新清单](releases/latest.json)，应用可自动拼接并验证最终 SHA-256、版本、包名和签名。源码可直接 git clone 或下载 [源码 ZIP](releases/TextWorld_M9_0.2.0_src.zip)。
+当前发布为 ARM64 Android 10+（v0.2.0 体验版），保留旧版签名。首次安装请直接下载 [完整 ARM64 APK](https://github.com/CJH-CXX/text-world/releases/download/v0.2.0-m9/TextWorld_M9_0.2.0_arm64.apk)（已匿名下载校验 SHA-256）；之后在设置中检查更新。由于上传接口单请求大小有限，仓库保存 18 个有序 APK 分块和 [更新清单](releases/latest.json)，应用可自动拼接并验证最终 SHA-256、版本、包名和签名。源码可直接 git clone 或下载 [源码 ZIP](releases/TextWorld_M9_0.2.0_src.zip)。
 
 ## 构建和测试
 
