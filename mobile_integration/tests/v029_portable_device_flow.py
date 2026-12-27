@@ -17,19 +17,24 @@ def run():
  doc['history']=[{'chapter':1,'title':'原文例','kind':'original','text':ORIGINAL},
                  {'chapter':2,'title':'摘要例','kind':'summary_only','event':SUMMARY},
                  {'chapter':3,'title':'缺失例','kind':'missing'}]
- with tempfile.TemporaryDirectory() as d:
-  path=Path(d)/NAME;path.write_text(json.dumps(doc,ensure_ascii=False),'utf8')
-  sh('mkdir','-p','/sdcard/Download');cmd('push',str(path),'/sdcard/Download/'+NAME)
-  # System's real document picker sees an actual file, not an injected URI.
-  sh('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/'+NAME)
- menu('书架');tap('从文件导入',True);find('导入与接续',20);tap('外部 JSON 档案')
- node=same_picker_doc(NAME,8)
- if node is None:
-  coords(picked(lambda n:saf(n) and any(x in n.get('content-desc','').lower() for x in ('show roots','open navigation','显示根目录','打开导航','显示位置')),'Picker roots absent'))
-  coords(picked(lambda n:saf(n) and n.get('text','').strip().lower() in ('downloads','下载','下载内容'),'Downloads location absent'))
+ if os.environ.get('TW_EXTERNAL_QA_PROVIDER')=='1':
+  from qa_provider_device_flow import open_fixture
+  menu('书架');tap('从文件导入',True);find('导入与接续',20);tap('外部 JSON 档案')
+  open_fixture('textworld-qa-external.json')
+ else:
+  with tempfile.TemporaryDirectory() as d:
+   path=Path(d)/NAME;path.write_text(json.dumps(doc,ensure_ascii=False),'utf8')
+   sh('mkdir','-p','/sdcard/Download');cmd('push',str(path),'/sdcard/Download/'+NAME)
+   # System's real document picker sees an actual file, not an injected URI.
+   sh('am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file:///sdcard/Download/'+NAME)
+  menu('书架');tap('从文件导入',True);find('导入与接续',20);tap('外部 JSON 档案')
   node=same_picker_doc(NAME,8)
- assert node is not None and node.get('text')==NAME
- select_exact_file(NAME)
+  if node is None:
+   coords(picked(lambda n:saf(n) and any(x in n.get('content-desc','').lower() for x in ('show roots','open navigation','显示根目录','打开导航','显示位置')),'Picker roots absent'))
+   coords(picked(lambda n:saf(n) and n.get('text','').strip().lower() in ('downloads','下载','下载内容'),'Downloads location absent'))
+   node=same_picker_doc(NAME,8)
+  assert node is not None and node.get('text')==NAME
+  select_exact_file(NAME)
  find('核对即将导入的世界',26);find(TITLE,18);find('未导入',18,True);snap('29-external-verified-preview')
  tap('确认导入并继续');find('剧情互动',32);find('接续档案',20,True,True)
  snap('29-imported-continuation-no-new-opening')

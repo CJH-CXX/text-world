@@ -38,4 +38,5 @@ jobs:
             **/mobile_integration/evidence/v028-*.xml
             **/mobile_integration/evidence/shelf-*.png
             **/mobile_integration/evidence/shelf-*.xml
+            **/mobile_integration/evidence/qa-provider-*
             **/mobile_integration/evidence/ci-start.txt

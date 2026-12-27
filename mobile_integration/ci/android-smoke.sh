@@ -58,16 +58,26 @@ reset_qa(){
  "$ADB" shell input keyevent 82
  "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity
 }
+if [[ "${TW_SAF_ONLY:-0}" != 1 ]];then
 if reset_qa;then
  if ! python -B tests/v028_device_flow.py;then echo 'Android reader UI group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
 if reset_qa;then
  if ! python -B tests/v027_shelf_device_flow.py;then echo 'Synthetic permanent-delete device group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
+else echo "Focused SAF verification: other actual device groups already ran separately";fi
 if reset_qa;then
  if ! python -B tests/v029_native_transfer_device_flow.py;then echo 'Android actual native SAF transfer group FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
 if reset_qa;then
  if ! python -B tests/v029_portable_device_flow.py;then echo 'Android external portable/domain device group FAILED';QA_RESULT=1;fi
+else QA_RESULT=1;fi
+# Independent real content:// provider control; preserves failure of the
+# Downloads-provider path rather than passing it when it did not return a URI.
+if reset_qa;then
+ if ! TW_TEST_VERSION=029 python -B tests/qa_provider_device_flow.py;then echo 'Android synthetic read-only DocumentsProvider grant test FAILED';QA_RESULT=1;fi
+else QA_RESULT=1;fi
+if reset_qa;then
+ if ! TW_EXTERNAL_QA_PROVIDER=1 python -B tests/v029_portable_device_flow.py;then echo 'Actual external portable DocumentsProvider grant test FAILED';QA_RESULT=1;fi
 else QA_RESULT=1;fi
 exit "$QA_RESULT"
