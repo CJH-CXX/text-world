@@ -11,7 +11,56 @@ printf '%s  %s\n' 01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af9829
 export TW_QA_ONLY=1; export TW_KEYSTORE="$RUNNER_TEMP/smoke-only.p12"; TW_KS_PASS="$(openssl rand -hex 24)"; export TW_KS_PASS
 trap 'unset TW_KS_PASS; test ! -f "$TW_KEYSTORE" || shred -u "$TW_KEYSTORE"' EXIT
 keytool -genkeypair -alias unsigned-demo -keystore "$TW_KEYSTORE" -storetype PKCS12 -storepass:env TW_KS_PASS -keypass:env TW_KS_PASS -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Ephemeral Android CI"
-python scripts/fetch_runtime.py; bash build.sh; python -B scripts/verify_apk.py
+python scripts/fetch_runtime.py
+# Optional result code diagnostics are strictly a transient QA build difference:
+# the signed production source/APK is not altered. No document URI/text/key log.
+if [[ "${TW_URI_CONTROL_ONLY:-0}" == 1 ]];then
+ cp app/src/com/lumen/textworld/MainActivity.java "$RUNNER_TEMP/tw-mainactivity-before-qa.java"
+ cp app/src/com/lumen/textworld/PythonBridge.java "$RUNNER_TEMP/tw-pythonbridge-before-qa.java"
+ cp assets/mobile.py "$RUNNER_TEMP/tw-mobile-before-qa.py"
+
+ python -B - <<'QA_RESULT_LOG'
+from pathlib import Path
+p=Path("app/src/com/lumen/textworld/MainActivity.java")
+s=p.read_text()
+needle="super.onActivityResult(request,result,data);"
+assert s.count(needle)==1
+s=s.replace(needle,needle+'android.util.Log.i("TWQAActivityResult","request="+request+" result="+result+" hasData="+(data!=null&&data.getData()!=null));',1)
+p.write_text(s)
+# QA-only reveal the actual Python exception class, errno and terminal function
+# at commit, never path, prompt, file data, API key or raw traceback.
+p=Path("assets/mobile.py");s=p.read_text()
+needle=" except Exception as e:\n  # Do not serialize HTTP requests,"
+needle=needle.replace("\\n","\n")
+assert s.count(needle)==1
+s=s.replace(needle, """ except Exception as e:
+  import sys
+  if sys.platform=='android' or os.environ.get('ANDROID_ROOT')=='/system':
+   try:
+    kind=json.loads(raw).get('op')
+    if kind in ('backup_import','portable_confirm'):
+     import traceback
+     allowed={'backup_import','portable_confirm'}
+     frame=traceback.extract_tb(e.__traceback__)[-1]
+     errno=getattr(e,'errno',None)
+     return j({'ok':False,'message':f'QA_IMPORT_DIAGNOSTIC op={kind} error={type(e).__name__} errno={errno} function={frame.name} line={frame.lineno}'})
+   except Exception:pass
+  # Do not serialize HTTP requests,""",1)
+p.write_text(s)
+p=Path("app/src/com/lumen/textworld/PythonBridge.java");s=p.read_text()
+needle='if(!r.optBoolean("ok"))throw new IOException(r.optString("message","结算失败"));'
+assert s.count(needle)==1
+s=s.replace(needle,'if(!r.optBoolean("ok")){String m=r.optString("message","结算失败");if(m.startsWith("QA_IMPORT_DIAGNOSTIC "))android.util.Log.i("TWQAImportIO",m);throw new IOException(m);}',1)
+p.write_text(s)
+QA_RESULT_LOG
+fi
+bash build.sh
+if [[ "${TW_URI_CONTROL_ONLY:-0}" == 1 ]];then
+ cp "$RUNNER_TEMP/tw-mainactivity-before-qa.java" app/src/com/lumen/textworld/MainActivity.java
+ cp "$RUNNER_TEMP/tw-pythonbridge-before-qa.java" app/src/com/lumen/textworld/PythonBridge.java
+ cp "$RUNNER_TEMP/tw-mobile-before-qa.py" assets/mobile.py
+fi
+python -B scripts/verify_apk.py
 DECODER="$RUNNER_TEMP/tw-decoder-qa";mkdir -p "$DECODER"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$DECODER" tests/GameBackupInputTest.java
 java -cp "$DECODER:built/class:$ANDROID_JAR" com.lumen.textworld.GameBackupInputTest
@@ -49,6 +98,7 @@ for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') =
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0
 if ! bash tests/keystore/ci_device.sh;then echo 'Android instrumentation group FAILED';QA_RESULT=1;fi
+if [[ "${TW_URI_CONTROL_ONLY:-0}" == 1 ]];then exit "$QA_RESULT";fi
 # Creation instrumentation deliberately creates a real synthetic save.
 # Reset only the disposable QA install between independent acceptance groups.
 reset_qa(){

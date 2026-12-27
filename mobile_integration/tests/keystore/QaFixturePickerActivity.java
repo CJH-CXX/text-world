@@ -34,7 +34,7 @@ public final class QaFixturePickerActivity extends Activity {
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);root.setPadding(22,22,22,22);
         TextView h=new TextView(this);h.setText("QA-only external document picker");root.addView(h);
-        Button b=new Button(this);b.setText("Select synthetic "+variant+" document");root.addView(b);
+        Button b=new Button(this);b.setAllCaps(false);b.setText("Select synthetic "+variant+" document");root.addView(b);
         b.setOnClickListener(v->{
             Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
             Intent result=new Intent().setDataAndType(uri,"application/json").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

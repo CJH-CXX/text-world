@@ -5,4 +5,5 @@
   <instrumentation android:name="com.lumen.textworld.StreamBridgeInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
   <instrumentation android:name="com.lumen.textworld.CreationLoadingInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
   <instrumentation android:name="com.lumen.textworld.QaActivityResultInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
+  <instrumentation android:name="com.lumen.textworld.QaDocumentsUiActionInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
 </manifest>

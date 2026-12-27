@@ -42,7 +42,7 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
     private static AccessibilityNodeInfo exact(AccessibilityNodeInfo n,String label){
         if(n==null)return null;
         CharSequence t=n.getText(),d=n.getContentDescription();
-        if(label.contentEquals(t==null?"":t)||label.contentEquals(d==null?"":d))return n;
+        if(label.equalsIgnoreCase(t==null?"":t.toString())||label.equalsIgnoreCase(d==null?"":d.toString()))return n;
         for(int i=0;i<n.getChildCount();i++){
             AccessibilityNodeInfo x=exact(n.getChild(i),label);if(x!=null)return x;
         }return null;

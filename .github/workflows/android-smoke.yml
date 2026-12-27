@@ -17,7 +17,7 @@ jobs:
       - name: Boot, install, act, restart
         shell: bash
         env:
-          TW_SAF_ONLY: '1'
+          TW_URI_CONTROL_ONLY: '1'
         run: |
           set -euo pipefail
           if [[ -f mobile_integration/ci/android-smoke.sh ]]; then

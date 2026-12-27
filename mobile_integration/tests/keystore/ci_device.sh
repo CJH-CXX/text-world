@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -56,6 +56,7 @@ grep -q "com.lumen.textworld.qafixture.documents" evidence/qa-provider-companion
 grep -q "stopped=false" evidence/qa-provider-companion-package.txt
 
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
+if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
 "${A[@]}" install -r dist/TextWorld_M9_0.2.9.apk
@@ -69,6 +70,7 @@ grep -q "INSTRUMENTATION_CODE: -1" "$D/bridge.txt"
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.CreationLoadingInstrumentation | tee "$D/creation.txt"
 grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"
 
+else echo "Focused real URI controls; previous Keystore/JNI/creation tests remain separate evidence.";fi
 # Separate actual result/grant acceptance even when a DocumentsUI UI path is
 # not automatable. The test APK fixture Activity is not a production picker.
 "${A[@]}" shell am force-stop com.lumen.textworld.next
@@ -77,7 +79,30 @@ set +e
 grant_rc=${PIPESTATUS[0]}
 set -e
 cp "$D/real-grant.txt" evidence/qa-provider-actual-result.txt
-"${A[@]}" logcat -d -s TWQAPick:I TWQADoc:I ActivityTaskManager:I AndroidRuntime:E '*:S' > evidence/qa-provider-actual-result-log.txt
+"${A[@]}" logcat -d -s TWQAActivityResult:I TWQAImportIO:I TWQAPick:I TWQADoc:I ActivityTaskManager:I AndroidRuntime:E '*:S' > evidence/qa-provider-actual-result-log.txt
 "${A[@]}" shell dumpsys activity activities > evidence/qa-provider-actual-result-activity.txt
-[[ "$grant_rc" == 0 ]] && grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt"
+
+SAF_RC=0
+if [[ "$grant_rc" != 0 ]] || ! grep -q "INSTRUMENTATION_CODE: -1" "$D/real-grant.txt";then SAF_RC=1;fi
+actual_picker(){
+ local source="$1" filename="$2" kind="$3" title="$4" rev="$5"
+ local sha report="$D/doc-$kind.txt"
+ sha=$(sha256sum "$source"|awk '{print $1}')
+ "${A[@]}" shell mkdir -p /sdcard/Download
+ "${A[@]}" push "$source" "/sdcard/Download/$filename"
+ "${A[@]}" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/$filename"
+ "${A[@]}" shell am force-stop com.lumen.textworld.next
+ set +e
+ "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e fixture_filename "$filename" -e fixture_kind "$kind" -e fixture_sha256 "$sha" -e expected_title "$title" -e expected_revision "$rev" com.lumen.textworld.next.keystoretest/com.lumen.textworld.QaDocumentsUiActionInstrumentation | tee "$report"
+ local code=${PIPESTATUS[0]}
+ set -e
+ cp "$report" "evidence/qa-provider-accessibility-$kind.txt"
+ "${A[@]}" logcat -d -s TWQAActivityResult:I TWQAImportIO:I TWQAPick:I TWQADoc:I ActivityTaskManager:I AndroidRuntime:E '*:S' >"evidence/qa-provider-accessibility-$kind-log.txt"
+ if [[ "$code" != 0 ]] || ! grep -q "INSTRUMENTATION_CODE: -1" "$report";then return 1;fi
+ grep -q "item_actual_read_grant_verified=true" "$report" || return 1
+ return 0
+}
+if ! actual_picker "$D/assets/qa-native.json" textworld-qa-native-accessibility.twbackup.json native '旧系统存档' 4;then SAF_RC=1;fi
+if ! actual_picker "$D/assets/qa-external.json" textworld-qa-external-accessibility.json external 'V029合成导入验收' 1;then SAF_RC=1;fi
+exit "$SAF_RC"
 
