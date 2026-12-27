@@ -407,6 +407,12 @@ final class ShelfFlow {
             a.margin(a.body,actions,10,5);
             recycle(r.optJSONArray("archived_worlds"));
             pendingCleanup(r.optJSONArray("pending_cleanup_worlds"));
+            JSONArray recoveries=r.optJSONArray("publication_recovery");
+            if(recoveries!=null)for(int i=0;i<recoveries.length();i++){
+                JSONObject entry=recoveries.optJSONObject(i);
+                if(entry!=null&&entry.optString("status").startsWith("unresolved"))
+                    a.margin(a.body,a.text("一份未完成发布的本机存档保留在恢复区。未覆盖已有世界；请勿重复导入。",13,a.WARNING),8,5);
+            }
             // Preserve earlier legacy-reader records; they remain read-only, not treated as deletable M9 worlds.
             a.runJob("读取旧档…",()->obj("old",a.legacy.list()),oldResult->{
                 if(!"saves".equals(a.page))return;

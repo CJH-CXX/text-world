@@ -137,6 +137,8 @@ def is_blocked(root,world):
 def guard_world(root,world):
     row=_tomb(_root(root),_id(world))
     if row:raise DeleteError('世界已永久删除' if row['state']=='deleted' else '该世界已确认永久删除，仍待清理，不能再打开')
+    from save_publish import is_publish_pending
+    if is_publish_pending(root,world):raise DeleteError('世界存档尚待安全发布恢复，当前不能打开。')
 
 def pending(root):
     db=_open_tomb(_root(root))
@@ -229,6 +231,8 @@ def preview(root,world,evict=None):
         if row:
             if row['state']=='deleted':return _completed(key)
             return _issue(root,key,None,'未完成删除 · '+key[:8],False,True)
+        from save_publish import is_publish_pending
+        need(not is_publish_pending(root,key),'世界存档尚待安全发布恢复，不能删除。')
         path=_ledger(root,key);_database_paths(path)
         if callable(evict):evict(path)
         sig,base=_read_metadata(path)
@@ -411,6 +415,8 @@ def confirm(root,world,token,confirmed=False,evict=None):
             _PREVIEWS.pop((str(root),key),None)
         else:
             p=_check_preview(root,key,token,False)
+            from save_publish import is_publish_pending
+            need(not is_publish_pending(root,key),'世界存档尚待安全发布恢复，不能删除。')
             path=_ledger(root,key);_database_paths(path)
             if callable(evict):evict(path)
             sig,base=_read_metadata(path)

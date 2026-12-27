@@ -556,6 +556,8 @@ final class CreateFlow {
                 a.problem("未收到有效创建回执。请先查看本机书架是否已存在存档，再重新预览。");return;
             }
             createdId[0]=id;
+            JSONArray publicationWarnings=result.optJSONArray("publication_warnings");
+            if(publicationWarnings!=null&&publicationWarnings.length()>0)a.toast("世界已保存；"+publicationWarnings.optString(0));
             wait.phase("世界已建立","正在打开已保存的真实世界。");
             wait.finish();
             draft=new Bundle();preset("东方仙侠","凡人修仙");

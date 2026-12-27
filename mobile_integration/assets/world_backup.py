@@ -20,6 +20,7 @@ from engine import civilization, genesis
 from engine.acwk import Kernel, dump
 from genesis_system.adapter import VERSION as GENESIS_VERSION, system_command
 from lite import MODES, validate as validate_reply
+from save_publish import seal_sqlite, publish_new, PublishError
 
 FORMAT = 'textworld.world.backup'
 VERSION = 1
@@ -330,9 +331,9 @@ def _replay(path, backup):
         with k.db:
             k.db.execute('CREATE TABLE lite_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL)')
             k.db.execute("INSERT INTO lite_settings VALUES('mode',?)",(backup['mode'],))
-        need(k.db.execute('PRAGMA integrity_check(1)').fetchone() == ('ok',), '临时存档校验失败')
-        k.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-        k.db.execute('PRAGMA journal_mode=DELETE')
+        sealed=seal_sqlite(k.db)
+        need(sealed==(seq,tip),'封存的事件链结果不同')
+        return sealed
     except BackupError:
         raise
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError,
@@ -444,31 +445,26 @@ def import_world(root, content, *, cancel=None):
     try:
         _verify_envelope(obj)
         check_cancel()
-        with tempfile.TemporaryDirectory(prefix='.twbackup-import-',dir=root) as tmp:
-            stage = Path(tmp)/'world.sqlite'
-            _replay(stage,obj)
+        td=tempfile.TemporaryDirectory(prefix='.twbackup-import-',dir=root)
+        pub=None
+        try:
+            stage=Path(td.name)/'world.sqlite'
+            tip=_replay(stage,obj)
             check_cancel()
-            os.chmod(stage,0o600)
-            with stage.open('rb') as f:
-                os.fsync(f.fileno())
-            # Atomic no-clobber hard link, same private filesystem. Do not use
-            # replace/rename, which may overwrite an existing world on collision.
-            for _ in range(10):
-                check_cancel()
-                identifier = uuid.uuid4().hex
-                from world_delete import is_blocked
-                if is_blocked(root,identifier):continue
-                dst = root / (identifier+'.sqlite')
-                try:
-                    os.link(stage,dst)
-                except FileExistsError:
-                    continue
-                break
-            else:
-                raise BackupError('无法分配新的世界编号；已有存档未修改')
+            from world_delete import is_blocked
+            pub=publish_new(stage,root,blocked=lambda identifier:is_blocked(root,identifier),
+                            cancel=cancel,preferred='rename_noreplace',allow_reservation=True,expected_tip=tip)
+            identifier=pub['id']
+        finally:
+            try:td.cleanup()
+            except OSError:
+                if pub is None:raise
+                pub['warnings'].append('已保存完整新世界，隐藏暂存文件暂未清理。')
     except BackupError:
         raise
+    except PublishError as exc:
+        raise BackupError(str(exc)) from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, sqlite3.Error):
         raise BackupError('备份结构或因果校验失败；已有存档未修改') from None
     return {'id':identifier, 'title':obj['events'][0]['event']['textworld_genesis']['title'],
-            'mode':obj['mode'], 'revision':obj['revision']}
+            'mode':obj['mode'], 'revision':obj['revision'], 'publication_warnings':pub['warnings']}

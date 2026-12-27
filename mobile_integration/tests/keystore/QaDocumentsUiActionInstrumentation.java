@@ -237,7 +237,7 @@ public final class QaDocumentsUiActionInstrumentation extends Instrumentation {
             a=(MainActivity)startActivitySync(launch);final MainActivity target=a;
             until(()->!target.busy&&!"boot".equals(target.page),"Production startup incomplete");
             final int before=shelf().length();final String old=target.current;
-            runOnMainSync(()->target.screen("shelf")); // real shelf, no import performed
+            runOnMainSync(()->target.screen("saves")); // real shelf, no import performed
             clickApp("从文件导入");
             boolean portable=GithubUpdate.CURRENT>=12;
             if(portable)clickApp("native".equals(kind)?"原生存档备份":"外部 JSON 档案");

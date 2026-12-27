@@ -81,6 +81,19 @@ python -B tests/make_bridge_fixtures.py "$PWD/.." "$DECODER/import-fixture.json"
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ImportProtocolTest "$DECODER/import-fixture.json"
 
 
+# Required actual historical upgrade: fetch the exact published V027
+# source by immutable commit and SHA, compile it with this runner's same
+# temporary QA sign key and pinned SDK/runtime (never a production key).
+OLD_BUILD="$RUNNER_TEMP/tw-v027-actual-upgrade"
+mkdir -p "$OLD_BUILD"
+curl --fail --location --proto '=https' 'https://raw.githubusercontent.com/CJH-CXX/text-world/8d53ec58447e88c6cf3618ec31bca3b333304637/releases-next/TextWorld_M9_0.2.7_src.zip' -o "$OLD_BUILD/verified-old.zip"
+printf '%s  %s\n' d6770b62a69338efb6313f56b1d2e1140dcd8d9b51c9957375ea5a45271bee9e "$OLD_BUILD/verified-old.zip" | sha256sum -c -
+unzip -q "$OLD_BUILD/verified-old.zip" -d "$OLD_BUILD/source"
+ln -s "$ROOT/cache" "$OLD_BUILD/source/mobile_integration/cache"
+(cd "$OLD_BUILD/source/mobile_integration" && bash build.sh)
+OLD_APK="$OLD_BUILD/source/mobile_integration/dist/TextWorld_M9_0.2.7.apk"
+"$BUILD_TOOLS/aapt2" dump badging "$OLD_APK"|grep 'versionCode=.10.'
+
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tw-avd"; mkdir -p "$ANDROID_AVD_HOME"
@@ -93,6 +106,14 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
+# Start on real old package and replace it only inside disposable emulator.
+if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.2.9.apk;then
+ echo 'Actual historical V027 to V029 upgrade failed; no device success may be claimed.'
+ exit 1
+fi
+# Separate fresh QA install for remaining independent core/URI groups.
+"$ADB" shell am force-stop com.lumen.textworld.next
+"$ADB" shell pm clear com.lumen.textworld.next | grep -q Success
 "$ADB" install -r dist/TextWorld_M9_0.2.9.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
