@@ -47,6 +47,13 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
             AccessibilityNodeInfo x=exact(n.getChild(i),label);if(x!=null)return x;
         }return null;
     }
+    private static void visible(AccessibilityNodeInfo n,StringBuilder out){
+        if(n==null||out.length()>800)return;
+        CharSequence text=n.getText(),desc=n.getContentDescription();
+        if(text!=null&&text.length()>0)out.append(text).append(" | ");
+        if(desc!=null&&desc.length()>0)out.append(desc).append(" | ");
+        for(int i=0;i<n.getChildCount();i++)visible(n.getChild(i),out);
+    }
     private void click(String label)throws Exception{
         for(int i=0;i<150;i++){
             AccessibilityNodeInfo n=exact(getUiAutomation().getRootInActiveWindow(),label);
@@ -57,7 +64,11 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
             }
             SystemClock.sleep(130);
         }
-        throw new IllegalStateException("Actual clickable UI missing: "+label);
+        AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+        StringBuilder observed=new StringBuilder();
+        visible(root,observed);
+        throw new IllegalStateException("Actual clickable UI missing: "+label+"; foreground="+(root==null?"null":root.getPackageName())+"; visible="+observed);
+
     }
     private JSONArray shelf()throws Exception{return PythonBridge.invoke(getTargetContext(),obj("op","shelf")).getJSONArray("worlds");}
     private void runFixture(MainActivity a,String variant,int request,boolean preview,String title)throws Exception{
@@ -66,8 +77,8 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
         main(()->{
             need(!a.busy&&!a.useApi,"Synthetic instance must be idle/offline");
             // Actual external Activity start/return -- do not invoke callbacks.
-            Intent pick=new Intent(QaFixturePickerActivity.ACT)
-                .setClassName("com.lumen.textworld.next.keystoretest",QaFixturePickerActivity.class.getName())
+            Intent pick=new Intent("com.lumen.textworld.qafixture.QA_PICK")
+                .setClassName("com.lumen.textworld.qafixture","com.lumen.textworld.QaFixturePickerActivity")
                 .putExtra("variant",variant);
             a.startActivityForResult(pick,request);
         });
@@ -84,7 +95,7 @@ public final class QaActivityResultInstrumentation extends Instrumentation {
         need(after.length()==count+1,"Import did not preserve existing independent worlds");
         final String fresh=a.current;JSONObject view=PythonBridge.invoke(getTargetContext(),obj("op","read","id",fresh));
         need(title.equals(view.optString("title")),"Wrong actual imported title");
-        Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.next.keystoretest.qa.documents",variant);
+        Uri uri=DocumentsContract.buildDocumentUri("com.lumen.textworld.qafixture.documents",variant);
         need(getTargetContext().checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)
             ==PackageManager.PERMISSION_GRANTED,"Actual Android URI permission missing");
         if("native-qa".equals(variant))need(view.optInt("revision")==4,"Actual old ledger replay revision changed");

@@ -17,7 +17,7 @@ import java.io.IOException;
 
 /** Read-only synthetic test documents. Never compiled into the game APK. */
 public final class QaDocumentsProvider extends DocumentsProvider {
-    private static final String AUTHORITY="com.lumen.textworld.next.keystoretest.qa.documents";
+    private static final String AUTHORITY="com.lumen.textworld.qafixture.documents";
     private static final String ROOT_ID="qa-fixtures";
     private static final String ROOT_DOC="qa-root";
     private static final String NATIVE="native-qa", EXTERNAL="external-qa";
@@ -27,7 +27,7 @@ public final class QaDocumentsProvider extends DocumentsProvider {
     private static final String[] DOC_COLUMNS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,
         Document.COLUMN_SIZE,Document.COLUMN_MIME_TYPE,Document.COLUMN_FLAGS,
         Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SUMMARY};
-    @Override public boolean onCreate(){return true;}
+    @Override public boolean onCreate(){Log.i("TWQADoc","independent companion provider created");return true;}
     private String asset(String id)throws FileNotFoundException{
         if(NATIVE.equals(id))return "qa-native.json";
         if(EXTERNAL.equals(id)&&hasExternal())return "qa-external.json";
