@@ -32,6 +32,6 @@ jobs:
           name: screenshots-and-start-report
           retention-days: 3
           path: |
-            **/mobile_integration/evidence/0*.png
-            **/mobile_integration/evidence/0*.xml
+            **/mobile_integration/evidence/[01]*.png
+            **/mobile_integration/evidence/[01]*.xml
             **/mobile_integration/evidence/ci-start.txt
