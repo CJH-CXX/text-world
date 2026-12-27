@@ -2,7 +2,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import io,tempfile,re,hashlib,json,subprocess,sys,os
 p=Path(__file__).resolve().parents[1]
-with ZipFile(p/'dist/TextWorld_M9_0.2.1.apk') as apk:
+with ZipFile(p/'dist/TextWorld_M9_0.2.2.apk') as apk:
  assert apk.testzip() is None
  assert not [k for k in apk.namelist() if re.search(r'\.(db|sqlite|p12|jks|pem|keystore)$',k,re.I)]
  with ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
@@ -16,5 +16,6 @@ with ZipFile(p/'dist/TextWorld_M9_0.2.1.apk') as apk:
    tests=(p/'tests/test_mobile.py').read_text().replace("sys.path[:0]=[str(base/'assets'),str(base.parent),str(base.parent/'lite_engine')]","sys.path.insert(0,"+repr(str(t))+")")
    (t/'test_packaged.py').write_text(tests,encoding='utf8')
    subprocess.run([sys.executable,'-B',str(t/'test_packaged.py')],check=True)
-   subprocess.run([sys.executable,'-B',str(p/'tests/test_new_paths.py')],env=dict(os.environ,TW_TEST_PACKAGE_ROOT=str(t)),check=True)
+   for case in ('test_new_paths','test_budget_bridge','test_billing','test_world_advisor'):
+    subprocess.run([sys.executable,'-B',str(p/'tests'/(case+'.py'))],env=dict(os.environ,TW_TEST_PACKAGE_ROOT=str(t)),check=True)
 print("Verified the actual APK's assets, ABI libraries, independent archived M9/WGS/ANE game data on host Python. Does not replace device install/launch.")

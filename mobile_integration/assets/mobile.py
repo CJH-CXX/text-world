@@ -1,7 +1,8 @@
 """Local-only JNI entry: player identity is fixed by WGS, never trusted from a UI action."""
 import json,os,re,sqlite3,time,uuid,threading
 from pathlib import Path
-from lite import LiteWorld,DeepSeek
+from lite import LiteWorld,DeepSeek,ResponseUsageError
+from billing import budget_settings,set_budget,reserve,settle,totals
 from genesis_system import catalogue,propose,validate,initialize,panels,system_command
 from genesis_system.adapter import metadata
 from ane_engine import Studio
@@ -49,28 +50,24 @@ def action_preview(w,opt):
   if current==a:return row['label']
  # All values shown are from the strict parser's already-validated, actor-visible option.
  return opt['label']+(' · '+' / '.join(map(str,opt['args'].values())) if opt.get('args') else '')
-def accounting(root):
- con=sqlite3.connect(root/'usage.db',timeout=5)
- con.execute('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY,day TEXT,status TEXT,input INTEGER,output INTEGER)');con.commit();return con
-def totals(root):
- with closing(accounting(root)) as c:
-  r=c.execute("SELECT count(*),coalesce(sum(input),0),coalesce(sum(output),0),sum(CASE WHEN status!='ok' THEN 1 ELSE 0 END) FROM usage WHERE day=date('now','localtime')").fetchone()
-  return dict(calls=r[0],input=r[1],output=r[2],unconfirmed=r[3] or 0)
 from contextlib import closing
+# Official published context maximum is 1M; allow for the binary interpretation.
+# Tokenizer estimates are explicitly not a billable upper bound. Reserve actual
+# requested output cap plus all context at the most expensive input tariff.
+OFFICIAL_INPUT_CEILING=1048576
 class Meter:
- def __init__(self,root,key,maxcalls,model='deepseek-flash'):
-  require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-chat'),'未验证的模型 ID')
-  self.root=root;self.real=DeepSeek(key,model=model);self.cap=maxcalls
+ def __init__(self,root,key,model='deepseek-flash',turn=None):
+  require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro','deepseek-chat'),'未验证的模型 ID')
+  self.root=root;self.model=model;self.turn=turn or uuid.uuid4().hex;self.real=DeepSeek(key,model=model)
  def __call__(self,inst,pk,limit):
-  # Reserve before sending, including failed requests, separately across NPC threads.
-  with closing(accounting(self.root)) as c:
-   c.execute('BEGIN IMMEDIATE');n=c.execute("SELECT count(*) FROM usage WHERE day=date('now','localtime')").fetchone()[0]
-   if n>=self.cap:raise ValueError('今日请求已达上限，世界未结算')
-   ref=c.execute("INSERT INTO usage(day,status) VALUES(date('now','localtime'),'unknown')").lastrowid;c.commit()
-   result,usage=self.real(inst,pk,limit)
-   usage=usage if isinstance(usage,dict) else {};a=usage.get('prompt_tokens');b=usage.get('completion_tokens')
-   a=a if type(a) is int and a>=0 else None;b=b if type(b) is int and b>=0 else None
-   c.execute('UPDATE usage SET status=?,input=?,output=? WHERE id=?',('ok' if a is not None and b is not None else 'partial',a,b,ref));c.commit();return result,usage
+  require(type(limit) is int and 0<limit<=393216,'无法确定输出上界，未发送请求')
+  req=reserve(self.root,self.model,self.turn,OFFICIAL_INPUT_CEILING,limit)
+  try:reply,usage=self.real(inst,pk,limit)
+  except ResponseUsageError as exc:
+   settle(self.root,req,exc.usage);raise
+  except Exception:
+   settle(self.root,req,None);raise
+  settle(self.root,req,usage);return reply,usage
 def read(w,id,root):
  m=metadata(w); panel=panels(w,'a'); aa,people=offer_actions(w);rows=w.kernel.records();after=len(rows)-1 if rows[-1]['kind']=='batch' else len(rows);output={'text':'','status':'insufficient'}
  if after<len(rows):
@@ -103,14 +100,15 @@ def handle(q):
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
  if op=='catalog':return catalogue()
  if op=='usage':return totals(root)
+ if op=='budget_settings':return budget_settings(root)
+ if op=='set_budget':return set_budget(root,q['settings'])
  if op=='preview':
   source=q['source'];require(isinstance(source,str) and 0<len(source)<=4000,'请输入 1–4000 字设定')
   use_model=q.get('engine','rules')=='model'
   if use_model:
    require(q.get('online') is True,'请先在设置验证 DeepSeek；未生成世界，也没有切换为模板。')
    from genesis_system import propose_with_model,review_summary
-   cap=q.get('daily_limit',20);require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
-   m=propose_with_model(source,q['config'],Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')))
+   m=propose_with_model(source,q['config'],Meter(root,q.get('key',''),q.get('model','deepseek-flash')))
   else:m=propose(source,q['config'])
   v=validate(m);require(v['ok'],'；'.join(v['errors']))
   from genesis_system import review_summary
@@ -128,10 +126,17 @@ def handle(q):
    with closing(LiteWorld(p,offline=True)) as w:result.append(book(w,p.stem))
   return {'worlds':result}
  id=q['id'];p=wpath(root,id)
- offline=not q.get('online',False);cap=q.get('daily_limit',20)
- require(type(cap) is int and 1<=cap<=200,'每日调用上限无效')
- client=Meter(root,q.get('key',''),cap,q.get('model','deepseek-flash')) if not offline else None
+ offline=not q.get('online',False)
+ turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
+ client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn) if not offline else None
+ if op in ('advisor_history','advisor_clear'):
+  from world_advisor import history,clear
+  return (history if op=='advisor_history' else clear)(root,id)
  with closing(LiteWorld(p,model_client=client,offline=offline)) as w:
+  if op=='world_advisor':
+   from world_advisor import ask
+   require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
+   return {**ask(root,id,w,q.get('question'),client),'usage':totals(root)}
   if op=='propose_action':
    require(not offline and client is not None,'AI 行动解析需先验证 DeepSeek；还没有执行行动。')
    from intent import IntentParser

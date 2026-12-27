@@ -35,6 +35,12 @@ def validate(p, reply):
             raise ValueError('belief evidence is not owned by actor')
     return reply
 
+class ResponseUsageError(ValueError):
+    """Even malformed model output may be billed. Never expose the raw text or key."""
+    def __init__(self, usage):
+        super().__init__('模型回执内容不可用，未推进世界；已有用量仍记账')
+        self.usage=usage if isinstance(usage,dict) else {}
+
 class DeepSeek:
     def __init__(self, key, model=MODEL, timeout=60):
         if not key: raise ValueError('DeepSeek key required')
@@ -44,9 +50,14 @@ class DeepSeek:
         if self.model==MODEL: body['thinking']={'type':'disabled'}
         req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
         with open_model(req,self.timeout) as r: obj=json.load(r)
-        choice=obj['choices'][0]
-        if choice.get('finish_reason')=='length': raise ValueError('truncated reply; no commit')
-        return json.loads(choice['message']['content']),obj.get('usage') or {}
+        usage=obj.get('usage') if isinstance(obj,dict) else None
+        try:
+            choice=obj['choices'][0]
+            if choice.get('finish_reason')=='length':raise ValueError('truncated')
+            value=json.loads(choice['message']['content'])
+        except (IndexError,KeyError,TypeError,ValueError):
+            raise ResponseUsageError(usage) from None
+        return value, usage if isinstance(usage,dict) else {}
 
 RULE = ('You decide as an actual resident, not an author or servant of the player. '
         'Advance own needs, long-term goals, values, interests; other people have independent lives. '
