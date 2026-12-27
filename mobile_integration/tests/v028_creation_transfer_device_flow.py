@@ -7,7 +7,7 @@ CreationLoadingInstrumentation actual pending-worker test.
 """
 from device_flow import sh,state,snap,query,cmd,art
 from v026_device_flow import find,tap,menu
-from v022_device_flow import picked,saf,coords,same_picker_doc,select_doc
+from v022_device_flow import picked,saf,coords,same_picker_doc
 from v027_shelf_device_flow import create,manage,menu_action,exact,tapx,shelf,button
 import os,re,time,xml.etree.ElementTree as ET
 
@@ -27,6 +27,66 @@ def backup_sheet():
     assert re.fullmatch('[0-9a-f]{32}',ident),ident
     return ident
 
+def select_exact_file(filename):
+    """Real enabled JSON document, not a folder/screen/preview icon. Exercise
+    the DocumentsUI title, actual row input/keyboard and grid selection.
+    Never inject an activity result or bypass SAF; return only on app resume."""
+    PKG='com.lumen.textworld.next'
+    def returned(t):
+        return any(n.get('package')==PKG for n in t.iter('node')) and not any(saf(n) for n in t.iter('node'))
+    def exact_nodes(t):
+        matches=[n for n in t.iter('node') if saf(n) and n.get('text')==filename and n.get('resource-id')=='android:id/title']
+        assert len(matches)==1,('Exact selected .json document missing or ambiguous',filename)
+        node=matches[0];parents={kid:par for par in t.iter('node') for kid in par};row=node
+        while row is not None and not row.get('resource-id','').endswith(':id/item_root'):row=parents.get(row)
+        assert row is not None and row.get('enabled')=='true' and node.get('enabled')=='true',('Disabled/incorrect document row',filename)
+        # A confirmed actual filename, not the Downloads directory.
+        assert filename.endswith('.twbackup.json') and node.get('text')!='Downloads'
+        return node,row
+    def check_after():
+        time.sleep(.8);t=state()
+        if returned(t):return True
+        # Some picker layouts use explicit selected-document confirmation.
+        confirm=next((n for n in t.iter('node') if saf(n) and n.get('text','').strip().lower() in ('open','打开','開啟','select','选择','選取') and n.get('enabled')=='true'),None)
+        if confirm is not None:
+            coords(confirm);time.sleep(.8);return returned(state())
+        return False
+    tree=state();node,row=exact_nodes(tree)
+    print('Actual JSON document exact title',node.get('bounds'),'row focused',row.get('focused'),'clickable',row.get('clickable'),flush=True)
+    coords(node)
+    if check_after():return
+    # AOSP list row may be focusable but report non-clickable. An explicit
+    # tap on the document leading icon (never the trailing preview icon)
+    # can focus/select it; keyboard confirmation uses the real framework.
+    tree=state();node,row=exact_nodes(tree);x,y,X,Y=map(int,re.findall(r'\d+',row.get('bounds','')))
+    sh('input','tap',str(x+min(36,(X-x)//5)),str((y+Y)//2))
+    if check_after():return
+    tree=state();node,row=exact_nodes(tree)
+    if row.get('focused')=='true':
+        sh('input','keyevent','66')
+        if check_after():return
+        sh('input','keyevent','23')
+        if check_after():return
+    # Grid uses a distinct accessible document tile. Choose the matching
+    # filename again, not a folder and not the file preview icon.
+    tree=state()
+    grid=next((n for n in tree.iter('node') if saf(n) and n.get('content-desc')=='Grid view'),None)
+    if grid is not None:
+        coords(grid);time.sleep(.9);tree=state();node,row=exact_nodes(tree)
+        print('Actual JSON grid title',node.get('bounds'),flush=True);coords(node)
+        if check_after():return
+        tree=state();node,row=exact_nodes(tree)
+        x,y,X,Y=map(int,re.findall(r'\d+',row.get('bounds','')))
+        sh('input','tap',str((x+X)//2),str(y+(Y-y)//3))
+        if check_after():return
+    # A final explicit long press can show a selection/Open action in list
+    # or grid; no blind repeated center taps on the nonclickable container.
+    tree=state();node,row=exact_nodes(tree);x,y,X,Y=map(int,re.findall(r'\d+',node.get('bounds','')))
+    X0=(x+X)//2;Y0=(y+Y)//2
+    sh('input','swipe',str(X0),str(Y0),str(X0),str(Y0),'750')
+    if check_after():return
+    snap('v028-picker-selection-unresolved')
+    raise AssertionError('System DocumentsUI did not return the exact enabled document after title/keyboard/grid/selection; no actual URI result')
 def run():
     qa_only()
     exact('从哪里开始？',steps=24)
@@ -56,7 +116,7 @@ def run():
         node=same_picker_doc(prefix,8)
     assert node is not None,'Actual exported file not found: '+prefix
     snap('v028-actual-saf-open-document')
-    select_doc(prefix);find('剧情互动',30)
+    select_exact_file(node.get('text'));find('剧情互动',30)
     shelf();find('本机世界 · 2',24)
     tree=state()
     actual=[n for n in tree.iter('node') if n.get('content-desc')=='管理 '+TITLE]

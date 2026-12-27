@@ -6,13 +6,34 @@ import re,time,xml.etree.ElementTree as ET
 def rows(tree,mode,words=()):
  return [n for n in tree.iter('node') if re.match(r'^[A-Z0-9]+，.+，'+mode+'$',n.get('content-desc',''))
          and '需确认' not in n.get('content-desc','') and (not words or any(x in n.get('content-desc','') for x in words))]
-def choice(mode,words):
- # Search visible rows, with actual scrolling and the explicit extra list.
- try:return locate(lambda t:next(iter(rows(t,mode,words)),None),'ordinary '+mode+' '+str(words),6,True)
- except AssertionError:
-  more=locate(lambda t:next((n for n in t.iter('node') if re.search(r'展开其余 \d+ 项',n.get('text',''))),None),'expand actual remaining choices',12,True)
-  coords(more)
-  return locate(lambda t:next(iter(rows(t,mode,words)),None),'ordinary '+mode+' '+str(words),18,True)
+def choice(mode,words=(),excluded=()):
+ # Always scan upward from the real action footer, never from old prose.
+ # After selecting a row StoryFlow rebuilds the weighted layout; its scroll
+ # offset can otherwise land in the historical opening while choices are below.
+ tap('回到阅读末尾')
+ expanded=False
+ for attempt in range(2):
+  tree=state()
+  more=next((n for n in tree.iter('node') if re.search(r'展开其余 \d+ 项',n.get('text',''))),None)
+  if more is not None and not expanded:
+   coords(more);expanded=True;tap('回到阅读末尾');time.sleep(.4)
+  seen=set()
+  for _ in range(14):
+   tree=state()
+   options=rows(tree,mode,words)
+   for n in options:
+    name=label(n)
+    if name in excluded or (mode=='未选' and re.search(r'^(前往|休息|短暂等待|等待|醒来|继续赶路|继续休息)',name)):
+     continue
+    print('Actual current ordinary choice',name,n.get('bounds'),flush=True);return n
+   sig=tuple((n.get('content-desc'),n.get('bounds')) for n in rows(tree,mode))
+   if query(tree,'接下来') and sig in seen:break
+   seen.add(sig)
+   from v027_device_flow import swipe
+   if not swipe(tree,True):break
+   time.sleep(.5)
+  tap('回到阅读末尾')
+ raise AssertionError('No actual ordinary current choice '+mode+' '+str(words)+' excluding '+str(excluded))
 def label(node):return node.get('content-desc').split('，',1)[1].rsplit('，',1)[0]
 def wait_settled():
  # Reader intentionally hides clocks/debug stats by default. Wait for the
@@ -90,12 +111,13 @@ def run():
  assert panel_time()!=old,'ordinary selected action did not change the actual displayed world time'
  # Explicit multi-selection is previewed and bound to actual current terms.
  old=panel_time();show_choices();tap('多选',True)
- first=choice('未选',('就地取水','取水×','取食物','采集药草'));one=label(first);coords(first)
- if '水' in one:words2=('取食物','采集药草','采集材料')
- elif '食物' in one:words2=('就地取水','采集药草','采集材料')
- else:words2=('就地取水','取食物','采集材料')
- second=choice('未选',words2);two=label(second);assert one!=two;coords(second)
- tap('执行 2 项',True);find('确认 2 项行动',20);snap('28-04-confirm-plan')
+ first=choice('未选');one=label(first);coords(first)
+ # A non-conflicting second CURRENT ordinary action may be a real
+ # conversation or job rather than another material stock. Never demand
+ # that a particular guessed resource exists. Server still performs the
+ # exact ordered action+resource conflict preview.
+ second=choice('未选',excluded=(one,));two=label(second);assert one!=two;coords(second)
+ tap('回到阅读末尾');tap('执行 2 项',True);find('确认 2 项行动',20);snap('28-04-confirm-plan')
  tap('执行计划');result=wait_settled();quiet(result)
  bubble=find('行动计划',24,True,True);text=bubble.get('text','') or bubble.get('content-desc','')
  assert one in text and two in text,(one,two,text[:500])
