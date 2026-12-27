@@ -363,6 +363,9 @@ def _verify_envelope(obj):
 
 def _read_world(root, world_id):
     need(isinstance(world_id,str) and _ID.fullmatch(world_id), '存档编号无效')
+    from world_delete import guard_world,DeleteError
+    try:guard_world(root,world_id)
+    except DeleteError as exc:raise BackupError(str(exc)) from None
     src = root / (world_id+'.sqlite')
     need(src.is_file() and not src.is_symlink(), '找不到这个世界存档')
     # No connection to a billing/advisor/reader database, and no writes to the
@@ -431,6 +434,8 @@ def import_world(root, content):
             # replace/rename, which may overwrite an existing world on collision.
             for _ in range(10):
                 identifier = uuid.uuid4().hex
+                from world_delete import is_blocked
+                if is_blocked(root,identifier):continue
                 dst = root / (identifier+'.sqlite')
                 try:
                     os.link(stage,dst)

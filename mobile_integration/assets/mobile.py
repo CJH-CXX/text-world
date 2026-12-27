@@ -92,6 +92,28 @@ def scene(w,panel=None,cards=None):
  raw=record(w.kernel,1)
  return build_choices(w.view('a'),revision(w.kernel),people={k:o.get('name',k) for k,o in raw['actors'].items()},
                       places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=panels(w,'a') if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards)
+def card_catalogue(w,panel=None,cards=None):
+ # All rows originate from the same current server-bound reader projection.
+ from card_protocol import build_card_catalogue
+ raw=record(w.kernel,1)
+ return build_card_catalogue(w.view('a'),revision(w.kernel),
+  people={k:o.get('name',k) for k,o in raw['actors'].items()},
+  places={k:o.get('label',k) for k,o in raw['world']['places'].items()},
+  panel=panels(w,'a') if panel is None else panel,
+  system_cards=system_snapshot(w) if cards is None else cards)
+def card_refs(cards,display):
+ # Only server-derived action bindings for current actual system DTOs.
+ from card_protocol import ref_for
+ valid={x['ref'] for x in display['cards']};out={}
+ for c in cards.get('cards',[]):
+  if c.get('kind') in ('gift','quest'):
+   ref=ref_for('task','system:'+str(c['id']))
+   if ref in valid:out[str(c['id'])]=ref
+ for c in cards.get('events',[]):
+  if c.get('kind')=='receipt':
+   ref=ref_for('reward',str(c['id']))
+   if ref in valid:out[str(c['id'])]=ref
+ return out
 def action_preview(w,opt):
  a=opt['action'];kind=a['kind'];rid=a.get('resource','');name=RESOURCE_LABELS.get(rid,rid)
  if kind=='civ_harvest':return f"就地取{name} ×{a['amount']}"
@@ -149,10 +171,11 @@ def read(w,id,root,client=None,events=None):
    wage=civ['jobs'].get(action['job'],{}).get('wage')
    if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)
  total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
+ base_cards=card_catalogue(w,panel,cards)
  with closing(Studio(root/'reader.db')) as st:
   options=episodes.prefs(st,PLAYER)
   if after<total:
-   ep=episodes.episode(st,w,id,PLAYER,total,client,events=events)
+   ep=episodes.episode(st,w,id,PLAYER,total,client,events=events,card_catalogue=base_cards)
    if not episodes.ok(ep):
     cfgkey=j(st.settings(PLAYER).__dict__) if hasattr(st,'settings') else ''
     st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
@@ -165,6 +188,8 @@ def read(w,id,root,client=None,events=None):
    seq=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    ep=episodes.load(st,id,w.kernel,seq)
   seq=total if after<total else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
+  from card_wire import safe_display_cards
+  display=safe_display_cards(base_cards,ep.get('display_cards'))
   override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
   if override is not None:ep=override
   if episodes.ok(ep):
@@ -176,7 +201,7 @@ def read(w,id,root,client=None,events=None):
  else:text=output['text']
  source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
  if episodes.ok(ep):source='已确认的小说开篇' if after==total and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
- return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -190,8 +215,23 @@ def brief(m):
   return [v for it in seq if (v:=one(it))][:12]
  return {'places':names(raw.get('places')),'people':names(raw.get('people')),'organizations':names(raw.get('organizations')),'history':names(raw.get('history')),'rules':names(raw.get('constraints')),'warnings':names(raw.get('warnings'))}
 def handle(q,events=None):
+ import world_delete as deletion
+ if q.get('op') in ('world_delete_preview','world_delete_confirm'):
+  return _handle(q,events)
+ with deletion.operation():
+  return _handle(q,events)
+def _handle(q,events=None):
+ import world_delete as deletion
  events=events or RequestEvents()
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
+ if op=='world_delete_preview':
+  return deletion.preview(root,q.get('id'),evict=WORLD_POOL.evict)
+ if op=='world_delete_confirm':
+  result=deletion.confirm(root,q.get('id'),q.get('token'),q.get('confirmed'),evict=WORLD_POOL.evict)
+  if result.get('status') in ('deleted','pending_cleanup'):
+   for token,(wid,_) in list(INTENTS.items()):
+    if wid==q['id']:INTENTS.pop(token,None)
+  return result
  if op=='backup_export':
   from world_backup import export_world
   wpath(root,q['id']);return export_world(root,q['id'])
@@ -223,7 +263,12 @@ def handle(q,events=None):
   # Explicit online opening is permitted only after the user confirmed the candidate.
   opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),events=events) if q.get('online') is True and q.get('write_opening') is True else None
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
-  events.phase('creating');id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
+  events.phase('creating')
+  for _ in range(10):
+   id=uuid.uuid4().hex;stage=root/(id+'.pending')
+   if not stage.exists() and not (root/(id+'.sqlite')).exists() and not deletion.is_blocked(root,id):break
+  else:raise ValueError('无法分配新的世界编号；原存档未修改')
+  w=LiteWorld(stage,offline=True,mode=q['mode'])
   try:init=initialize(w,m,confirmed=True)
   finally:w.close()
   os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token']);events.phase('world_created',revision=init['revision'],world=id)
@@ -232,7 +277,7 @@ def handle(q,events=None):
    try:
     with closing(FastWorld(root/(id+'.sqlite'),offline=True,pool=WORLD_POOL)) as live, closing(Studio(root/'reader.db')) as st:
      require(episodes.initial_revision(live.kernel)==init['revision'],'初始化游标不匹配')
-     episodes.episode(st,live,id,PLAYER,init['revision'],opening_client,events=events)
+     episodes.episode(st,live,id,PLAYER,init['revision'],opening_client,events=events,card_catalogue=card_catalogue(live))
    except Exception:pass
   return {'id':id,'initial_revision':init['revision']}
  if op=='world_rename':
@@ -246,12 +291,12 @@ def handle(q,events=None):
  if op=='shelf':
   result=[];archived=[];listing=shelf.statuses(root)
   for p in sorted(root.glob('*.sqlite'),key=lambda p:p.stat().st_mtime,reverse=True):
-   if not shelf.ID.fullmatch(p.stem):continue
+   if not shelf.ID.fullmatch(p.stem) or deletion.is_blocked(root,p.stem):continue
    local=listing.get(p.stem,{})
    with closing(FastWorld(p,offline=True,pool=WORLD_POOL)) as w:
     revision(w.kernel);item=book(w,p.stem,root,local)
     (archived if item['archived'] else result).append(item)
-  return {'worlds':result,'archived_worlds':archived}
+  return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root)}
 
  id=q['id'];p=wpath(root,id)
  offline=not q.get('online',False)
@@ -303,7 +348,7 @@ def handle(q,events=None):
    current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
    target=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    with closing(Studio(root/'reader.db')) as st:
-    r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events)
+    r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events,card_catalogue=card_catalogue(w) if target==current else None)
    view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':

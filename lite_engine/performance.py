@@ -241,6 +241,16 @@ class VerifiedWorldPool:
                 k.db.rollback();k._cache=None
         finally:self.active=False;self.lock.release()
 
+    def evict(self,path):
+        """Discard precisely one idle world connection; never wait behind a lease."""
+        p=Path(path).resolve()
+        check(self.lock.acquire(blocking=False),'world pool is busy')
+        try:
+            check(not self.active,'release world lease before evicting a world')
+            row=self.cache.pop(p,None)
+            if row is not None:row[1].db.close()
+        finally:self.lock.release()
+
     def close(self):
         with self.lock:
             check(not self.active,'release world lease before closing pool')

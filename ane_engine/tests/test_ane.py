@@ -78,15 +78,15 @@ class ANETest(unittest.TestCase):
         self.st.review(ident,True,reviewer='editor');self.assertIn(ident,[r['id'] for r in self.st.examples('x',{'genre':'测试'})])
         with self.assertRaises(ValueError):self.st.import_example(example|{'rights':'来源不明'})
     def test_skill_approval_and_rollback(self):
-        name='natural_dialogue';v=self.st.propose_skill(name,'先保留登记的原话。',author='编辑',reason='避免改写原话')
-        self.assertEqual(self.st.active_skills([name])[0]['version'],1)
+        name='natural_dialogue';initial_version=self.st.active_skills([name])[0]['version'];initial_logs=self.st.db.execute("SELECT count(*) FROM ane_skill_log WHERE name=?",(name,)).fetchone()[0];v=self.st.propose_skill(name,'先保留登记的原话。',author='编辑',reason='避免改写原话')
+        self.assertEqual(self.st.active_skills([name])[0]['version'],initial_version)
         bench={'都市对话':True,'修行中断':False,'收徒拒绝':True}
         self.assertFalse(self.st.activate_skill(name,v,reviewer='校对',verify=lambda x:bench))
-        self.assertEqual(self.st.active_skills([name])[0]['version'],1)
+        self.assertEqual(self.st.active_skills([name])[0]['version'],initial_version)
         with self.assertRaises(ValueError):self.st.rollback_skill(name,v,reviewer='校对',reason='尚未过测试')
         self.assertTrue(self.st.activate_skill(name,v,reviewer='校对',verify=lambda x:{k:True for k in bench}))
         self.st.rollback_skill(name,1,reviewer='校对',reason='恢复初稿');self.assertEqual(self.st.active_skills([name])[0]['version'],1)
-        self.assertEqual(self.st.db.execute("SELECT count(*) FROM ane_skill_log WHERE name=?",(name,)).fetchone()[0],5)
+        self.assertEqual(self.st.db.execute("SELECT count(*) FROM ane_skill_log WHERE name=?",(name,)).fetchone()[0],initial_logs+4)
     def test_quality_context_not_banned_words(self):
         paragraphs=[{'text':'综上所述，这充分体现了规律。'}]
         self.assertTrue(Quality.check(paragraphs,scene='初次交谈'));self.assertFalse(Quality.check(paragraphs,scene='学术讨论'))

@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class GithubUpdate {
     public static final String REPO="CJH-CXX/text-world", PACKAGE="com.lumen.textworld.next",
             PREFIX="releases-next/", WEB="https://github.com/"+REPO;
-    public static final int CURRENT=9;
+    public static final int CURRENT=10;
     static final long CAP=100L*1024*1024;
     static final int MANIFEST_CAP=65536;
     private static final AtomicBoolean DOWNLOADING=new AtomicBoolean();

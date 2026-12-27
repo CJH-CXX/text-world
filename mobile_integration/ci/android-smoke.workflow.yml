@@ -30,4 +30,6 @@ jobs:
           path: |
             **/mobile_integration/evidence/[01]*.png
             **/mobile_integration/evidence/[01]*.xml
+            **/mobile_integration/evidence/shelf-*.png
+            **/mobile_integration/evidence/shelf-*.xml
             **/mobile_integration/evidence/ci-start.txt

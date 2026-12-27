@@ -42,7 +42,14 @@ def _aliases(p):
     return {'E:'+p['actor']+':'+str(i+1):eid for i,eid in enumerate(_owned_evidence(p))}
 
 def _model_packet(p):
-    return {**deepcopy(p),'evidence_aliases':_aliases(p)}
+    # A hint is generated only from this exact actor's perception. The
+    # actor_guidance helper consumes nearby IDs but emits static guidance;
+    # never supply another resident's record or author/player preference.
+    from ane_engine.style_policy import actor_guidance
+    packet={**deepcopy(p),'evidence_aliases':_aliases(p)}
+    guide=actor_guidance(p)
+    if guide:packet['dialogue_guidance']=guide
+    return packet
 
 def validate(p, reply):
     """Strict validator; player/manual actions and the kernel remain fail-closed."""
@@ -356,7 +363,7 @@ class DeepSeek:
 RULE = ('You decide as an actual resident, not an author or servant of the player. '
         'Advance own needs, long-term goals, values, interests; other people have independent lives. '
         'Consider only the supplied private view and observation IDs. Never invent world resources, completed actions, or unobserved knowledge. '
-        'The kernel settles simultaneous intents, not you. One action per actor. Reply object {action,beliefs}; beliefs are optional; if none use []. For each {claim,confidence,evidence}, use ONLY that actor’s provided exact canonical IDs or evidence_aliases keys; never cite another actor, an invented ID, a history action, or a belief as evidence. Omit any inference lacking observable evidence.')
+        'The kernel settles simultaneous intents, not you. One action per actor. Reply object {action,beliefs}; beliefs are optional; if none use []. For each {claim,confidence,evidence}, use ONLY that actor’s provided exact canonical IDs or evidence_aliases keys; never cite another actor, an invented ID, a history action, or a belief as evidence. Omit any inference lacking observable evidence. If your own supplied packet (or your own private_view) includes dialogue_guidance, follow it when choosing whether and how to speak; it never requires a say action.')
 def private_instruction(packet):
     return RULE+' Allowed action field names: '+json.dumps({k:sorted(v) for k,v in fields(packet).items()})
 

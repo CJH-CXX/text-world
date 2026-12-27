@@ -110,30 +110,41 @@ final class StoryFlow {
     StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext()); }
 
     static final class LogBook extends SQLiteOpenHelper {
-        LogBook(Context context){super(context,"story-transcript.db",null,2);}
+        LogBook(Context context){super(context,"story-transcript.db",null,3);}
         @Override public void onCreate(SQLiteDatabase db){
             db.execSQL("CREATE TABLE turns (world TEXT NOT NULL, rev INTEGER NOT NULL, "
-                    +"player TEXT, prose TEXT, clock INTEGER, outcome TEXT, editorial TEXT DEFAULT '', PRIMARY KEY (world,rev))");
+                    +"player TEXT, prose TEXT, clock INTEGER, outcome TEXT, editorial TEXT DEFAULT '', cards TEXT DEFAULT '', PRIMARY KEY (world,rev))");
         }
-        @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int version){if(oldVersion<2)db.execSQL("ALTER TABLE turns ADD COLUMN editorial TEXT DEFAULT ''");}
+        @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int version){if(oldVersion<2)db.execSQL("ALTER TABLE turns ADD COLUMN editorial TEXT DEFAULT ''");if(oldVersion<3)db.execSQL("ALTER TABLE turns ADD COLUMN cards TEXT DEFAULT ''");}
         void record(String id,JSONObject t) {
             ContentValues v=new ContentValues();
             v.put("world",id);v.put("rev",t.optInt("revision"));
             v.put("player",t.optString("player"));v.put("clock",t.optInt("worldtime"));
             v.put("prose",t.optString("text"));v.put("outcome",t.optString("outcome"));v.put("editorial",t.optString("editorial"));
+            v.put("cards",CardHistory.encode(t.optJSONObject("display_cards"),id,t.optInt("revision")));
             getWritableDatabase().insertOrThrow("turns",null,v);
         }
-        void rewrite(String id,int rev,String prose,String editorial){
-            ContentValues v=new ContentValues();v.put("prose",prose);v.put("editorial",editorial);
+        void rewrite(String id,int rev,String prose,String editorial,JSONObject cards){
+            ContentValues v=new ContentValues();v.put("prose",prose);v.put("editorial",editorial);if(cards!=null)v.put("cards",CardHistory.encode(cards,id,rev));
+            getWritableDatabase().update("turns",v,"world=? AND rev=?",new String[]{id,Integer.toString(rev)});
+        }
+        void replaceCards(String id,int rev,JSONObject cards){
+            if(cards==null)return;ContentValues v=new ContentValues();v.put("cards",CardHistory.encode(cards,id,rev));
             getWritableDatabase().update("turns",v,"world=? AND rev=?",new String[]{id,Integer.toString(rev)});
         }
         ArrayList<JSONObject> read(String world,int through){
             ArrayList<JSONObject> page=new ArrayList<>();
             try(Cursor rows=getReadableDatabase().rawQuery(
-                    "SELECT rev,player,prose,clock,outcome,editorial FROM turns WHERE world=? AND rev<=? ORDER BY rev DESC LIMIT "+(PAGE+1),
+                    "SELECT rev,player,prose,clock,outcome,editorial,cards FROM turns WHERE world=? AND rev<=? ORDER BY rev DESC LIMIT "+(PAGE+1),
                     new String[]{world,Integer.toString(through)})){
-                while(rows.moveToNext())page.add(obj("revision",rows.getInt(0),"player",rows.getString(1),
-                        "text",rows.getString(2),"worldtime",rows.getInt(3),"outcome",rows.getString(4),"editorial",rows.getString(5)));
+                while(rows.moveToNext()){
+                    int revision=rows.getInt(0);String packed=rows.getString(6);
+                    JSONObject row=obj("revision",revision,"player",rows.getString(1),"text",rows.getString(2),"worldtime",rows.getInt(3),"outcome",rows.getString(4),"editorial",rows.getString(5));
+                    JSONObject snapshot=CardHistory.decode(packed,world,revision);
+                    if(snapshot!=null)try{row.put("display_cards",snapshot);}catch(JSONException ignored){}
+                    else if(packed!=null&&!packed.isEmpty())try{row.put("cards_warning","此回合详情快照超出安全保存边界或校验失败，未伪造历史。");}catch(JSONException ignored){}
+                    page.add(row);
+                }
             }
             Collections.reverse(page);return page;
         }
@@ -163,7 +174,7 @@ final class StoryFlow {
     }
     private JSONObject turn(JSONObject r,String player){
         return obj("revision",r.optInt("revision"),"worldtime",r.optInt("worldtime"),
-                "player",player,"text",visibleText(r),"editorial",edition(r),"outcome",
+                "player",player,"text",visibleText(r),"editorial",edition(r),"display_cards",r.optJSONObject("display_cards"),"outcome",
                 (!r.optString("plan_result").isEmpty()?r.optString("plan_result")+" · "+r.optString("outcome"):
                  "已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome")));
     }
@@ -180,8 +191,18 @@ final class StoryFlow {
             JSONObject entry=turn(data,data.optString("submission"));
             if(!logFailed)try{log.record(id,entry);}catch(SQLiteException e){logFailed=true;}
             rows.add(entry);
-        } else if(!missed&&!data.optString("passage").isEmpty()) {
-            try {JSONObject last=rows.get(rows.size()-1);last.put("text",visibleText(data));last.put("editorial",edition(data));}catch(JSONException ignored){}
+        } else if(!missed) {
+            try{
+                JSONObject last=rows.get(rows.size()-1);
+                if(!data.optString("passage").isEmpty()){last.put("text",visibleText(data));last.put("editorial",edition(data));}
+                JSONObject fresh=data.optJSONObject("display_cards");
+                // Only the CURRENT exact revision may be recovered from
+                // the server on upgrade; never backfill old history with today.
+                if(fresh!=null&&fresh.optInt("revision")==rev){
+                    last.put("display_cards",fresh);last.remove("cards_warning");
+                    if(!logFailed)try{log.replaceCards(id,rev,fresh);}catch(SQLiteException e){logFailed=true;}
+                }
+            }catch(JSONException ignored){}
         }
         earlier=rows.size()>PAGE;
         turns.clear();turns.addAll(rows.subList(Math.max(0,rows.size()-PAGE),rows.size()));
@@ -191,6 +212,15 @@ final class StoryFlow {
             draft="";question="";advisorOffset=-1;advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
         }
         world=id;selected.clear();expanded=false;showChoices=false;offset=-1;input=null;
+    }
+    // Called only when this specific world has been closed/archived/tombstoned.
+    // This is in-memory view disposal, not deletion of any stored rows.
+    void forgetWorldView(String id){
+        if(!id.equals(world))return;
+        switchTo("");turns.clear();prose.clear();
+        earlier=false;ready=false;logFailed=false;jumpReader=false;jumpAdvisor=false;
+        shownPending=null;pendingText=null;pendingLabel=null;
+        transcript=null;actions=null;confirm=null;focus=null;
     }
     void updated(JSONObject data){
         if(!turns.isEmpty()&&!data.optString("passage").isEmpty()){
@@ -203,9 +233,10 @@ final class StoryFlow {
     }
     void rewrite(JSONObject data){
         int rev=data.optInt("target_revision");String prose=visibleText(data),status=edition(data);
-        for(JSONObject t:turns)if(t.optInt("revision")==rev){try{t.put("text",prose).put("editorial",status);}catch(JSONException ignored){}}
+        JSONObject current=data.optJSONObject("display_cards");final JSONObject cards=current!=null&&current.optInt("revision")==rev?current:null;
+        for(JSONObject t:turns)if(t.optInt("revision")==rev){try{t.put("text",prose).put("editorial",status);if(cards!=null)t.put("display_cards",cards);}catch(JSONException ignored){}}
         final String id=world;
-        a.worker.execute(()->{try{log.rewrite(id,rev,prose,status);}catch(SQLiteException ignored){}});
+        a.worker.execute(()->{try{log.rewrite(id,rev,prose,status,cards);}catch(SQLiteException ignored){}});
         offset=-1;
     }
     void restore(Bundle state){
@@ -244,12 +275,21 @@ final class StoryFlow {
         if(earlier)a.margin(transcript,a.btn("查看更早的对话",this::older),4,12);
         if(logFailed)transcript.addView(a.text("对话记录暂时不可用，请从人物与世界查看已知事件。",13,a.MUTED));
         ArrayList<JSONObject> cards=systemItems();int next=0;
+        ArrayList<WorldDetailCard> currentCards=new ArrayList<>();
+        if(a.view!=null)try{currentCards.addAll(CardGallery.parsed(a.view.optJSONObject("display_cards"),a.view.optInt("revision")));}catch(RuntimeException ignored){}
+        HashSet<String> systemRefs=new HashSet<>();
+        JSONObject map=a.view==null?null:a.view.optJSONObject("card_refs");
+        if(map!=null){Iterator<String> i=map.keys();while(i.hasNext())systemRefs.add(map.optString(i.next()));}
         for(JSONObject t:turns){
             append(t);
-            while(next<cards.size()&&cards.get(next).optInt("seq")<=t.optInt("revision"))systemBubble(cards.get(next++));
+            int revision=t.optInt("revision");boolean today=a.view!=null&&revision==a.view.optInt("revision")&&t==turns.get(turns.size()-1)&&actionPending==null;
+            CardGallery.add(a,transcript,t.optJSONObject("display_cards"),revision,today,today?systemRefs:null,today?"当前已知详情":"本回合详情 · 历史快照");
+            if(!t.optString("cards_warning").isEmpty())a.margin(transcript,a.text(t.optString("cards_warning"),12,a.WARNING),2,5);
+            while(next<cards.size()&&cards.get(next).optInt("seq")<=revision)systemBubble(cards.get(next++),currentCards);
         }
-        while(next<cards.size())systemBubble(cards.get(next++));
-        if(actionPending==null&&rewritePending==null)peopleCard();
+        while(next<cards.size())systemBubble(cards.get(next++),currentCards);
+        if(a.view!=null&&actionPending==null&&rewritePending==null&&(turns.isEmpty()||turns.get(turns.size()-1).optInt("revision")!=a.view.optInt("revision")))
+            CardGallery.add(a,transcript,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),true,systemRefs,"当前已知详情");
         if(actionPending!=null){
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
             pendingBubble(waiting,actionPending,true);
@@ -259,26 +299,6 @@ final class StoryFlow {
             }
         }
         if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
-    }
-    private void peopleCard(){
-        if(a.view==null)return;JSONArray people=a.view.optJSONArray("people");
-        if(people==null||people.length()==0)return;
-        JSONObject panel=a.view.optJSONObject("panel");JSONArray groups=panel==null?null:panel.optJSONArray("panels");
-        HashMap<String,Integer> interactions=new HashMap<>();
-        if(groups!=null)for(int i=0;i<groups.length();i++){
-            JSONObject g=groups.optJSONObject(i);if(g==null||!"relations".equals(g.optString("id")))continue;
-            JSONArray rows=g.optJSONArray("rows");if(rows!=null)for(int n=0;n<rows.length();n++){JSONObject x=rows.optJSONObject(n);if(x!=null&&x.has("interactions"))interactions.put(x.optString("label"),x.optInt("interactions"));}
-        }
-        LinearLayout card=a.col();a.pad(card,12,10);card.setBackground(a.bg(a.TINT,12));
-        card.addView(a.label("人物档案 · 当前可见",14,a.ACCENT));
-        for(int i=0;i<Math.min(people.length(),6);i++){
-            JSONObject n=people.optJSONObject(i);if(n==null||n.optString("name").isEmpty())continue;
-            String name=n.optString("name");LinearLayout row=a.row();a.flex(row,a.text(name,14,a.TEXT));
-            row.addView(a.text(interactions.containsKey(name)?"自己已有"+interactions.get(name)+"次交往记录":"当前在场",12,a.MUTED));
-            a.margin(card,row,5,0);
-        }
-        if(people.length()>6)a.margin(card,a.text("其余角色可见于人物与世界面板",12,a.MUTED),4,0);
-        a.margin(transcript,card,8,8);
     }
     private ArrayList<JSONObject> systemItems(){
         ArrayList<JSONObject> list=new ArrayList<>();
@@ -299,7 +319,20 @@ final class StoryFlow {
     private String resource(String k){
         switch(k){case "tw_merit":return "贡献点";case "food":return "食物";case "water":return "水";case "herbs":return "药草";case "parts":return "零件";default:return k;}
     }
-    private void systemBubble(JSONObject c){
+    private void systemBubble(JSONObject c,List<WorldDetailCard> directory){
+        JSONObject map=a.view==null?null:a.view.optJSONObject("card_refs");
+        String ref=map==null?"":map.optString(c.optString("id"));
+        for(WorldDetailCard d:directory)if(!ref.isEmpty()&&ref.equals(d.ref)){
+            CardRenderer.ActionBinding action=null;
+            if(c.optBoolean("available")&&"claim".equals(c.optString("operation"))){
+                String id=world,item=c.optString("item");int rev=a.view.optInt("revision");
+                action=new CardRenderer.ActionBinding("领取"+("gift".equals(c.optString("kind"))?"新手礼包":"奖励"),!a.busy,()->claimSystem(id,item,rev));
+            }
+            LinearLayout box=new CardRenderer(a,a.palette).render(d,action);a.margin(transcript,box,9,8);focus=box;return;
+        }
+        // Binding notification / deterministic fallback if catalogue cannot
+        // include this real task. Never a model-derived button or phantom reward.
+
         LinearLayout box=a.col();a.pad(box,14,12);box.setBackground(a.bg(a.TINT,14));
         a.margin(box,a.text("系统 · "+("receipt".equals(c.optString("kind"))?"结算回执":"真实任务"),12,a.ACCENT),0,5);
         box.addView(a.label(c.optString("title"),17,a.TEXT));
@@ -316,14 +349,18 @@ final class StoryFlow {
             if(c.optBoolean("available")&&"claim".equals(c.optString("operation"))){
                 final String id=world,item=c.optString("item");final int rev=a.view.optInt("revision");
                 a.margin(box,a.primary("领取"+("gift".equals(c.optString("kind"))?"新手礼包":"奖励"),()->{
-                    if(a.busy||!id.equals(a.current)||rev!=a.view.optInt("revision")||!a.systemEnabled()){a.toast("世界已经变化，请刷新任务。");return;}
-                    a.req(obj("op","system","id",id,"revision",rev,"request",UUID.randomUUID().toString(),"operation","claim","item",item),r->{
-                        a.view=r;updated(r);jumpReader=true;a.screen("reader");a.toast("奖励已真实入账");
-                    });
+claimSystem(id,item,rev);
                 }),7,0);
             }
         }
         a.margin(transcript,box,10,9);focus=box;
+    }
+    private void claimSystem(String id,String item,int rev){
+        if(a.busy||!id.equals(a.current)||a.view==null||rev!=a.view.optInt("revision")||!a.systemEnabled()){a.toast("世界已经变化，请刷新任务。");return;}
+        a.req(obj("op","system","id",id,"revision",rev,"request",UUID.randomUUID().toString(),"operation","claim","item",item),r->{
+            if(!id.equals(r.optString("id")))throw new IllegalStateException("响应世界不一致");
+            a.view=r;updated(r);jumpReader=true;a.screen("reader");a.toast("奖励已真实入账");
+        });
     }
     private void older() {
         int before=turns.get(0).optInt("revision")-1;
@@ -485,6 +522,7 @@ final class StoryFlow {
         final String save=world;
         a.runStreamJob("正在结算行动…",pending.session,()->{
             JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,pending.session);
+            if(!save.equals(r.optString("id")))throw new IllegalStateException("响应世界与请求不一致，请核对已结算进度。");
             if(r.getInt("revision")<=revision)throw new IllegalStateException("本次未推进，请核对世界状态。");
             if(plan!=null&&plan.total>1){
                 r.put("plan_result","行动 "+ordinal+"/"+plan.total+" · "+words+(pending.stopped()?" · 已停止后续生成":""));

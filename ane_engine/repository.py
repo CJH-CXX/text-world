@@ -1,5 +1,6 @@
 """SQLite sidecar. Never accepts prompts as SQL/FTS. All writes are transactional."""
 import json
+import hashlib
 import re
 import sqlite3
 from pathlib import Path
@@ -36,6 +37,55 @@ class Repository:
                 key='ANE-original-'+str(i+1)
                 if self.db.execute('SELECT 1 FROM ane_example WHERE external_key=?',(key,)).fetchone():continue
                 self._insert(dict(zip(('category',*DIM,'body','strengths','weaknesses'),row))|{'source':key,'quality':4,'rights':'项目原创'},'', 'approved','本版编写时逐条校阅（非玩家评级）','',key)
+            self._install_bundled_style()
+    def _install_bundled_style(self):
+        # Immutable packaged release; preserve every old skill, active custom
+        # choice, explicit rollback, personal feedback and user example.
+        if self.db.execute('SELECT 1 FROM ane_migration WHERE version=2').fetchone():return
+        folder=BASE/'skills'/'v2';manifest=folder/'release.json'
+        if not manifest.is_file():return  # older package still uses baseline
+        meta=json.loads(manifest.read_text(encoding='utf8'))
+        expected={n+'.md' for n in SKILLS}|{'positive_examples.json'}
+        if meta.get('schema')!='tw.ane.skill_release/1' or meta.get('release')!='humanity-v2' or meta.get('migration')!=2 or set(meta.get('files',{}))!=expected:raise ValueError('invalid bundled writing skill release')
+        files={n:(folder/n).read_bytes() for n in expected}
+        if any(hashlib.sha256(v).hexdigest()!=meta['files'][n] for n,v in files.items()):raise ValueError('bundled writing skill integrity failure')
+        for name in SKILLS:
+            body=checked(files[name+'.md'].decode('utf8'),3200)
+            version=self.db.execute('SELECT max(version)+1 FROM ane_skill WHERE name=?',(name,)).fetchone()[0]
+            active=self.db.execute('SELECT version FROM ane_active WHERE name=?',(name,)).fetchone()[0]
+            explicit=self.db.execute("SELECT 1 FROM ane_skill_log WHERE name=? AND action IN ('activate','rollback') LIMIT 1",(name,)).fetchone()
+            proof=js({'release':meta['release'],'sha256':meta['files'][name+'.md'],'verification':meta['check']})
+            self.db.execute("INSERT INTO ane_skill VALUES (?, ?, ?, 'TextWorld', 'humanity-v2 bundled editorial release', 'verified')",(name,version,body))
+            self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_install','TextWorld',?)",(name,version,proof))
+            if active==1 and not explicit:
+                self.db.execute('UPDATE ane_active SET version=? WHERE name=?',(version,name))
+                self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_activate','TextWorld',?)",(name,version,proof))
+            else:
+                self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_preserve_choice','TextWorld',?)",(name,version,js({'active_unchanged':active,'release':meta['release']})))
+        # Only independently authored, reviewed positive entries are imported.
+        # Contrasting negatives live in evaluation fixtures, not retrieval.
+        for item in json.loads(files['positive_examples.json']):
+            key='ANE-humanity-v2-'+checked(item['key'],60)
+            if self.db.execute('SELECT 1 FROM ane_example WHERE external_key=?',(key,)).fetchone():continue
+            e={k:item[k] for k in ('category',*DIM,'body','strengths','weaknesses')}|{'source':key,'quality':4,'rights':'项目原创'}
+            if e['genre'] not in {'东方仙侠','都市日常','现代言情'}:raise ValueError('not an authorized style reference category')
+            self._insert(e,'','approved','原创合成示例；发布前项目编辑逐条校阅及固定结构测试，不是玩家评分','',key)
+        self.db.execute('INSERT INTO ane_migration(version,description) VALUES (2,?)',('humanity-v2 七项原创规范及审核种子；不修改已有玩家偏好、人物记忆或世界账本',))
+    def rollback_bundled_style(self,*,reviewer,reason):
+        """Disable this packaged release only, retaining user-approved records and all versions."""
+        reviewer=checked(reviewer);reason=checked(reason)
+        with self.db:
+            released=list(self.db.execute("SELECT name,version FROM ane_skill WHERE reason='humanity-v2 bundled editorial release' AND author='TextWorld'"))
+            for name,version in released:
+                active=self.db.execute('SELECT version FROM ane_active WHERE name=?',(name,)).fetchone()[0]
+                if active!=version:continue
+                previous=self.db.execute("SELECT evidence FROM ane_skill_log WHERE name=? AND version=? AND action='bundled_preserve_choice' ORDER BY id DESC LIMIT 1",(name,version)).fetchone()
+                fallback=json.loads(previous[0]).get('active_unchanged',1) if previous else 1
+                if not self.db.execute("SELECT 1 FROM ane_skill WHERE name=? AND version=? AND status='verified'",(name,fallback)).fetchone():fallback=1
+                self.db.execute('UPDATE ane_active SET version=? WHERE name=?',(fallback,name))
+                self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'rollback',?,?)",(name,fallback,reviewer,js({'reason':reason,'disabled_release':'humanity-v2','previous_version':version})))
+            self.db.execute("UPDATE ane_example SET state='rejected', reviewer=?, revision=revision+1 WHERE owner='' AND external_key LIKE 'ANE-humanity-v2-%' AND state='approved'",(reviewer+' | '+reason,))
+            # Keep migration 2 as applied: no reopening silently reinstalls it.
     def close(self):self.db.close()
     def _insert(self,e,owner,state,reviewer='',scope='',key=None):
         vals=[]
@@ -60,7 +110,7 @@ class Repository:
         with self.db:
             c=self.db.execute("UPDATE ane_example SET state=?, reviewer=?, revision=revision+1 WHERE id=?",('approved' if approved else 'rejected',reviewer,example_id))
             if c.rowcount!=1:raise KeyError(example_id)
-    def examples(self,player,scene,scope='',limit=4,budget=1000):
+    def examples(self,player,scene,scope='',limit=4,budget=1000,*,exclude_genres=()):
         if type(limit)!=int or not 1<=limit<=5 or type(budget)!=int or budget<0:raise ValueError('invalid retrieval budget')
         query=' '.join(str(scene.get(d,'')) for d in (*DIM,'category'))
         terms=words(query)[:36]
@@ -69,8 +119,11 @@ class Repository:
             q=' OR '.join('"'+s+'"' for s in terms)
             fts={r[0]:-min(0,r[1]) for r in self.db.execute("""SELECT ane_fts.rowid,bm25(ane_fts) FROM ane_fts JOIN ane_example e ON e.id=ane_fts.rowid WHERE ane_fts MATCH ? AND state='approved' AND (owner='' OR (owner=? AND (scope='' OR scope=?))) ORDER BY bm25(ane_fts) LIMIT 100""",(q,player,scope))}
         weights={(r['dimension'],r['value']):r['weight'] for r in self.db.execute('SELECT * FROM ane_weight WHERE owner=?',(player,))}
+        if not isinstance(exclude_genres,(tuple,list,set)) or any(not isinstance(x,str) for x in exclude_genres):raise ValueError('invalid reference exclusions')
+        excluded=set(exclude_genres)
         candidates=[]
         for r in self.db.execute("SELECT * FROM ane_example WHERE state='approved' AND (owner='' OR (owner=? AND (scope='' OR scope=?)))",(player,scope)):
+            if r['genre'] in excluded:continue
             rank=([(r[d]==scene.get(d),d) for d in (*DIM,'category')])
             score=sum((4 if d in ('scene','category') else 2) for match,d in rank if match)+min(6,fts.get(r['id'],0))+r['quality']*.1
             score+=sum(weights.get((d,r[d]),0)*.5 for d in ('style','category'))

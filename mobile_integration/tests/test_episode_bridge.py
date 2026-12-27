@@ -26,7 +26,7 @@ class Episodes(unittest.TestCase):
  def provider(self,inst,p,limit):
   self.calls.append((inst,limit))
   self.assertNotIn('MOBILE_FIXTURE_ONLY',str(p))
-  if inst==GEN:
+  if inst.startswith(GEN.split('。',1)[0]+'。') and isinstance(p,dict) and 'facts' in p and 'current_ref_ids' in p:
    if p.get('opening'):
     a=next(x for x in p['facts'] if x['kind']=='opening')
     text=a['text']; refs=[a['id']]
@@ -40,7 +40,7 @@ class Episodes(unittest.TestCase):
    loc=next(x for x in p['facts'] if x['kind'] in ('location','place'))
    if loc['id'] not in refs:refs.append(loc['id']);text+=' '+loc['text']
    return {'paragraphs':[{'refs':refs,'text':text}]},USAGE
-  if inst==REVIEW:return {'checks':[{'index':i,'refs':f['refs'],'pass':True,'issues':[]} for i,f in enumerate(p['paragraphs'])]},USAGE
+  if inst.startswith(REVIEW.split('。',1)[0]+'。'):return {'checks':[{'index':i,'refs':f['refs'],'pass':True,'issues':[]} for i,f in enumerate(p['paragraphs'])]},USAGE
   # Standard coordinator supplies exactly the requested actor envelopes, not player intent.
   return {'actors':{aid:{'action':{'kind':'wait'},'beliefs':[]} for aid in p}},USAGE
  def test_settings_persist_and_defensive(self):
@@ -69,7 +69,7 @@ class Episodes(unittest.TestCase):
  def test_fallback_and_inflight_cache_not_retried(self):
   i,r=self.new();name=r['people'][0]['name']
   def bad(inst,p,n):
-   if inst==GEN:raise TimeoutError('PRIVATE_SYNTHETIC')
+   if inst.startswith(GEN.split('。',1)[0]+'。') and isinstance(p,dict) and 'facts' in p and 'current_ref_ids' in p:raise TimeoutError('PRIVATE_SYNTHETIC')
    return self.provider(inst,p,n)
   with patch.object(mobile.DeepSeek,'__call__',side_effect=bad) as fn:
    rr=self.q('act',**self.live(id=i,revision=r['revision'],intent='对'+name+'说：今天先聊一聊。'))
@@ -130,7 +130,7 @@ class Episodes(unittest.TestCase):
   return self.q('create',token=p['token'],mode='ultra',**(self.live(write_opening=True) if online else {}))
  def test_multirow_online_opening_exact_cache_and_no_leak(self):
   def inspect(inst,p,n):
-   if inst==GEN:
+   if inst.startswith(GEN.split('。',1)[0]+'。') and isinstance(p,dict) and 'facts' in p and 'current_ref_ids' in p:
     self.assertTrue(p['opening'])
     self.assertNotIn('BOOK_MEMORY_PENDING_777',str(p));self.assertNotIn('仓管员私下发现旧账',str(p))
    return self.provider(inst,p,n)

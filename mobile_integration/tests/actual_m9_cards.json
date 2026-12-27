@@ -1,0 +1,2025 @@
+{
+  "base": {
+    "schema": "TW-cards-1",
+    "actor": "a",
+    "revision": 3,
+    "cards": [
+      {
+        "schema": "TW-card-1",
+        "ref": "character:651ae1b542b1fcf813c7e22c",
+        "kind": "character",
+        "title": "沈澄",
+        "status": "self",
+        "status_label": "本人",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "identity",
+            "label": "当前身份",
+            "type": "text",
+            "value": "宗门创立者"
+          },
+          {
+            "key": "location",
+            "label": "当前地点",
+            "type": "text",
+            "value": "宗门议事厅"
+          },
+          {
+            "key": "cash",
+            "label": "实际资产",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "character:a42b0fdeef55b4184f21001e",
+        "kind": "character",
+        "title": "许清",
+        "status": "observed",
+        "status_label": "当前可见",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "contact_state",
+            "label": "来往范围",
+            "type": "text",
+            "value": "当前在场"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:5151c18d931a005fb81067c1",
+        "kind": "skill",
+        "title": "改良晒药",
+        "status": "known",
+        "status_label": "已掌握的知识",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "kind",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知知识；不等于无条件技能成功"
+          },
+          {
+            "key": "understanding",
+            "label": "理解度（0–1000）",
+            "type": "int",
+            "value": 745
+          },
+          {
+            "key": "confidence",
+            "label": "可信度（0–1000）",
+            "type": "int",
+            "value": 745
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:eb6c1694866350e130744cab",
+        "kind": "skill",
+        "title": "识药技艺",
+        "status": "known",
+        "status_label": "已掌握的知识",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "kind",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知知识；不等于无条件技能成功"
+          },
+          {
+            "key": "understanding",
+            "label": "理解度（0–1000）",
+            "type": "int",
+            "value": 720
+          },
+          {
+            "key": "confidence",
+            "label": "可信度（0–1000）",
+            "type": "int",
+            "value": 720
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:ef8c1968e39dc118c7ceec7a",
+        "kind": "skill",
+        "title": "药材包",
+        "status": "known_recipe",
+        "status_label": "已知配方（不表示已完成）",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "rule",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知配方；需实际材料及结算"
+          },
+          {
+            "key": "input:3bc4a8a885",
+            "label": "需要 · 药草",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "output:d7cd3794c6",
+            "label": "理论产出 · 药材包",
+            "type": "int",
+            "value": 1
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:49f35126a9f6c4479351b0a0",
+        "kind": "skill",
+        "title": "改良晒药",
+        "status": "available_experiment",
+        "status_label": "已知实验（结果未保证）",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "rule",
+            "label": "实验边界",
+            "type": "text",
+            "value": "允许尝试；尚未保证成功"
+          },
+          {
+            "key": "input:3bc4a8a885",
+            "label": "实验需消耗 · 药草",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "attempts",
+            "label": "真实尝试次数",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "last_success",
+            "label": "上次实验成功",
+            "type": "bool",
+            "value": true
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:62957f3a36401f5f2c1f1935",
+        "kind": "skill",
+        "title": "能力/功法设定",
+        "status": "setting_only",
+        "status_label": "设定/提案，尚未实现",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "setting",
+            "label": "玩家档案设定（未实现）",
+            "type": "text",
+            "value": "玄木凝息功：未验证的功法设想。"
+          },
+          {
+            "key": "rule",
+            "label": "权限",
+            "type": "text",
+            "value": "无额外战力、法术或资源授权"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:9829cb1fe77331e55fa88645",
+        "kind": "item",
+        "title": "食物",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:56429cf839d9b53842a4c788",
+        "kind": "item",
+        "title": "药草",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:9b426f33ec6434c5203e4714",
+        "kind": "item",
+        "title": "tw_merit",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:799321635f978b599d8a28ef",
+        "kind": "item",
+        "title": "水",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "equipment:a4a561a827ca210ff1337d9a",
+        "kind": "equipment",
+        "title": "木工护腕",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": "uncommon",
+        "grade_label": "优良",
+        "grade_source": {
+          "kind": "public_record",
+          "ref": "confirmed.initial.wood_wrap"
+        },
+        "rows": [
+          {
+            "key": "owner",
+            "label": "可知归属",
+            "type": "text",
+            "value": "沈澄"
+          },
+          {
+            "key": "holder",
+            "label": "可知持有人",
+            "type": "text",
+            "value": "沈澄"
+          },
+          {
+            "key": "state",
+            "label": "装备/功能边界",
+            "type": "text",
+            "value": "存在的物品；持有不等于已装备或能力生效"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "organization:7be74d7868bdaab5c1fcf3f9",
+        "kind": "organization",
+        "title": "opening_sect",
+        "status": "member",
+        "status_label": "本人所属",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "type",
+            "label": "组织类型",
+            "type": "text",
+            "value": "religious"
+          },
+          {
+            "key": "status",
+            "label": "实际组织状态",
+            "type": "text",
+            "value": "proposed"
+          },
+          {
+            "key": "member_count",
+            "label": "可知成员数",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "role",
+            "label": "本人角色",
+            "type": "text",
+            "value": "founder"
+          },
+          {
+            "key": "public_goal",
+            "label": "公开目标",
+            "type": "text",
+            "value": "建立可维持的宗门，先做好库房、人员和日常事务安排"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:43b9691861f6faf7f90e771a",
+        "kind": "facility",
+        "title": "宗门议事厅",
+        "status": "here",
+        "status_label": "当前位置",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "place",
+            "label": "当前场所",
+            "type": "text",
+            "value": "宗门议事厅"
+          },
+          {
+            "key": "access",
+            "label": "处境",
+            "type": "text",
+            "value": "身处此处，仅记录实际资源和工作"
+          },
+          {
+            "key": "stock:c1f026582f",
+            "label": "可见库存 · 食物",
+            "type": "int",
+            "value": 10
+          },
+          {
+            "key": "stock:3bc4a8a885",
+            "label": "可见库存 · 药草",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "key": "stock:0f4168490e",
+            "label": "可见库存 · 水",
+            "type": "int",
+            "value": 12
+          },
+          {
+            "key": "job:73284e82",
+            "label": "已登记岗位",
+            "type": "text",
+            "value": "药田协作"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:3b1a218c3a980dff77ebd3f8",
+        "kind": "facility",
+        "title": "药田",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 15
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:886e99a7eac9876a33dbd2e6",
+        "kind": "facility",
+        "title": "山下坊市",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 15
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:4dc719712d51fd7ba8d7fd35",
+        "kind": "facility",
+        "title": "宗门山门",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 10
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:050679b86b39954e0ecdf811",
+        "kind": "task",
+        "title": "药田协作",
+        "status": "job_available",
+        "status_label": "已登记岗位",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "boundary",
+            "label": "状态",
+            "type": "text",
+            "value": "已登记工作；报酬仅在真实结算后入账"
+          },
+          {
+            "key": "wage",
+            "label": "登记报酬",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "remaining",
+            "label": "剩余岗位容量",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "knowledge",
+            "label": "工作条件",
+            "type": "text",
+            "value": "herbal_knowledge"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "trade:a8d2145c434d43aac7bc9f60",
+        "kind": "trade",
+        "title": "物资报价 · 食物",
+        "status": "offer",
+        "status_label": "有效报价",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "seller",
+            "label": "公开报价者",
+            "type": "text",
+            "value": "许清"
+          },
+          {
+            "key": "resource",
+            "label": "交易物资",
+            "type": "text",
+            "value": "食物"
+          },
+          {
+            "key": "amount",
+            "label": "报价数量",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "unit_price",
+            "label": "已登记单价",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:2868e3983821f43318ef481c",
+        "kind": "task",
+        "title": "新手礼包",
+        "status": "task_claimed",
+        "status_label": "已领取",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "已领取"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "开局有限储备已登记，领取才实际入账。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:c1f026582f",
+            "label": "规则奖励（领取后才入库） · 食物",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:3bc4a8a885",
+            "label": "规则奖励（领取后才入库） · 药草",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:0f4168490e",
+            "label": "规则奖励（领取后才入库） · 水",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:8959c1e251bce348e40b7cea",
+        "kind": "task",
+        "title": "主线一 · 安顿山门",
+        "status": "task_open",
+        "status_label": "尚未完成",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "尚未完成"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "将至少一单位普通物资存进本人创立宗门的库房。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:27257fd22d2cebe03bb8d6bc",
+        "kind": "task",
+        "title": "主线二 · 开门纳新",
+        "status": "task_locked",
+        "status_label": "待解锁",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "待解锁"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "一名原本不在宗门中的人物自行决定加入，且当前仍为成员。交谈或邀请不会直接成为成员。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:8acc32e445c1c411574f6666",
+        "kind": "task",
+        "title": "主线三 · 充实宗门库房",
+        "status": "task_locked",
+        "status_label": "待解锁",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "待解锁"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "完成至少两笔不同的真实入库，宗门目前至少有三单位普通物资。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:c2f1151a4adb6f5a45fc1f12",
+        "kind": "task",
+        "title": "可选补给委托",
+        "status": "task_open",
+        "status_label": "尚未完成",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "尚未完成"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "亲自完成一次已结算的取水。此项不是宗门主线。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 4
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "reward:5f166a6ce64fdb031b70d1ce",
+        "kind": "reward",
+        "title": "已结算领取",
+        "status": "committed",
+        "status_label": "已结算回执",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "receipt",
+            "label": "已结算事件序号",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "event",
+            "label": "记录类型",
+            "type": "text",
+            "value": "已结算领取"
+          },
+          {
+            "key": "delta:c1f026582f",
+            "label": "实际库存变化（负数为扣除） · 食物",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:3bc4a8a885",
+            "label": "实际库存变化（负数为扣除） · 药草",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:3e8ae31b5e",
+            "label": "实际库存变化（负数为扣除） · tw_merit",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:0f4168490e",
+            "label": "实际库存变化（负数为扣除） · 水",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      }
+    ]
+  },
+  "enriched": {
+    "schema": "TW-cards-1",
+    "actor": "a",
+    "revision": 3,
+    "cards": [
+      {
+        "schema": "TW-card-1",
+        "ref": "character:651ae1b542b1fcf813c7e22c",
+        "kind": "character",
+        "title": "沈澄",
+        "status": "self",
+        "status_label": "本人",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "identity",
+            "label": "当前身份",
+            "type": "text",
+            "value": "宗门创立者"
+          },
+          {
+            "key": "location",
+            "label": "当前地点",
+            "type": "text",
+            "value": "宗门议事厅"
+          },
+          {
+            "key": "cash",
+            "label": "实际资产",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {
+          "style": "朴素克制的视觉表达",
+          "explanation": "依据当前记录，保留自主选择与不确定性。"
+        },
+        "model_basis": [
+          "identity"
+        ],
+        "model_text_status": "unverified_explanation"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "character:a42b0fdeef55b4184f21001e",
+        "kind": "character",
+        "title": "许清",
+        "status": "observed",
+        "status_label": "当前可见",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "contact_state",
+            "label": "来往范围",
+            "type": "text",
+            "value": "当前在场"
+          }
+        ],
+        "model_text": {
+          "style": "朴素克制的视觉表达",
+          "explanation": "依据当前记录，保留自主选择与不确定性。"
+        },
+        "model_basis": [
+          "contact_state"
+        ],
+        "model_text_status": "unverified_explanation"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:5151c18d931a005fb81067c1",
+        "kind": "skill",
+        "title": "改良晒药",
+        "status": "known",
+        "status_label": "已掌握的知识",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "kind",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知知识；不等于无条件技能成功"
+          },
+          {
+            "key": "understanding",
+            "label": "理解度（0–1000）",
+            "type": "int",
+            "value": 745
+          },
+          {
+            "key": "confidence",
+            "label": "可信度（0–1000）",
+            "type": "int",
+            "value": 745
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:eb6c1694866350e130744cab",
+        "kind": "skill",
+        "title": "识药技艺",
+        "status": "known",
+        "status_label": "已掌握的知识",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "kind",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知知识；不等于无条件技能成功"
+          },
+          {
+            "key": "understanding",
+            "label": "理解度（0–1000）",
+            "type": "int",
+            "value": 720
+          },
+          {
+            "key": "confidence",
+            "label": "可信度（0–1000）",
+            "type": "int",
+            "value": 720
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:ef8c1968e39dc118c7ceec7a",
+        "kind": "skill",
+        "title": "药材包",
+        "status": "known_recipe",
+        "status_label": "已知配方（不表示已完成）",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "rule",
+            "label": "能力边界",
+            "type": "text",
+            "value": "已知配方；需实际材料及结算"
+          },
+          {
+            "key": "input:3bc4a8a885",
+            "label": "需要 · 药草",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "output:d7cd3794c6",
+            "label": "理论产出 · 药材包",
+            "type": "int",
+            "value": 1
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:49f35126a9f6c4479351b0a0",
+        "kind": "skill",
+        "title": "改良晒药",
+        "status": "available_experiment",
+        "status_label": "已知实验（结果未保证）",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "rule",
+            "label": "实验边界",
+            "type": "text",
+            "value": "允许尝试；尚未保证成功"
+          },
+          {
+            "key": "input:3bc4a8a885",
+            "label": "实验需消耗 · 药草",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "attempts",
+            "label": "真实尝试次数",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "last_success",
+            "label": "上次实验成功",
+            "type": "bool",
+            "value": true
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "skill:62957f3a36401f5f2c1f1935",
+        "kind": "skill",
+        "title": "能力/功法设定",
+        "status": "setting_only",
+        "status_label": "设定/提案，尚未实现",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "setting",
+            "label": "玩家档案设定（未实现）",
+            "type": "text",
+            "value": "玄木凝息功：未验证的功法设想。"
+          },
+          {
+            "key": "rule",
+            "label": "权限",
+            "type": "text",
+            "value": "无额外战力、法术或资源授权"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:9829cb1fe77331e55fa88645",
+        "kind": "item",
+        "title": "食物",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:56429cf839d9b53842a4c788",
+        "kind": "item",
+        "title": "药草",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:9b426f33ec6434c5203e4714",
+        "kind": "item",
+        "title": "tw_merit",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "item:799321635f978b599d8a28ef",
+        "kind": "item",
+        "title": "水",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "amount",
+            "label": "当前账本持有量",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "key": "state",
+            "label": "归属",
+            "type": "text",
+            "value": "本人库存"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "equipment:a4a561a827ca210ff1337d9a",
+        "kind": "equipment",
+        "title": "木工护腕",
+        "status": "held",
+        "status_label": "账本持有",
+        "rarity_tier": "uncommon",
+        "grade_label": "优良",
+        "grade_source": {
+          "kind": "public_record",
+          "ref": "confirmed.initial.wood_wrap"
+        },
+        "rows": [
+          {
+            "key": "owner",
+            "label": "可知归属",
+            "type": "text",
+            "value": "沈澄"
+          },
+          {
+            "key": "holder",
+            "label": "可知持有人",
+            "type": "text",
+            "value": "沈澄"
+          },
+          {
+            "key": "state",
+            "label": "装备/功能边界",
+            "type": "text",
+            "value": "存在的物品；持有不等于已装备或能力生效"
+          }
+        ],
+        "model_text": {
+          "style": "朴素克制的视觉表达",
+          "explanation": "依据当前记录，保留自主选择与不确定性。"
+        },
+        "model_basis": [
+          "owner"
+        ],
+        "model_text_status": "unverified_explanation"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "organization:7be74d7868bdaab5c1fcf3f9",
+        "kind": "organization",
+        "title": "opening_sect",
+        "status": "member",
+        "status_label": "本人所属",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "type",
+            "label": "组织类型",
+            "type": "text",
+            "value": "religious"
+          },
+          {
+            "key": "status",
+            "label": "实际组织状态",
+            "type": "text",
+            "value": "proposed"
+          },
+          {
+            "key": "member_count",
+            "label": "可知成员数",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "role",
+            "label": "本人角色",
+            "type": "text",
+            "value": "founder"
+          },
+          {
+            "key": "public_goal",
+            "label": "公开目标",
+            "type": "text",
+            "value": "建立可维持的宗门，先做好库房、人员和日常事务安排"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:43b9691861f6faf7f90e771a",
+        "kind": "facility",
+        "title": "宗门议事厅",
+        "status": "here",
+        "status_label": "当前位置",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "place",
+            "label": "当前场所",
+            "type": "text",
+            "value": "宗门议事厅"
+          },
+          {
+            "key": "access",
+            "label": "处境",
+            "type": "text",
+            "value": "身处此处，仅记录实际资源和工作"
+          },
+          {
+            "key": "stock:c1f026582f",
+            "label": "可见库存 · 食物",
+            "type": "int",
+            "value": 10
+          },
+          {
+            "key": "stock:3bc4a8a885",
+            "label": "可见库存 · 药草",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "key": "stock:0f4168490e",
+            "label": "可见库存 · 水",
+            "type": "int",
+            "value": 12
+          },
+          {
+            "key": "job:73284e82",
+            "label": "已登记岗位",
+            "type": "text",
+            "value": "药田协作"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:3b1a218c3a980dff77ebd3f8",
+        "kind": "facility",
+        "title": "药田",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 15
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:886e99a7eac9876a33dbd2e6",
+        "kind": "facility",
+        "title": "山下坊市",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 15
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "facility:4dc719712d51fd7ba8d7fd35",
+        "kind": "facility",
+        "title": "宗门山门",
+        "status": "reachable",
+        "status_label": "可前往，非当前观测",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "access",
+            "label": "可知范围",
+            "type": "text",
+            "value": "可以前往；尚未看见当前场所内部状态"
+          },
+          {
+            "key": "travel",
+            "label": "记录移动耗时（分钟）",
+            "type": "int",
+            "value": 10
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:050679b86b39954e0ecdf811",
+        "kind": "task",
+        "title": "药田协作",
+        "status": "job_available",
+        "status_label": "已登记岗位",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "boundary",
+            "label": "状态",
+            "type": "text",
+            "value": "已登记工作；报酬仅在真实结算后入账"
+          },
+          {
+            "key": "wage",
+            "label": "登记报酬",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "remaining",
+            "label": "剩余岗位容量",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "knowledge",
+            "label": "工作条件",
+            "type": "text",
+            "value": "herbal_knowledge"
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "trade:a8d2145c434d43aac7bc9f60",
+        "kind": "trade",
+        "title": "物资报价 · 食物",
+        "status": "offer",
+        "status_label": "有效报价",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "seller",
+            "label": "公开报价者",
+            "type": "text",
+            "value": "许清"
+          },
+          {
+            "key": "resource",
+            "label": "交易物资",
+            "type": "text",
+            "value": "食物"
+          },
+          {
+            "key": "amount",
+            "label": "报价数量",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "unit_price",
+            "label": "已登记单价",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:2868e3983821f43318ef481c",
+        "kind": "task",
+        "title": "新手礼包",
+        "status": "task_claimed",
+        "status_label": "已领取",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "已领取"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "开局有限储备已登记，领取才实际入账。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:c1f026582f",
+            "label": "规则奖励（领取后才入库） · 食物",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:3bc4a8a885",
+            "label": "规则奖励（领取后才入库） · 药草",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "reward:0f4168490e",
+            "label": "规则奖励（领取后才入库） · 水",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:8959c1e251bce348e40b7cea",
+        "kind": "task",
+        "title": "主线一 · 安顿山门",
+        "status": "task_open",
+        "status_label": "尚未完成",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "尚未完成"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "将至少一单位普通物资存进本人创立宗门的库房。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:27257fd22d2cebe03bb8d6bc",
+        "kind": "task",
+        "title": "主线二 · 开门纳新",
+        "status": "task_locked",
+        "status_label": "待解锁",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "待解锁"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "一名原本不在宗门中的人物自行决定加入，且当前仍为成员。交谈或邀请不会直接成为成员。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:8acc32e445c1c411574f6666",
+        "kind": "task",
+        "title": "主线三 · 充实宗门库房",
+        "status": "task_locked",
+        "status_label": "待解锁",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "待解锁"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "完成至少两笔不同的真实入库，宗门目前至少有三单位普通物资。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "task:c2f1151a4adb6f5a45fc1f12",
+        "kind": "task",
+        "title": "可选补给委托",
+        "status": "task_open",
+        "status_label": "尚未完成",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "task_state",
+            "label": "系统实际状态",
+            "type": "text",
+            "value": "尚未完成"
+          },
+          {
+            "key": "requirement",
+            "label": "委托要求",
+            "type": "text",
+            "value": "亲自完成一次已结算的取水。此项不是宗门主线。"
+          },
+          {
+            "key": "available",
+            "label": "当前允许领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "claimed",
+            "label": "已结算领取",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "key": "current",
+            "label": "已记录进度",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "key": "target",
+            "label": "目标进度",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "key": "reward:3e8ae31b5e",
+            "label": "规则奖励（领取后才入库） · tw_merit",
+            "type": "int",
+            "value": 4
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      },
+      {
+        "schema": "TW-card-1",
+        "ref": "reward:5f166a6ce64fdb031b70d1ce",
+        "kind": "reward",
+        "title": "已结算领取",
+        "status": "committed",
+        "status_label": "已结算回执",
+        "rarity_tier": null,
+        "grade_label": null,
+        "grade_source": null,
+        "rows": [
+          {
+            "key": "receipt",
+            "label": "已结算事件序号",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "event",
+            "label": "记录类型",
+            "type": "text",
+            "value": "已结算领取"
+          },
+          {
+            "key": "delta:c1f026582f",
+            "label": "实际库存变化（负数为扣除） · 食物",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:3bc4a8a885",
+            "label": "实际库存变化（负数为扣除） · 药草",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:3e8ae31b5e",
+            "label": "实际库存变化（负数为扣除） · tw_merit",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "key": "delta:0f4168490e",
+            "label": "实际库存变化（负数为扣除） · 水",
+            "type": "int",
+            "value": 2
+          }
+        ],
+        "model_text": {},
+        "model_basis": [],
+        "model_text_status": "none"
+      }
+    ]
+  }
+}
