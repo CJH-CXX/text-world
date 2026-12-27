@@ -11,6 +11,8 @@ ID=re.compile(r'(?:[EBIS][0-9]+(?:\.[0-9]+){0,3})\Z')
 Q=re.compile(r'\{\{Q:([A-Z][A-Za-z0-9.]+)\}\}')
 QUOTED=re.compile(r'「([^「」]*)」|“([^“”]*)”|『([^『』]*)』|(?<![A-Za-z0-9])"([^"\n]*)"')
 NUM=re.compile(r'(?<![A-Za-z0-9])\d+(?:\.\d+)?')
+REASONING_TAG=re.compile(r'</?(?:think|analysis|reasoning)\b[^>]*>',re.I)
+LEADING_REASONING=re.compile(r'^\s*<(think|analysis|reasoning)>.*?</\1>\s*',re.I|re.S)
 FENCED=re.compile(r'^\s*```(?:json|markdown|md|text)?\s*\n?(.*?)\n?\s*```\s*$' ,re.S|re.I)
 # New, unrecorded sensory and decisive state claims are treated as high-risk.
 # Not a style ban: these phrases may be used with a cited actual source.
@@ -43,9 +45,12 @@ def safe_error(exc):
         return 'provider_timeout' if isinstance(exc.reason,(TimeoutError,socket.timeout)) else 'provider_network'
     kind=type(exc).__name__
     if kind=='BudgetError':return 'provider_budget'
-    if kind=='ResponseUsageError':
+    if kind in ('ResponseUsageError','StreamFailure'):
         reason=getattr(exc,'reason_code',None)
-        return reason if reason in ('provider_empty','provider_truncated','provider_filtered','provider_format','provider_invalid_finish') else 'provider_format_or_empty'
+        if reason=='provider_http' and type(getattr(exc,'http_status',None))==int:
+            code=exc.http_status
+            return {400:'provider_bad_request',401:'provider_auth',402:'provider_balance',403:'provider_forbidden',404:'provider_model_missing',429:'provider_rate_limit'}.get(code,'provider_unavailable' if 500<=code<=599 else 'provider_http')
+        return reason if reason in ('provider_empty','provider_truncated','provider_filtered','provider_format','provider_invalid_finish','provider_cancelled','provider_stream_interrupted','provider_stream_incomplete','provider_stream_format','provider_stream_mismatch','provider_timeout','provider_network','provider_stream_cancelled','provider_stream_disconnect','provider_stream_error','provider_callback_failed','provider_http') else 'provider_format_or_empty'
     if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)):return 'provider_format'
     if isinstance(exc,OSError):return 'provider_network'
     return 'provider_failure'
@@ -120,6 +125,11 @@ def normalize_response(raw):
         if not isinstance(x,str) or not x.strip():raise PresentationError('provider_empty')
         if len(x)>MAX_RAW:raise PresentationError('provider_format')
         x=x.strip().lstrip('\ufeff')
+        while re.match(r'^\s*<(?:think|analysis|reasoning)>',x,re.I):
+            m=LEADING_REASONING.match(x)
+            if m is None:raise PresentationError('provider_format')
+            x=x[m.end():].strip()
+        if not x:raise PresentationError('provider_empty')
         fenced=FENCED.fullmatch(x)
         if fenced:x=fenced.group(1).strip();flags['format']='markdown_json'
         elif x.startswith('```'):
@@ -205,6 +215,7 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
             if not refs:refs=infer_refs(t,source)
             if not refs:raise PresentationError('unlinked_prose')
             bare=Q.sub('',t)
+            if REASONING_TAG.search(bare):raise PresentationError('reasoning_not_prose')
             if re.search(r'[「」『』“”"{}\x00-\x08\x0e-\x1f]',bare):raise PresentationError('new_direct_quote_or_control')
             if re.search(r'(?:说道|答道|问道|应道|回答|说|问)[：:](?!\s*\{\{Q:)',t):raise PresentationError('unrecorded_direct_speech')
             if len(qs)!=len(set(qs)) or any(q in used_quote for q in qs):raise PresentationError('duplicate_quote')

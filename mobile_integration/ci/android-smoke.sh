@@ -21,6 +21,8 @@ printf '%s  %s\n' 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/UpdateChannelTest.java tests/UpdateDownloadProgressTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.UpdateChannelTest
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.UpdateDownloadProgressTest
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath built/class -d "$DECODER" tests/ThemePaletteTest.java
+java -cp "$DECODER:built/class" com.lumen.textworld.ThemePaletteTest
 
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
@@ -34,8 +36,8 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.5.apk
+"$ADB" install -r dist/TextWorld_M9_0.2.6.apk
 "$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity | tee evidence/ci-start.txt
-python -B tests/v025_device_flow.py
+python -B tests/v026_device_flow.py
 # SAF external file picker is an independent device acceptance, not part of this offline core smoke.
 bash tests/keystore/ci_device.sh

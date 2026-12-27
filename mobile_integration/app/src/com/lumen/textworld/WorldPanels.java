@@ -154,7 +154,7 @@ final class WorldPanels {
             desc += "  ·  奖励 " + row.optString("reward") + " 贡献点";
         }
         if (buy) {
-            desc = price + "  ·  库存 " + row.optString("stock");
+            desc = "库存 " + row.optString("stock");
             if (!available) {
                 String station = lookup("system", "system.account", "补给站");
                 desc += row.optInt("stock") == 0 ? "  ·  售罄"
@@ -165,6 +165,8 @@ final class WorldPanels {
         a.flex(line, copy);
         copy.addView(a.label(label, 16, a.TEXT));
         a.margin(copy, a.text(desc, 13, a.MUTED), 5, 0);
+        LinearLayout right=a.col();right.setGravity(Gravity.END);
+        if(buy){TextView cost=a.text(price,14,a.ACCENT);cost.setGravity(Gravity.END);right.addView(cost,-2,-2);}
         if (available) {
             String world = a.current;
             int revision = a.view.optInt("revision");
@@ -187,10 +189,10 @@ final class WorldPanels {
                         .setNegativeButton("取消", null)
                         .setPositiveButton("确认兑换", (d, i) -> submit.run()).show();
             });
-            line.addView(a.space(8));
-            line.addView(action);
+            a.margin(right,action,buy?5:0,0);
         }
-        a.margin(card, line, 14, 14);
+        if(buy||available){line.addView(a.space(8));line.addView(right,-2,-2);}
+        a.margin(card,line,10,10);
     }
 
     private void apply(JSONObject result, String page) throws Exception {

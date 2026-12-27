@@ -87,7 +87,9 @@ def _bounds(role):
     return 18,65
 
 def _role(family,sub,age,rng):
-    options=SUB_ROLES.get(sub,ROLES.get(family,ROLES['自定义']))
+    from .genre_templates import get_variant
+    variant=get_variant(family,sub)
+    options=(variant['roles'][0],) if variant else SUB_ROLES.get(sub,ROLES.get(family,ROLES['自定义']))
     if type(age)is int:
         viable=[r for r in options if _bounds(r)[0]<=age<=_bounds(r)[1]]
         if viable:return rng.choice(viable)
@@ -110,8 +112,11 @@ def _ability(family,role):
     return text.get(family,'能完成与当前身份相称的普通生活或工作事务；专业能力须经真实事件验证。')
 
 def _source(family,sub,profile,rng,catalog):
-    places=catalog['families'][family]['places']
+    family_spec=catalog['families'][family]
+    variant=family_spec.get('variants',{}).get(sub)
+    places=variant['places'] if variant else family_spec['places']
     first=places[0];others='、'.join(places[1:]);name=profile.get('name','玩家角色');role=profile.get('identity','新来者')
+    if variant:return f'这是原创{sub}世界，{variant["opening"]}{name}目前身份是{role}。可以实际到达{others}；人物保有各自选择，不预定胜负、情感或任务结果。'
     atmos=rng.choice(('清晨的街道刚有了人声','细雨初歇，附近的道路仍有些潮湿','傍晚将至，忙碌的人们各自安排接下来的事情','一天的工作刚开始，周围已有居民在处理自己的事务'))
     concern=rng.choice(('资源与生活成本','工作和物资分配','人与人之间的边界','有限的工作机会和个人选择'))
     return (f'这是一个以{sub}为题材的世界。{atmos}。开局从{first}附近开始，{others or "周围其他地区"}也有自己的居民与日常活动。'

@@ -54,6 +54,8 @@ final class SettingsFlow {
         a.body.addView(costs);
         loadCosts(costs);
 
+        a.section("外观");
+        a.add("外观与配色 · "+a.palette.label, () -> a.screen("theme"));
         a.section("阅读");
         a.add("字号与行距", a::readStyle);
         a.add("叙事篇幅与节奏", this::narrativeSettings);
@@ -115,6 +117,7 @@ final class SettingsFlow {
         a.pad(e, 14, 10);
         e.setMinHeight(a.dp(48));
         e.setText(value);
+        a.styleControl(e);
         a.margin(host, e, 3, 5);
         return e;
     }
@@ -126,6 +129,7 @@ final class SettingsFlow {
         box.setTextColor(a.TEXT);
         box.setTextSize(14);
         box.setMinHeight(a.dp(48));
+        a.styleControl(box);
         host.addView(box, new LinearLayout.LayoutParams(-1, -2));
         return box;
     }
@@ -389,7 +393,7 @@ final class SettingsFlow {
             });
         }
         downloadHost=a.col();host.addView(downloadHost);downloadCaption=a.text("",14,a.TEXT);downloadHost.addView(downloadCaption);
-        downloadBar=new android.widget.ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);downloadBar.setMax(100);a.margin(downloadHost,downloadBar,6,3);
+        downloadBar=new android.widget.ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);downloadBar.setMax(100);a.styleControl(downloadBar);a.margin(downloadHost,downloadBar,6,3);
         downloadActions=a.col();downloadHost.addView(downloadActions);lastDownloadPhase="";refreshDownload();
         button(host,"打开开源项目",()->browse(GithubUpdate.WEB));
         updatesTimer.post(poll);

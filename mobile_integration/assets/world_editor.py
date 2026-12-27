@@ -18,6 +18,65 @@ _STATUS_LABEL={'pending':'待确认','executing':'处理中','confirmed':'已确
 def need(ok,why):
     if not ok:raise ValueError(why)
 
+
+# Only host-owned ANE reason codes are translated. Never expose model text,
+# raw exceptions or credentials as a supposed rewrite error.
+_REWRITE_REASONS={
+    'provider_cancelled':'已停止本次改写；原文已保留',
+    'provider_stream_cancelled':'已停止本次改写；原文已保留',
+    'provider_timeout':'改写模型响应超时，未完成审核；原文已保留',
+    'provider_network':'改写时网络连接失败；原文已保留',
+    'provider_stream_interrupted':'改写的流式响应中断，未完成审核；原文已保留',
+    'provider_stream_incomplete':'改写的流式响应不完整，未完成审核；原文已保留',
+    'provider_stream_disconnect':'改写时连接中断，未完成审核；原文已保留',
+    'provider_stream_error':'改写的模型响应中断；原文已保留',
+    'provider_stream_format':'改写的流式回执格式不完整；原文已保留',
+    'provider_stream_mismatch':'改写流式正文与最终回执不一致；原文已保留',
+    'provider_format':'改写模型回执格式无效；原文已保留',
+    'provider_format_or_empty':'改写模型没有给出可用的完整回执；原文已保留',
+    'provider_invalid_finish':'改写模型没有正常结束；原文已保留',
+    'provider_truncated':'改写达到模型输出上限，未完成审核；原文已保留',
+    'provider_filtered':'改写响应被服务过滤；原文已保留',
+    'provider_empty':'改写没有收到可用正文；原文已保留',
+    'provider_budget':'改写请求超出已设置的模型费用预算；原文已保留',
+    'input_budget':'改写素材超出本次允许的输入范围；原文已保留',
+    'review_budget':'改写未完成独立审核；原文已保留',
+    'provider_auth':'改写服务密钥验证失败；原文已保留',
+    'provider_balance':'改写服务余额不足；原文已保留',
+    'provider_forbidden':'改写服务拒绝访问；原文已保留',
+    'provider_model_missing':'改写模型不可用；原文已保留',
+    'provider_rate_limit':'改写服务请求过于频繁；原文已保留',
+    'provider_bad_request':'改写服务拒绝本次请求；原文已保留',
+    'provider_unavailable':'改写服务暂不可用；原文已保留',
+    'provider_http':'改写服务返回 HTTP 错误；原文已保留',
+    'local_presentation_failure':'本机改写处理失败；原文已保留',
+    'no_new_facts':'当前没有足够的已确认正文素材可供改写；原文已保留',
+    'source_changed':'正文来源或世界进度已经变化，请重新预览；原文已保留',
+    'partial_factual_completion':'改写只有部分段落通过事实检查，未完成完整审核；原文已保留',
+    'review_rejected':'改写未通过独立事实审核；原文已保留',
+    'source_ref':'改写出现未确认的事实引用；原文已保留',
+    'draft_shape':'改写正文结构无效；原文已保留',
+    'paragraph_shape':'改写段落结构无效；原文已保留',
+    'review_shape':'独立审核回执结构无效；原文已保留',
+}
+class _RewriteFailure(ValueError):
+    def __init__(self,reason):
+        self.reason=reason if isinstance(reason,str) and reason in _REWRITE_REASONS else 'review_rejected'
+        super().__init__(_REWRITE_REASONS[self.reason])
+
+def _checked_rewrite(reviewed,p):
+    if not isinstance(reviewed,dict):raise _RewriteFailure('provider_format')
+    if reviewed.get('literary_status') not in ('reviewed','verified'):
+        reason='provider_cancelled' if reviewed.get('stream_cancelled') is True else (
+            reviewed.get('stream_error') or reviewed.get('literary_reason'))
+        raise _RewriteFailure(reason)
+    if reviewed.get('through')!=p['target_revision'] or reviewed.get('source_hash')!=p['target_source']:
+        raise _RewriteFailure('source_changed')
+    if not isinstance(reviewed.get('text'),str) or not 0<len(reviewed['text'].strip())<=20000:
+        raise _RewriteFailure('provider_empty')
+    return reviewed
+
+
 def _id(value):
     need(isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}',value) is not None,'世界编辑编号无效')
     return value
@@ -121,11 +180,14 @@ def status(root,world_id):
             'edits':[_dto(r) for r in rows if r['state']!='pending'][-100:],
             'author_context':author_context(root,key)}
 
-def preview(root,world_id,w,proposal):
+def preview(root,world_id,w,proposal,expected_revision=None):
     key=_id(world_id)
     need(isinstance(proposal,dict) and isinstance(proposal.get('kind'),str)
          and proposal['kind'] in _KINDS,'目前不支持该世界修改')
-    kind=proposal['kind'];rev=_revision(w);fp=_fingerprint(w,rev)
+    kind=proposal['kind'];rev=_revision(w)
+    need(expected_revision is None or (type(expected_revision)is int and expected_revision==rev),
+         '世界已变化，请重新预览')
+    fp=_fingerprint(w,rev)
     if kind=='act':
         need(set(proposal)=={'kind','candidate_id','args'},'当前行动预览字段无效')
         action,label=_candidate(w,proposal['candidate_id'],proposal['args'])
@@ -193,15 +255,11 @@ def confirm(root,world_id,w,token,revision,rewriter=None):
                     result={'message':'当前玩家行动已结算' if statuses==['accepted'] else '当前玩家行动已结算但未成功',
                             'statuses':statuses,'action_executed':True,'world_revision':receipt['revision']}
                 else:
-                    need(_target(w)==p['target_revision'] and _fingerprint(w,p['target_revision'])==p['target_source'],
-                         '当前正文来源已变化，请重新预览')
-                    reviewed=rewriter(w,p['target_revision'],p['text'],author_context(root,key))
-                    need(isinstance(reviewed,dict) and reviewed.get('literary_status') in ('reviewed','verified')
-                         and reviewed.get('through')==p['target_revision'] and reviewed.get('source_hash')==p['target_source']
-                         and isinstance(reviewed.get('text'),str) and 0<len(reviewed['text'].strip())<=20000,
-                         '改写未通过当前来源的事实审核；原文已保留')
-                    need(_revision(w)==revision and _fingerprint(w,revision)==row['fingerprint'],
-                         '世界在改写期间已经变化；原文已保留')
+                    if _target(w)!=p['target_revision'] or _fingerprint(w,p['target_revision'])!=p['target_source']:
+                        raise _RewriteFailure('source_changed')
+                    reviewed=_checked_rewrite(rewriter(w,p['target_revision'],p['text'],author_context(root,key)),p)
+                    if _revision(w)!=revision or _fingerprint(w,revision)!=row['fingerprint']:
+                        raise _RewriteFailure('source_changed')
                     visible={k:v for k,v in reviewed.items() if k in ('text','literary_status','literary_reason',
                               'semantic_status','length_chars','target_chars','length_warning','provider_calls','passage_id')}
                     result={'message':'已保存审核后的正文改写，原始世界事件与原正文均保留','rewrite':visible}
@@ -209,11 +267,21 @@ def confirm(root,world_id,w,token,revision,rewriter=None):
                     db.execute("UPDATE edits SET state='confirmed',result=?,completed_revision=? WHERE token=?",
                                (_json(result),_revision(w),tok))
                 return _confirmation(db.execute('SELECT * FROM edits WHERE token=?',(tok,)).fetchone())
-            except Exception:
+            except Exception as exc:
                 # No automatic retry after a billed request or possibly
-                # committed action. User may inspect the world and re-preview.
-                with db:db.execute("UPDATE edits SET state='failed',result=? WHERE token=?",
-                                  (_json({'message':'编辑未得到完成回执；请刷新核对，不能自动重试'}),tok))
+                # committed action. Never persist unchecked model text or
+                # arbitrary exception messages. For rewrite only, record the
+                # concrete host-owned failure, keeping earlier edits intact.
+                safe=exc if isinstance(exc,_RewriteFailure) else None
+                if kind=='rewrite' and safe is None:
+                    code=getattr(exc,'reason_code',None)
+                    if isinstance(exc,TimeoutError):code='provider_timeout'
+                    elif type(exc).__name__=='BudgetError':code='provider_budget'
+                    if isinstance(code,str) and code in _REWRITE_REASONS:safe=_RewriteFailure(code)
+                result={'message':str(safe),'reason':safe.reason} if safe else {
+                    'message':'编辑未得到完成回执；请刷新核对，不能自动重试'}
+                with db:db.execute("UPDATE edits SET state='failed',result=? WHERE token=?",(_json(result),tok))
+                if safe is not None and safe is not exc:raise safe from None
                 raise
 
 def _confirmation(row):

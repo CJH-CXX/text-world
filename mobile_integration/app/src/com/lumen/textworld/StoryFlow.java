@@ -31,15 +31,79 @@ final class StoryFlow {
     private int offset=-1, advisorOffset=-1;
     private String inputChannel="";
     private JSONObject advisorData,editorData;
-    private Pending actionPending, advicePending;
+    private Pending actionPending, advicePending, rewritePending;
+    private TextView pendingText,pendingLabel;
+    private Pending shownPending;
     private boolean jumpReader, jumpAdvisor;
     private static final class Pending {
         final String words; final JSONObject args; final int revision;
-        final int historySize; boolean active=true; String error="";
-        Pending(String w,JSONObject q,int r,int n){words=w;args=q;revision=r;historySize=n;}
+        final int historySize; boolean active=true; String error="",phase="等待请求",reason="";
+        String bubble; StringBuilder live=new StringBuilder();int nextParagraph=0,committedRevision=0;
+        PythonBridge.StreamSession session;
+        Pending(String w,JSONObject q,int r,int n){words=w;bubble=w;args=q;revision=r;historySize=n;}
+        boolean stopped(){return session!=null&&session.cancelled();}
     }
-    boolean chatPending(){return (actionPending!=null&&actionPending.active)||(advicePending!=null&&advicePending.active);}
-    String pendingStatus(){return advicePending!=null&&advicePending.active?"世界意识 · 请求模型中":"剧情 · 正在结算与生成正文";}
+    static final class Plan {
+        final ArrayDeque<JSONObject> queue;final String display;final int total;int submitted;
+        Plan(LinkedHashMap<Integer,JSONObject> selected){
+            queue=new ArrayDeque<>(selected.values());total=queue.size();ArrayList<String> lines=new ArrayList<>();
+            for(JSONObject x:queue)lines.add(x.optString("label"));
+            display=total==1?lines.get(0):"已确认行动计划（按顺序逐项结算）\n• "+String.join("\n• ",lines);
+        }
+    }
+    boolean chatPending(){return (actionPending!=null&&actionPending.active)||(advicePending!=null&&advicePending.active)||(rewritePending!=null&&rewritePending.active);}
+    String pendingStatus(){
+        Pending p=advicePending!=null&&advicePending.active?advicePending:actionPending!=null&&actionPending.active?actionPending:rewritePending;
+        return p==null?"正在读取…":p.stopped()?"已请求停止 · 等待安全结算…":p.phase;
+    }
+    private Pending streamPending(Pending p){
+        p.session=new PythonBridge.StreamSession(event->onStream(p,event));return p;
+    }
+    private void onStream(Pending p,JSONObject e){
+        if(!p.active||a.isDestroyed()||a.isFinishing())return;
+        String type=e.optString("type");
+        if("phase".equals(type)){
+            switch(e.optString("stage")){
+                case "settling":p.phase="正在结算真实行动…";break;
+                case "committed":p.committedRevision=e.optInt("revision");p.phase="行动已结算 · 正在准备正文…";break;
+                case "advisor":p.phase="世界意识 · 正在请求模型…";break;
+                default:break;
+            }
+        }else if("start".equals(type)){
+            p.phase="开始接收真实小说段落…";p.live.setLength(0);p.nextParagraph=0;
+        }else if("paragraph".equals(type)){
+            int index=e.optInt("index",-1);
+            if(index>=p.nextParagraph){
+                // A lost provisional UI event never fabricates text. The
+                // final authoritative response will replace this draft.
+                if(p.live.length()>0)p.live.append("\n\n");
+                p.live.append(e.optString("text"));p.nextParagraph=index+1;p.phase="正在接收模型正文 · 暂稿";
+            }
+        }else if("advisor_delta".equals(type)){
+            p.live.append(e.optString("text"));p.phase="世界意识 · 正在接收真实回复";
+        }else if("final".equals(type)){p.phase="正在确认最终正文…";p.reason=e.optString("reason");}
+        if(p.live.length()>72000)p.live.setLength(72000);
+        a.streamPhase(p.phase);updatePending(p);
+    }
+    private void updatePending(Pending p){
+        if(shownPending!=p||pendingText==null||pendingLabel==null||!pendingText.isAttachedToWindow())return;
+        ScrollView viewport=a.scroll;View child=viewport.getChildAt(0);
+        boolean follow=child!=null&&child.getHeight()-viewport.getScrollY()-viewport.getHeight()<a.dp(105);
+        pendingLabel.setText(p.stopped()?"已请求停止 · 等待安全结算":p.phase);
+        pendingText.setText(p.live.toString());pendingText.setVisibility(p.live.length()==0?View.GONE:View.VISIBLE);
+        if(follow)viewport.post(()->{if(viewport==a.scroll&&shownPending==p)viewport.fullScroll(View.FOCUS_DOWN);});
+    }
+    private void pendingBubble(LinearLayout parent,Pending p,boolean user){
+        if(user)player(parent,p.bubble);
+        if(!p.active){
+            a.margin(parent,a.text("本次响应未确认 · "+p.error,13,a.WARNING),1,8);return;
+        }
+        shownPending=p;
+        pendingLabel=a.text(p.stopped()?"已请求停止 · 等待安全结算":p.phase,13,a.MUTED);a.margin(parent,pendingLabel,4,5);
+        pendingText=a.text(p.live.toString(),a.readSize,a.TEXT);pendingText.setTextIsSelectable(true);
+        pendingText.setLineSpacing(a.dp(a.leading),1f);pendingText.setBackground(a.bg(a.CARD,15));a.pad(pendingText,13,12);
+        a.margin(parent,pendingText,3,12);pendingText.setVisibility(p.live.length()==0?View.GONE:View.VISIBLE);prose.add(pendingText);
+    }
     private void redrawGame(){if(!a.isFinishing()&&!a.isDestroyed())a.screen(a.page);}
 
 
@@ -92,14 +156,16 @@ final class StoryFlow {
         String status=e.optString("literary_status","factual"),reason=e.optString("literary_reason","");
         if(Arrays.asList("editorial","partial","reviewed","verified").contains(status)){
             String label="verified".equals(status)?"已通过有限规则校验":"reviewed".equals(status)?"经模型审核；以账本为准":"partial".equals(status)?"部分采纳并补回事实；世界账本为准":"程序筛选的小说表达；非新增世界事实";
-            return "小说化表达 · "+e.optInt("length_chars")+" 字 · "+label+(e.optString("length_warning").isEmpty()?"":"\n"+e.optString("length_warning"));
+            return "小说化表达 · "+e.optInt("length_chars")+" 字 · "+label+(e.optBoolean("stream_cancelled")?" · 已停止后续生成":e.optString("stream_status").equals("interrupted")?" · 流式中断":"")+(e.optString("length_warning").isEmpty()?"":"\n"+e.optString("length_warning"));
         }
         if(!"fallback".equals(status)||reason.isEmpty()||Arrays.asList("routine_short","auto_disabled","offline_no_provider").contains(reason))return "";
         return "保留事实正文 · "+a.literaryReason(reason);
     }
     private JSONObject turn(JSONObject r,String player){
         return obj("revision",r.optInt("revision"),"worldtime",r.optInt("worldtime"),
-                "player",player,"text",visibleText(r),"editorial",edition(r),"outcome","已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome"));
+                "player",player,"text",visibleText(r),"editorial",edition(r),"outcome",
+                (!r.optString("plan_result").isEmpty()?r.optString("plan_result")+" · "+r.optString("outcome"):
+                 "已知事件回顾".equals(r.optString("source"))&&"行动已结算".equals(r.optString("outcome"))?"已结算 · 以下为已知事件回顾":r.optString("outcome")));
     }
     // Runs on the serialized worker before switching the visible world.
     void load(JSONObject data) {
@@ -111,7 +177,7 @@ final class StoryFlow {
         boolean missed=rows.isEmpty()||rows.get(rows.size()-1).optInt("revision")!=rev;
         // A system exchange can advance the revision without producing a new chapter.
         if(rows.isEmpty()||(missed&&!"已知事件回顾".equals(data.optString("source")))){
-            JSONObject entry=turn(data,"");
+            JSONObject entry=turn(data,data.optString("submission"));
             if(!logFailed)try{log.record(id,entry);}catch(SQLiteException e){logFailed=true;}
             rows.add(entry);
         } else if(!missed&&!data.optString("passage").isEmpty()) {
@@ -122,7 +188,7 @@ final class StoryFlow {
     }
     void switchTo(String id){
         if(!id.equals(world)){
-            draft="";question="";advisorOffset=-1;advisorData=null;editorData=null;actionPending=null;advicePending=null;
+            draft="";question="";advisorOffset=-1;advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
         }
         world=id;selected.clear();expanded=false;showChoices=false;offset=-1;input=null;
     }
@@ -174,7 +240,7 @@ final class StoryFlow {
         parent.post(()->parent.scrollTo(0,y));
     }
     private void drawTurns() {
-        transcript.removeAllViews();prose.clear();
+        transcript.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
         if(earlier)a.margin(transcript,a.btn("查看更早的对话",this::older),4,12);
         if(logFailed)transcript.addView(a.text("对话记录暂时不可用，请从人物与世界查看已知事件。",13,a.MUTED));
         ArrayList<JSONObject> cards=systemItems();int next=0;
@@ -183,15 +249,36 @@ final class StoryFlow {
             while(next<cards.size()&&cards.get(next).optInt("seq")<=t.optInt("revision"))systemBubble(cards.get(next++));
         }
         while(next<cards.size())systemBubble(cards.get(next++));
+        if(actionPending==null&&rewritePending==null)peopleCard();
         if(actionPending!=null){
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
-            player(waiting,actionPending.words);
-            a.margin(waiting,a.text(actionPending.active?"正在结算行动并生成正文…":"本次响应未确认 · "+actionPending.error,13,a.MUTED),1,8);
+            pendingBubble(waiting,actionPending,true);
             if(!actionPending.active){
                 a.margin(waiting,a.btn("核对后重试",()->checkAction(true)),3,2);
                 a.margin(waiting,a.btn("刷新世界，不重试",()->checkAction(false)),2,8);
             }
         }
+        if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
+    }
+    private void peopleCard(){
+        if(a.view==null)return;JSONArray people=a.view.optJSONArray("people");
+        if(people==null||people.length()==0)return;
+        JSONObject panel=a.view.optJSONObject("panel");JSONArray groups=panel==null?null:panel.optJSONArray("panels");
+        HashMap<String,Integer> interactions=new HashMap<>();
+        if(groups!=null)for(int i=0;i<groups.length();i++){
+            JSONObject g=groups.optJSONObject(i);if(g==null||!"relations".equals(g.optString("id")))continue;
+            JSONArray rows=g.optJSONArray("rows");if(rows!=null)for(int n=0;n<rows.length();n++){JSONObject x=rows.optJSONObject(n);if(x!=null&&x.has("interactions"))interactions.put(x.optString("label"),x.optInt("interactions"));}
+        }
+        LinearLayout card=a.col();a.pad(card,12,10);card.setBackground(a.bg(a.TINT,12));
+        card.addView(a.label("人物档案 · 当前可见",14,a.ACCENT));
+        for(int i=0;i<Math.min(people.length(),6);i++){
+            JSONObject n=people.optJSONObject(i);if(n==null||n.optString("name").isEmpty())continue;
+            String name=n.optString("name");LinearLayout row=a.row();a.flex(row,a.text(name,14,a.TEXT));
+            row.addView(a.text(interactions.containsKey(name)?"自己已有"+interactions.get(name)+"次交往记录":"当前在场",12,a.MUTED));
+            a.margin(card,row,5,0);
+        }
+        if(people.length()>6)a.margin(card,a.text("其余角色可见于人物与世界面板",12,a.MUTED),4,0);
+        a.margin(transcript,card,8,8);
     }
     private ArrayList<JSONObject> systemItems(){
         ArrayList<JSONObject> list=new ArrayList<>();
@@ -278,7 +365,7 @@ final class StoryFlow {
         passage(entry,t.optString("text"));
         if(!t.optString("editorial").isEmpty())a.margin(entry,a.text(t.optString("editorial"),12,a.MUTED),0,8);
         if(!outcome.isEmpty()&&!"行动已结算".equals(outcome))
-            a.margin(entry,a.text(outcome,14,0xffebc489),0,8);
+            a.margin(entry,a.text(outcome,14,a.WARNING),0,8);
     }
     void restyle(){
         for(TextView p:prose){p.setTextSize(a.readSize);p.setLineSpacing(a.dp(a.leading),1);}
@@ -295,7 +382,7 @@ final class StoryFlow {
     private String letter(int index){return index<26?String.valueOf((char)('A'+index)):Integer.toString(index+1);}
     private void options()throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
-        if(actionPending!=null||a.busy)return;
+        if(actionPending!=null||rewritePending!=null||a.busy)return;
         a.margin(actions,a.btn("重写当前小说段落",a.panels::literary),3,4);
         JSONArray items=a.view.getJSONArray("actions");
         JSONObject prefs=a.view.optJSONObject("episode_options");
@@ -317,19 +404,20 @@ final class StoryFlow {
             final int index=i;
             JSONObject item=items.getJSONObject(i);
             boolean on=selected.containsKey(i);
-            LinearLayout card=a.row();a.pad(card,13,10);card.setMinimumHeight(a.dp(54));
+            LinearLayout card=a.row();a.pad(card,10,7);card.setMinimumHeight(a.dp(48));
             GradientDrawable shape=a.bg(on?a.TINT:a.CARD,14);
             if(on)shape.setStroke(a.dp(1),a.ACCENT);
             card.setBackground(shape);card.setForeground(a.ripple(Color.TRANSPARENT,14));
-            TextView letter=a.label(letter(i),14,on?a.BG:a.ACCENT);letter.setGravity(Gravity.CENTER);
-            letter.setBackground(a.bg(on?a.ACCENT:a.EDGE,9));
-            card.addView(letter,a.dp(30),a.dp(30));card.addView(a.space(12));
+            TextView letter=a.label(letter(i),14,on?a.ON_ACCENT:a.ACCENT);letter.setGravity(Gravity.CENTER);
+            letter.setBackground(a.bg(on?a.ACCENT:a.BAR,9));
+            card.addView(letter,a.dp(25),a.dp(25));card.addView(a.space(8));
             TextView label=a.text(item.getString("label"),15,a.TEXT);
             a.flex(card,label);
-            TextView order=a.text(on?String.valueOf(new ArrayList<>(selected.keySet()).indexOf(i)+1):"",13,on?a.BG:a.MUTED);
+            if(!item.optString("charge").isEmpty()){TextView price=a.text(item.optString("charge"),12,a.ACCENT);price.setGravity(Gravity.END);price.setMaxWidth(a.dp(74));card.addView(price);card.addView(a.space(6));}
+            TextView order=a.text(on?String.valueOf(new ArrayList<>(selected.keySet()).indexOf(i)+1):"",13,on?a.ON_ACCENT:a.MUTED);
             order.setGravity(Gravity.CENTER);
             GradientDrawable dot=a.bg(on?a.ACCENT:Color.TRANSPARENT,11);
-            if(!on)dot.setStroke(Math.max(1,a.dp(1)),0xff74827e);
+            if(!on)dot.setStroke(Math.max(1,a.dp(1)),a.CONTROL_EDGE);
             order.setBackground(dot);card.addView(order,a.dp(20),a.dp(20));
             card.setSelected(on);
             card.setContentDescription(letter(i)+"，"+item.optString("label")+(on?"，已选，第 "+order.getText()+" 项":"，未选"));
@@ -363,13 +451,13 @@ final class StoryFlow {
         if(a.useApi)list.append("\n将使用 DeepSeek，每回合可能额外调用最多两次生成与审核正文；重大叙事或生成失败会暂停后续计划。");
         new AlertDialog.Builder(a).setTitle("按选择顺序行动？").setMessage(list)
                 .setNegativeButton("再想想",null).setPositiveButton("执行",(d,w)->{
-                    ArrayDeque<JSONObject> plan=new ArrayDeque<>(selected.values());
+                    Plan plan=new Plan(selected);
                     selected.clear();refreshOptions();advance(plan);
                 }).show();
     }
-    private void advance(ArrayDeque<JSONObject> plan){
-        if(plan.isEmpty())return;
-        JSONObject wanted=plan.removeFirst();
+    private void advance(Plan plan){
+        if(plan.queue.isEmpty())return;
+        JSONObject wanted=plan.queue.removeFirst();
         JSONArray now=a.view.optJSONArray("actions");
         for(int i=0;i<now.length();i++){
             JSONObject item=now.optJSONObject(i);
@@ -381,34 +469,39 @@ final class StoryFlow {
         }
         a.problem("场景已变化，「"+wanted.optString("label")+"」已不可用。剩余行动已停止。");
     }
-    private void submit(JSONObject args,String words,boolean typed,ArrayDeque<JSONObject> plan) {
+    private void submit(JSONObject args,String words,boolean typed,Plan plan) {
         if(a.busy||a.view==null)return;
         final int revision=a.view.optInt("revision");String startingPlace=a.panels.location();
+        final String bubble=plan==null?words:plan.submitted==0?plan.display:"";
+        final int ordinal=plan==null?1:++plan.submitted;
         // Keep only the original user action in retry state. The API Key is
         // attached to a separate, transient request, never logged or retained.
         final JSONObject request;
-        try{request=new JSONObject(args.toString());request.put("op","act").put("id",world).put("revision",revision).put("online",a.useApi);if(a.useApi&&!a.online(request))return;}
+        try{request=new JSONObject(args.toString());request.put("op","act").put("id",world).put("revision",revision).put("online",a.useApi).put("display_words",bubble);if(a.useApi&&!a.online(request))return;}
         catch(JSONException e){a.problem("请检查行动内容。");return;}
-        final Pending pending=new Pending(words,args,revision,0);actionPending=pending;
+        final Pending pending=streamPending(new Pending(words,args,revision,0));pending.bubble=bubble;pending.phase="正在结算行动…";actionPending=pending;
         if(typed&&input!=null&&"reader".equals(inputChannel)){input.setText("");draft="";}
         a.hideKeyboard();drawTurns();refreshOptions();latest();
         final String save=world;
-        a.runJob("正在结算与生成正文…",()->{
-            JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request);
+        a.runStreamJob("正在结算行动…",pending.session,()->{
+            JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,pending.session);
             if(r.getInt("revision")<=revision)throw new IllegalStateException("本次未推进，请核对世界状态。");
-            try{log.record(save,turn(r,words));}catch(SQLiteException e){logFailed=true;}
+            if(plan!=null&&plan.total>1){
+                r.put("plan_result","行动 "+ordinal+"/"+plan.total+" · "+words+(pending.stopped()?" · 已停止后续生成":""));
+            }
+            try{log.record(save,turn(r,bubble));}catch(SQLiteException e){logFailed=true;}
             return r;
         },r->{
             actionPending=null;a.view=r;expanded=false;showChoices=false;selected.clear();
-            turns.add(turn(r,words));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
+            turns.add(turn(r,bubble));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
             jumpReader=true;boolean onReader="reader".equals(a.page);redrawGame();
             if(!r.optString("decision_notice").isEmpty())a.toast(r.optString("decision_notice"));
             boolean ok="行动已结算".equals(r.optString("outcome"));
-            if(ok&&plan!=null&&!plan.isEmpty()){
-                if(!onReader||!edition(r).isEmpty()||!startingPlace.equals(a.panels.location()))a.toast("已暂停剩余行动；请阅读新剧情后继续。");
+            if(ok&&plan!=null&&!plan.queue.isEmpty()){
+                if(pending.stopped()||!onReader||!edition(r).isEmpty()||!startingPlace.equals(a.panels.location()))a.toast("已暂停剩余行动；请阅读新剧情后继续。");
                 else advance(plan);
             }else a.toast(!ok?r.optString("outcome","请核对本次结果"):logFailed?"已结算，对话记录保存失败":"已结算 · 已自动保存");
-        },msg->{pending.active=false;pending.error=msg+(plan!=null&&!plan.isEmpty()?"；后续行动已停止。":"");jumpReader=true;redrawGame();});
+        },msg->{pending.active=false;pending.error=msg+(plan!=null&&!plan.queue.isEmpty()?"；后续行动已停止。":"");jumpReader=true;redrawGame();});
     }
     private void checkAction(boolean retry){
         Pending p=actionPending;if(p==null||p.active||a.busy)return;
@@ -434,7 +527,7 @@ final class StoryFlow {
         input.setText(advisor?question:draft);input.setSelection(input.length());
         input.setPadding(a.dp(advisor?13:2),a.dp(9),a.dp(4),a.dp(9));
         input.setMinimumHeight(a.dp(48));input.setGravity(Gravity.CENTER_VERTICAL);a.flex(row,input);
-        ImageButton send=a.icon("send",advisor?"发送问题":"发送行动",a.BG,()->{
+        ImageButton send=a.icon("send",advisor?"发送问题":"发送行动",a.ON_ACCENT,()->{
             String words=input.getText().toString().trim();
             if(words.isEmpty()){input.setError(advisor?"请输入问题":"请输入当下行动");return;}
             int max=advisor?2000:500;
@@ -502,9 +595,10 @@ final class StoryFlow {
         },reason->{a.caption("暂时无法读取真实问答记录。"+reason);a.add("重新读取",()->{advisorData=null;a.screen("advisor");});});
     }
     private void advisorContent(JSONObject data)throws JSONException{
-        a.body.removeAllViews();prose.clear();
+        a.body.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
         JSONArray messages=data.getJSONArray("messages");a.heading("世界意识");
         a.caption("普通问答仅建议；世界或叙事修改须独立预览并确认。");
+        if("partial".equals(data.optString("status"))&&!data.optString("warning").isEmpty())a.caption(data.optString("warning"));
         if(data.optJSONObject("editor")!=null)editorData=data.optJSONObject("editor");
         a.add("修改世界或剧情",this::editMenu);
         if(advisorData==null)a.caption("真实对话尚未载入。");
@@ -519,18 +613,21 @@ final class StoryFlow {
         for(int i=0;i<messages.length();i++){
             JSONObject m=messages.getJSONObject(i);
             if("user".equals(m.optString("role")))player(a.body,m.optString("text"));
-            else{a.margin(a.body,a.label("世界意识 · "+a.clockTime(m.optInt("worldtime")),13,a.ACCENT),10,4);passage(a.body,m.getString("text"));}
+            else{
+                a.margin(a.body,a.label("世界意识 · "+a.clockTime(m.optInt("worldtime")),13,a.ACCENT),10,4);passage(a.body,m.getString("text"));
+                if(Arrays.asList("partial","interrupted","streaming").contains(m.optString("state")))a.margin(a.body,a.text("未完整结束 · 保留实际收到的文本，未执行任何变更",12,a.WARNING),0,7);
+            }
         }
         renderEditor();
         if(advicePending!=null){
-            player(a.body,advicePending.words);
-            a.caption(advicePending.active?"世界意识正在请求模型…":"回应尚未确认 · "+advicePending.error);
+            pendingBubble(a.body,advicePending,true);
             if(!advicePending.active){
                 a.add("核对问答记录",this::checkAdvice);
                 a.add("放弃这条待确认消息",()->{advicePending=null;redrawGame();});
             }
         }
-        restoreOffset(jumpAdvisor||advicePending!=null||advisorOffset<0?Integer.MAX_VALUE:advisorOffset);jumpAdvisor=false;
+        if(rewritePending!=null)pendingBubble(a.body,rewritePending,false);
+        restoreOffset(jumpAdvisor||advicePending!=null||rewritePending!=null||advisorOffset<0?Integer.MAX_VALUE:advisorOffset);jumpAdvisor=false;
     }
     void editMenu(){
         if(a.busy)return;
@@ -561,7 +658,9 @@ final class StoryFlow {
         String kind=card.optString("kind");
         if("rewrite".equals(kind)&&!a.online(q))return;
         if("act".equals(kind)&&a.useApi&&!a.online(q))return;
-        a.req(q,r->{
+        final boolean streamed=("rewrite".equals(kind)||("act".equals(kind)&&a.useApi));
+        MainActivity.Done done=r->{
+            rewritePending=null;
             editorData=r.optJSONObject("editor");
             if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
             JSONObject view=r.optJSONObject("view");if(view!=null)a.view=view;
@@ -569,7 +668,13 @@ final class StoryFlow {
             else if("rewrite".equals(kind)&&view!=null){view.put("target_revision",card.optInt("target_revision"));rewrite(view);jumpReader=true;a.screen("reader");}
             else redrawGame();
             a.toast(r.optString("message","已应用"));
-        });
+        };
+        if(streamed){
+            Pending p=streamPending(new Pending("",obj(),a.view.optInt("revision"),0));p.phase="正在准备正文改写…";rewritePending=p;
+            // Keep the original passage visible until the final verified edit result.
+            jumpReader=true;jumpAdvisor=true;redrawGame();
+            a.runStreamJob(p.phase,p.session,()->PythonBridge.invoke(a.getApplicationContext(),q,p.session),done,msg->{rewritePending=null;redrawGame();a.problem(p.reason.isEmpty()?msg:a.literaryReason(p.reason)+"\n"+msg);});
+        }else a.req(q,done);
     }
     private void renderEditor(){
         if(editorData==null)return;JSONArray pending=editorData.optJSONArray("pending"),edits=editorData.optJSONArray("edits");
@@ -594,11 +699,11 @@ final class StoryFlow {
         if(!ready||advicePending!=null||a.busy){a.toast("请等真实问答记录载入。");return;}
         JSONObject request=obj("op","world_advisor","id",world,"question",t,"request_id",UUID.randomUUID().toString().replace("-",""));
         if(!a.online(request))return;
-        final Pending p=new Pending(t,obj(),a.view.optInt("revision"),advisorData.optJSONArray("messages").length());advicePending=p;
+        final Pending p=streamPending(new Pending(t,obj(),a.view.optInt("revision"),advisorData.optJSONArray("messages").length()));p.phase="世界意识 · 请求模型中";advicePending=p;
         a.hideKeyboard();if(input!=null){input.setText("");question="";}
         try{advisorContent(advisorData);}catch(JSONException ignored){}
-        a.runJob("世界意识 · 正在请求模型…",()->PythonBridge.invoke(a.getApplicationContext(),request),r->{
-            advisorData=r;advicePending=null;ready=true;jumpAdvisor=true;redrawGame();
+        a.runStreamJob("世界意识 · 正在请求模型…",p.session,()->PythonBridge.invoke(a.getApplicationContext(),request,p.session),r->{
+            advisorData=r;advicePending=null;ready=true;jumpAdvisor=true;redrawGame();if("partial".equals(r.optString("status")))a.toast("回复未完整结束，已实际收到的文本被保留，未执行修改。");
         },msg->{p.active=false;p.error=msg;jumpAdvisor=true;redrawGame();});
     }
     private void checkAdvice(){

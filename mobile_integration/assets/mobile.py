@@ -17,6 +17,50 @@ def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):return shelf.active_path(root,id)
 def j(x):return json.dumps(x,ensure_ascii=False,allow_nan=False)
+class RequestEvents:
+ # Only public presentation callbacks; no transaction depends on delivery.
+ def __init__(self,sink=None,cancel=None):
+  self.sink=sink if callable(sink) else None;self.cancel=cancel if callable(cancel) else None
+ @property
+ def live(self):return self.sink is not None
+ def cancelled(self):
+  try:return bool(self.cancel and self.cancel())
+  except Exception:return True
+ def send(self,event):
+  if self.sink is None:return
+  try:
+   raw=j(event)
+   if len(raw.encode('utf-8'))<=262144:self.sink(raw)
+  except Exception:pass
+ def phase(self,stage,revision=None,worldtime=None,world=None):
+  entry={'schema':'tw.mobile.stream/1','type':'phase','stage':stage}
+  if type(revision)is int:entry['revision']=revision
+  if type(worldtime)is int:entry['worldtime']=worldtime
+  if isinstance(world,str) and shelf.ID.fullmatch(world):entry['world']=world
+  self.send(entry)
+ def ane(self,event):
+  if isinstance(event,dict) and event.get('schema')=='tw.ane.stream/1' and event.get('type') in ('start','paragraph','final'):self.send(event)
+ def advisor(self,delta):
+  if isinstance(delta,str) and delta:self.send({'schema':'tw.mobile.stream/1','type':'advisor_delta','text':delta[:65536]})
+def _log_submission(root,world,rev,words):
+ # Noncanonical private display copy after the real batch commit. Recovers
+ # user's bubble after interruption during presentation, never executes it.
+ if not isinstance(words,str) or len(words)>4096:return
+ try:
+  with closing(sqlite3.connect(root/'submissions.db')) as db:
+   with db:
+    db.execute('CREATE TABLE IF NOT EXISTS submissions(world TEXT,revision INTEGER,words TEXT,PRIMARY KEY(world,revision))')
+    db.execute('INSERT OR IGNORE INTO submissions VALUES(?,?,?)',(world,rev,words))
+ except sqlite3.Error:pass
+def _read_submission(root,world,rev):
+ try:
+  p=root/'submissions.db'
+  if not p.exists():return ''
+  with closing(sqlite3.connect(p)) as db:
+   row=db.execute('SELECT words FROM submissions WHERE world=? AND revision=?',(world,rev)).fetchone()
+   return row[0] if row else ''
+ except sqlite3.Error:return ''
+
 def book(w,id,root,listing=None):
  m=metadata(w);local=listing if listing is not None else shelf.status(root,id)
  return dict(id=id,title=editor.title(root,id,local.get('title_override') or m['title']),original_title=m['title'],genre=m['textworld']['family'],mode=w.mode,archived=bool(local.get('archived')))
@@ -68,26 +112,47 @@ from contextlib import closing
 # requested output cap plus all context at the most expensive input tariff.
 OFFICIAL_INPUT_CEILING=1048576
 class Meter:
- def __init__(self,root,key,model='deepseek-flash',turn=None):
+ def __init__(self,root,key,model='deepseek-flash',turn=None,events=None):
   require(model in ('deepseek-flash','deepseek-v4-flash','deepseek-v4-pro','deepseek-chat'),'未验证的模型 ID')
-  self.root=root;self.model=model;self.turn=turn or uuid.uuid4().hex;self.real=DeepSeek(key,model=model)
+  self.root=root;self.model=model;self.turn=turn or uuid.uuid4().hex;self.real=DeepSeek(key,model=model);self.events=events
+ def is_cancelled(self):return bool(self.events and self.events.cancelled())
  def _meter(self,func,inst,pk,limit):
+  if self.is_cancelled():raise ResponseUsageError({},'provider_cancelled')
   require(type(limit) is int and 0<limit<=393216,'无法确定输出上界，未发送请求')
   req=reserve(self.root,self.model,self.turn,OFFICIAL_INPUT_CEILING,limit)
   try:reply,usage=func(inst,pk,limit)
   except ResponseUsageError as exc:
    settle(self.root,req,exc.usage);raise
-  except Exception:
-   settle(self.root,req,None);raise
+  except Exception as exc:
+   settle(self.root,req,getattr(exc,'usage',None));raise
   settle(self.root,req,usage);return reply,usage
- def __call__(self,inst,pk,limit):return self._meter(self.real,inst,pk,limit)
+ def __call__(self,inst,pk,limit):
+  reply,usage=self._meter(self.real,inst,pk,limit)
+  # Strict decisions never stream; if already billed and then stopped,
+  # keep the real usage, do not silently commit a cancelled response.
+  if self.is_cancelled():raise ResponseUsageError(usage,'provider_cancelled')
+  return reply,usage
  def presentation(self,inst,pk,limit):return self._meter(self.real.presentation,inst,pk,limit)
-def read(w,id,root,client=None):
- m=metadata(w); panel=panels(w,'a');cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more'];total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
+ def presentation_stream(self,inst,pk,limit,on_delta=None,cancel=None):
+  return self._meter(lambda i,p,n:self.real.presentation_stream(i,p,n,on_delta=on_delta,cancel=cancel or self.is_cancelled),inst,pk,limit)
+def read(w,id,root,client=None,events=None):
+ m=metadata(w); panel=panels(w,'a');cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
+ # Current, player-visible prices only. This is display metadata, never
+ # executable input or a promise that future market conditions stay fixed.
+ civ=w.view('a')['civilization']
+ for item in aa:
+  action=item['action'];kind=action.get('kind')
+  if kind=='civ_buy':
+   q=civ['offers'].get(action['seller']+':'+action['resource'],{});price=q.get('price')
+   if type(price)is int and price>=0:item['charge']=str(price*action['amount'])+' 现金'
+  elif kind=='civ_work':
+   wage=civ['jobs'].get(action['job'],{}).get('wage')
+   if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)
+ total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
  with closing(Studio(root/'reader.db')) as st:
   options=episodes.prefs(st,PLAYER)
   if after<total:
-   ep=episodes.episode(st,w,id,PLAYER,total,client)
+   ep=episodes.episode(st,w,id,PLAYER,total,client,events=events)
    if not episodes.ok(ep):
     cfgkey=j(st.settings(PLAYER).__dict__) if hasattr(st,'settings') else ''
     st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
@@ -111,7 +176,7 @@ def read(w,id,root,client=None):
  else:text=output['text']
  source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
  if episodes.ok(ep):source='已确认的小说开篇' if after==total and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
- return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'usage':totals(root)}
+ return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'submission':_read_submission(root,id,total),'usage':totals(root)}
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -124,7 +189,8 @@ def brief(m):
   seq=list(src.values()) if isinstance(src,dict) else (src if isinstance(src,list) else [])
   return [v for it in seq if (v:=one(it))][:12]
  return {'places':names(raw.get('places')),'people':names(raw.get('people')),'organizations':names(raw.get('organizations')),'history':names(raw.get('history')),'rules':names(raw.get('constraints')),'warnings':names(raw.get('warnings'))}
-def handle(q):
+def handle(q,events=None):
+ events=events or RequestEvents()
  op=q['op'];root=Path(q['root']);root.mkdir(exist_ok=True,parents=True)
  if op=='backup_export':
   from world_backup import export_world
@@ -155,18 +221,18 @@ def handle(q):
   return {'title':m['title'],'opening':m['opening']['text'],'warnings':v['warnings'],'token':token,'generator':'DeepSeek · 已请求并收到结构化结果' if use_model else '本机规则候选 · 无模型请求','details':brief(m)}
  if op=='create':
   # Explicit online opening is permitted only after the user confirmed the candidate.
-  opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash')) if q.get('online') is True and q.get('write_opening') is True else None
+  opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),events=events) if q.get('online') is True and q.get('write_opening') is True else None
   m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
-  id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
+  events.phase('creating');id=uuid.uuid4().hex;stage=root/(id+'.pending');w=LiteWorld(stage,offline=True,mode=q['mode'])
   try:init=initialize(w,m,confirmed=True)
   finally:w.close()
-  os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token'])
+  os.replace(stage,root/(id+'.sqlite'));PENDING.pop(q['token']);events.phase('world_created',revision=init['revision'],world=id)
   if opening_client is not None:
    # Creation already committed. Failure to render does not conceal the created save.
    try:
     with closing(FastWorld(root/(id+'.sqlite'),offline=True,pool=WORLD_POOL)) as live, closing(Studio(root/'reader.db')) as st:
      require(episodes.initial_revision(live.kernel)==init['revision'],'初始化游标不匹配')
-     episodes.episode(st,live,id,PLAYER,init['revision'],opening_client)
+     episodes.episode(st,live,id,PLAYER,init['revision'],opening_client,events=events)
    except Exception:pass
   return {'id':id,'initial_revision':init['revision']}
  if op=='world_rename':
@@ -190,7 +256,7 @@ def handle(q):
  id=q['id'];p=wpath(root,id)
  offline=not q.get('online',False)
  turn=(f"world:{id}:{q.get('revision')}" if op in ('propose_action','act','advisor_confirm') else (f"literary:{id}:{q.get('revision')}" if op=='literary' else uuid.uuid4().hex))
- client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn) if not offline else None
+ client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),turn,events) if not offline else None
  if op in ('advisor_history','advisor_clear'):
   from world_advisor import history,clear
   return {**(history if op=='advisor_history' else clear)(root,id),'editor':editor.status(root,id)}
@@ -199,7 +265,9 @@ def handle(q):
   if op=='world_advisor':
    from world_advisor import ask
    require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
-   return {**ask(root,id,w,q.get('question'),client,request_id=q.get('request_id')),'editor':editor.status(root,id),'usage':totals(root)}
+   events.phase('advisor')
+   kwargs={'on_delta':events.advisor,'cancel':events.cancelled} if events.live else {}
+   return {**ask(root,id,w,q.get('question'),client,request_id=q.get('request_id'),**kwargs),'editor':editor.status(root,id),'usage':totals(root)}
   if op=='advisor_preview':
    result=editor.preview(root,id,w,q.get('proposal'))
    return {**result,'editor':editor.status(root,id)}
@@ -211,12 +279,14 @@ def handle(q):
     with closing(Studio(root/'reader.db')) as st:
      pref=episodes.prefs(st,PLAYER);initial=seq==episodes.initial_revision(w.kernel)
      cfg=EpisodeConfig(enabled=True,length=pref['length'],generation_tokens=episodes.TOKENS[pref['length']],review_tokens=1200,max_calls=2,review_mode='严格')
-     return render_episode(st,w.kernel,id,PLAYER,'a',after=0 if initial else seq-1,through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction)
+     return render_episode(st,w.kernel,id,PLAYER,'a',after=0 if initial else seq-1,through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction,**({'on_stream':events.ane,'cancel':events.cancelled} if events.live else {}))
    if op=='advisor_confirm':
-    result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None)
+    if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+    events.phase('settling');result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None)
    else:result=editor.undo(root,id,w,q.get('edit_id'),q.get('revision'))
    # Only a genuinely newly committed action may trigger normal presentation.
-   return {**result,'view':read(w,id,root,client if result.get('action_executed') and revision(w.kernel)>current else None),'editor':editor.status(root,id)}
+   if result.get('action_executed') and revision(w.kernel)>current:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)
+   return {**result,'view':read(w,id,root,client if result.get('action_executed') and revision(w.kernel)>current else None,events),'editor':editor.status(root,id)}
   if op=='propose_action':
    require(not offline and client is not None,'AI 行动解析需先验证 DeepSeek；还没有执行行动。')
    from intent import IntentParser
@@ -233,7 +303,7 @@ def handle(q):
    current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
    target=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
    with closing(Studio(root/'reader.db')) as st:
-    r=episodes.episode(st,w,id,PLAYER,target,client,force=True)
+    r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events)
    view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
@@ -272,8 +342,14 @@ def handle(q):
      require(a is not None,'这句话还不能转为合法行动，世界没有推进。可写“去地点”“取水”“休息”，或对身边人物说话。')
    else:
     text=q.get('say','').strip();target=q.get('target');require(isinstance(text,str) and 0<len(text)<=500 and target in {p['id'] for p in people},'请选择身边的人，并写下想说的话（1–500 字）');a={'kind':'say','targets':[target],'text':text}
+   if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   events.phase('settling')
    r=w.player_turn('a',a,rev)
-   res=read(w,id,root,client)
+   committed=revision(w.kernel)
+   if committed>rev:
+    _log_submission(root,id,committed,q.get('display_words'))
+    events.phase('committed',revision=committed,worldtime=w.view('a')['time'],world=id)
+   res=read(w,id,root,client,events)
    statuses=[i['status'] for i in r['own_results']]
    issues=r.get('decision_issues',{});issues={k:v for k,v in issues.items() if k in ('discarded_beliefs','normalized_aliases','fallback_actions','invalid_belief_envelopes') and type(v) is int and v>=0}
    res['decision_issues']=issues
@@ -304,11 +380,13 @@ def handle(q):
 
   else:require(op=='read','不支持的操作')
   return read(w,id,root)
-def dispatch(raw):
- try: data=handle(json.loads(raw));return j({'ok':True,'data':data})
+def dispatch(raw,event_sink=None,cancelled=None):
+ try: data=handle(json.loads(raw),RequestEvents(event_sink,cancelled));return j({'ok':True,'data':data})
  except Exception as e:
   # Do not serialize HTTP requests, prompts, stack traces, headers or credentials.
-  if isinstance(e,ValueError):
+  if getattr(e,'reason_code',None)=='provider_cancelled':
+   msg='已请求停止：未提交的模型行为不会入账；请核对当前世界进度，已发送请求可能计费。'
+  elif isinstance(e,ValueError):
    safe={'belief evidence is not owned by actor':'模型返回了无权限记忆依据，本回合未写入，请重试。','invalid reply envelope':'模型行为格式无效，本回合未写入。','invalid beliefs':'模型记忆格式无效，本回合未写入。','invalid action':'模型返回非法行为，本回合未写入。','recipient is not in private local perception':'模型尝试联系不在场人物，本回合未写入。'}
    msg=safe.get(str(e),str(e)[:170])
   elif hasattr(e,'code'):msg='服务返回 HTTP '+str(e.code)+'，请核对密钥和模型可用性。'

@@ -1,6 +1,6 @@
 """Player-visible world-consciousness chat and bounded author-edit proposals.
 
-Chat stores only successful question/answer pairs in its own SQLite database.
+Chat stores completed and explicitly marked incomplete streams in its own SQLite database.
 The advisor has no world-mutating entry point. It may create a preview for
 a distinct, explicit editor confirmation. The caller supplies the same metered model client
 used elsewhere; this module does not estimate, fabricate, or bypass usage.
@@ -11,6 +11,8 @@ import json
 import re
 import sqlite3
 import threading
+import time
+import uuid
 
 from engine import narrative
 from engine.civilization import SYSTEM_MERIT
@@ -25,6 +27,9 @@ MAX_ANSWER = 4000
 MAX_OUTPUT = 1024
 MAX_HISTORY = 200
 _LOCK = threading.RLock()
+_ACTIVE_STREAMS = set()
+META_MARKER = "<<<TW_ADVISOR_META>>>"
+MAX_STREAM_CHARS = 14000
 _PANEL_IDS = {
     'status','needs','profile','inventory','relations','organizations','jobs','learning',
     'system.account','system.tasks','system.shop',
@@ -46,6 +51,18 @@ INSTRUCTION = (
     'direction/setting/title/rewrite 的 proposal 只能是 {"kind":"对应类型","text":"拟确认的内容"}；'
     'act 只能是 {"kind":"act","candidate_id":"当前候选id","args":{合法参数}}。'
     '普通咨询 proposal=null。不要输出其他字段、代码或操作指令。'
+)
+
+
+# The visible text and terminal metadata are separated within one real stream.
+STREAM_INSTRUCTION = INSTRUCTION[:INSTRUCTION.index('中文直接答复。')] + (
+    '中文直接回答，先连续输出自然正文，不要输出JSON包裹、不写思考过程或隐藏推理。'
+    '所有未完成的建议都只是建议，编辑必须预览及确认。正文结束后另起一行输出唯一分隔标记 '
+    + META_MARKER + '，紧跟一个完整JSON对象，恰好含 refs（本次 sources id数组最多12）'
+    '及 proposal（null 或一项合法编辑提议）。不要代码围栏，不要重复分隔标记。'
+    'direction/setting/title/rewrite 的 proposal 只能是 {"kind":"对应类型","text":"拟确认内容"}；'
+    'act 只能是 {"kind":"act","candidate_id":"当前候选id","args":{合法参数}}。'
+    '普通咨询 proposal=null。正文中不得包含分隔标记或任何控制JSON。'
 )
 
 
@@ -181,23 +198,47 @@ def _create(db):
         result TEXT NOT NULL, PRIMARY KEY(world_id,request_id))""")
 
 
+def _stream_schema(db):
+    _create(db)
+    columns={r[1] for r in db.execute('PRAGMA table_info(messages)')}
+    for name,decl in (
+        ('request_id','TEXT'),
+        ('state',"TEXT NOT NULL DEFAULT 'completed'"),
+        ('stream_status',"TEXT NOT NULL DEFAULT ''"),
+    ):
+        if name not in columns:db.execute('ALTER TABLE messages ADD COLUMN '+name+' '+decl)
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS messages_request_role ON messages(world_id,request_id,role) WHERE request_id IS NOT NULL')
+
+
+def _active_key(root,key,request_id):
+    return (str(_path(root).resolve()),key,request_id)
+
+
 def history(root, world_id):
-    """Return completed chat pairs for one world; this read does not create a DB."""
-    key = _id(world_id)
-    path = _path(root)
-    if not path.is_file():
-        return {'messages': [], 'scope': SCOPE, 'truncated': False}
-    # SQLite read-only connection; never mutate the world or chat on a fetch.
-    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
+    """Read one world, including honestly marked partial rows. Old message DTOs
+    remain unchanged; a crashed unfinished stream is never labelled completed.
+    """
+    key=_id(world_id);path=_path(root)
+    if not path.is_file():return {'messages':[],'scope':SCOPE,'truncated':False}
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone():
-            return {'messages': [], 'scope': SCOPE, 'truncated': False}
-        rows = db.execute('''SELECT role,text,revision,worldtime,sources FROM messages
-            WHERE world_id=? ORDER BY seq DESC LIMIT ?''', (key,MAX_HISTORY+1)).fetchall()
-    truncated = len(rows) > MAX_HISTORY
-    return {'messages': [
-        {'role':role,'text':message,'revision':revision,'worldtime':t,'sources':json.loads(refs)}
-        for role,message,revision,t,refs in reversed(rows[:MAX_HISTORY])
-    ], 'scope': SCOPE, 'truncated': truncated}
+            return {'messages':[],'scope':SCOPE,'truncated':False}
+        columns={r[1] for r in db.execute('PRAGMA table_info(messages)')}
+        stream={'request_id','state','stream_status'}<=columns
+        extra=',request_id,state,stream_status' if stream else ''
+        rows=db.execute('SELECT role,text,revision,worldtime,sources'+extra+
+                        ' FROM messages WHERE world_id=? ORDER BY seq DESC LIMIT ?',
+                        (key,MAX_HISTORY+1)).fetchall()
+    messages=[]
+    for role,message,revision,t,refs,*more in reversed(rows[:MAX_HISTORY]):
+        item={'role':role,'text':message,'revision':revision,'worldtime':t,'sources':json.loads(refs)}
+        if more and more[0] is not None:
+            rid,state,stream_status=more
+            if state=='streaming' and _active_key(root,key,rid) not in _ACTIVE_STREAMS:
+                state,stream_status='interrupted','interrupted'
+            item.update(request_id=rid,state=state,stream_status=stream_status)
+        messages.append(item)
+    return {'messages':messages,'scope':SCOPE,'truncated':len(rows)>MAX_HISTORY}
 
 
 def _response(value, sources):
@@ -222,7 +263,7 @@ def _response(value, sources):
     return answer.strip(), [by_id[x] for x in refs], proposal
 
 
-def ask(root, world_id, world, question, provider, request_id=None):
+def _ask_legacy(root, world_id, world, question, provider, request_id=None):
     """One metered call. An optional unique request ID is never retried automatically.
     Old callers without an ID and old two-field answer envelopes remain valid.
     """
@@ -251,7 +292,7 @@ def ask(root, world_id, world, question, provider, request_id=None):
             old=history(root,key)
             previous=old['messages']
             conversation=[{'role':m['role'],'text':_clip(m['text'],1200),'at_revision':m['revision']}
-                          for m in previous[-8:]]
+                          for m in [m for m in previous if m.get('state','completed')=='completed'][-8:]]
             packet={**snapshot,'question':question,'previous_chat_not_evidence':conversation,
                     'confirmed_author_notes_not_facts':world_editor.author_context(root,key)}
             result=provider(INSTRUCTION,packet,MAX_OUTPUT)
@@ -265,7 +306,7 @@ def ask(root, world_id, world, question, provider, request_id=None):
                 if proposal.get('kind')=='act':
                     _require(proposal.get('candidate_id') in {c['id'] for c in snapshot['visible_candidates']},
                              '提议使用了本次没有提供的行动候选')
-                proposal=world_editor.preview(root,key,world,proposal)
+                proposal=world_editor.preview(root,key,world,proposal,expected_revision=snapshot['revision'])
             r,t=snapshot['revision'],snapshot['worldtime']
             messages=[{'role':'user','text':question,'revision':r,'worldtime':t,'sources':[]},
                       {'role':'advisor','text':answer,'revision':r,'worldtime':t,'sources':refs}]
@@ -304,3 +345,222 @@ def clear(root, world_id):
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='advisor_requests'").fetchone():
                         db.execute('DELETE FROM advisor_requests WHERE world_id=?',(key,))
         return {'cleared': True, 'messages': [], 'scope': SCOPE, 'truncated': False}
+
+
+class _Frame:
+    """Incremental text/trailer split. No partial JSON/control bytes reach UI."""
+    def __init__(self,emit):
+        self.emit=emit;self.raw='';self.visible='';self.pending='';self.meta=''
+        self.mode=None;self.trailing=False
+
+    def _visible(self,text):
+        if not text:return
+        available=MAX_ANSWER-len(self.visible)
+        if available>0:
+            value=text[:available];self.visible+=value;self.emit(value,self.visible)
+        _require(len(text)<=available,'世界意识正文超过允许长度')
+
+    def feed(self,delta):
+        _require(isinstance(delta,str),'流式正文格式无效')
+        if not delta:return
+        _require(len(self.raw)+len(delta)<=MAX_STREAM_CHARS,'世界意识流式正文过长')
+        self.raw+=delta
+        if self.mode=='structured':return
+        if self.trailing:
+            self.meta+=delta
+            return
+        self.pending+=delta
+        if self.mode is None:
+            lead=self.pending.lstrip()
+            if not lead:return
+            # Old JSON-only responses or code fences must not escape into UI.
+            if lead[0] in '{`':self.mode='structured';self.pending='';return
+            self.mode='text'
+        where=self.pending.find(META_MARKER)
+        if where>=0:
+            body=self.pending[:where];self.meta=self.pending[where+len(META_MARKER):]
+            self.pending='';self.trailing=True;self._visible(body);return
+        hold=0
+        for n in range(min(len(self.pending),len(META_MARKER)-1),0,-1):
+            if self.pending.endswith(META_MARKER[:n]):hold=n;break
+        text=self.pending[:-hold] if hold else self.pending
+        self.pending=self.pending[-hold:] if hold else ''
+        self._visible(text)
+
+    def reconcile(self,raw):
+        _require(isinstance(raw,str) and raw.startswith(self.raw),'流式正文与最终回执不一致')
+        if len(raw)>len(self.raw):self.feed(raw[len(self.raw):])
+
+    def complete(self,sources):
+        if self.mode=='structured':
+            value=self.raw.strip()
+            # Compatibility: a fully closed old JSON envelope may be shown
+            # after completion, but never streamed as raw metadata.
+            if value.startswith('```'):
+                match=re.fullmatch(r'```(?:json)?\s*(.*?)\s*```',value,re.S|re.I)
+                _require(match is not None,'模型未完成结构化回执')
+                value=match.group(1)
+            answer,refs,proposal=_response(_strict_json(value),sources)
+            self._visible(answer)
+            return answer,refs,proposal
+        _require(self.trailing,'模型未完成引用与编辑元数据回执')
+        meta=_strict_json(self.meta.strip())
+        _require(isinstance(meta,dict) and set(meta)=={'refs','proposal'},'模型流式元数据字段无效')
+        return _response({'answer':self.visible,'refs':meta['refs'],'proposal':meta['proposal']},sources)
+
+
+def _strict_json(text):
+    def unique(pairs):
+        out={}
+        for key,value in pairs:
+            _require(key not in out,'模型流式元数据含重复字段')
+            out[key]=value
+        return out
+    def bad(_):raise ValueError('模型流式元数据含非有限数值')
+    return json.loads(text,object_pairs_hook=unique,parse_constant=bad)
+
+
+def _cancelled(cancel):
+    if cancel is None:return False
+    fn=cancel if callable(cancel) else getattr(cancel,'is_set',None)
+    try:return bool(fn()) if callable(fn) else False
+    except Exception:return True
+
+
+def _warning(reason):
+    return {
+        'cancelled':'已停止生成；已收到的正文保留，引用与编辑提议均未完成或确认。',
+        'length':'模型达到输出上限；已收到的正文保留，未确认引用或编辑提议。',
+        'invalid_metadata':'正文已收到，但引用或编辑结构没有通过验证；不会生成编辑预览。',
+        'world_changed':'世界状态在回答期间变化；正文仅供回顾，未确认引用或编辑提议。',
+        'budget_blocked':'模型请求因预算限制未发送；无完成回答。',
+        'interrupted':'本次流式回答未完整结束；保留实际已收到的正文，不会自动重新请求。',
+    }.get(reason,'本次流式回答未完成，未执行任何编辑或行动。')
+
+
+def _partial_reply(root,key,rid,r,t,text,reason):
+    return {**history(root,key),'status':'partial','stream_status':reason,'request_id':rid,
+            'answer':text,'revision':r,'worldtime':t,'sources':[],'proposal':None,
+            'answer_is_canonical':False,'action_executed':False,'warning':_warning(reason)}
+
+
+def _ask_stream(root,key,world,question,provider,rid,on_delta,cancel):
+    path=_path(root);path.parent.mkdir(parents=True,exist_ok=True)
+    stream=provider.presentation_stream
+    with _LOCK:
+        with closing(sqlite3.connect(path)) as db,db:
+            _stream_schema(db)
+            saved=db.execute('SELECT question,state,result FROM advisor_requests WHERE world_id=? AND request_id=?',
+                             (key,rid)).fetchone()
+            if saved:
+                _require(saved[0]==question,'问题编号已用于另一个问题')
+                if saved[1]=='completed':return json.loads(saved[2])
+                row=db.execute("SELECT text,revision,worldtime FROM messages WHERE world_id=? AND request_id=? AND role='advisor'",(key,rid)).fetchone()
+                # A killed process may leave a durably started request. Return
+                # its real partial, but never issue another request with this ID.
+                if row:
+                    return _partial_reply(root,key,rid,row[1],row[2],row[0],'interrupted')
+                raise ValueError('该请求未得到完整回执；请核对历史，不会自动重发')
+        snapshot=_snapshot(world);old=history(root,key)
+        previous=[m for m in old['messages'] if m.get('state','completed')=='completed']
+        conversation=[{'role':m['role'],'text':_clip(m['text'],1200),'at_revision':m['revision']}
+                      for m in previous[-8:]]
+        packet={**snapshot,'question':question,'previous_chat_not_evidence':conversation,
+                'confirmed_author_notes_not_facts':world_editor.author_context(root,key),
+                'response_protocol':'visible_text_then_terminal_metadata'}
+        r,t=snapshot['revision'],snapshot['worldtime']
+        active=_active_key(root,key,rid)
+        user={'role':'user','text':question,'revision':r,'worldtime':t,'sources':[],
+              'request_id':rid,'state':'completed','stream_status':''}
+        # Record this request and visible question BEFORE any metered call.
+        with closing(sqlite3.connect(path)) as db,db:
+            db.execute("INSERT INTO advisor_requests VALUES(?,?,?,'started','{}')",(key,rid,question))
+            db.executemany('''INSERT INTO messages(world_id,role,text,revision,worldtime,sources,request_id,state,stream_status)
+                             VALUES(?,?,?,?,?,?,?,?,?)''',[
+                (key,'user',question,r,t,'[]',rid,'completed',''),
+                (key,'advisor','',r,t,'[]',rid,'streaming','streaming')])
+        _ACTIVE_STREAMS.add(active)
+        saved_size=0;last_save=0.0
+        def persist(text):
+            nonlocal saved_size,last_save
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute("UPDATE messages SET text=? WHERE world_id=? AND request_id=? AND role='advisor'",(text,key,rid))
+            saved_size=len(text);last_save=time.monotonic()
+        def emit(delta,full):
+            # Immediately persist first actual content, followed by bounded
+            # checkpoints; finalization writes every visible character.
+            if saved_size==0 or len(full)-saved_size>=128 or time.monotonic()-last_save>=.2:
+                persist(full)
+            on_delta(delta)
+        frame=_Frame(emit)
+        answer='';refs=[];proposal=None;reason=None
+        try:
+            if _cancelled(cancel):reason='cancelled'
+            else:
+                result=stream(STREAM_INSTRUCTION,packet,MAX_OUTPUT,on_delta=frame.feed,cancel=cancel)
+                _require(isinstance(result,(tuple,list)) and len(result)==2,'模型流式回执结构无效')
+                final,_usage=result
+                _require(isinstance(final,dict) and set(final)=={'content','finish_reason'}
+                         and final['finish_reason'] in ('stop','length'),'模型流式终止回执无效')
+                frame.reconcile(final['content'])
+                if _cancelled(cancel):reason='cancelled'
+                elif final['finish_reason']=='length':reason='length'
+                else:
+                    try:answer,refs,proposal=frame.complete(snapshot['sources'])
+                    except (ValueError,TypeError,KeyError,RecursionError,OverflowError):reason='invalid_metadata'
+                if reason is None and len(world.kernel.records())!=r:reason='world_changed'
+                if reason is None and _cancelled(cancel):reason='cancelled'
+                if reason is None and proposal is not None:
+                    # Incomplete metadata never reaches editor.preview. The
+                    # checked full proposal remains unexecuted and pending.
+                    try:
+                        if proposal.get('kind')=='act':
+                            _require(proposal.get('candidate_id') in {c['id'] for c in snapshot['visible_candidates']},
+                                     '提议使用了本次没有提供的行动候选')
+                        proposal=world_editor.preview(root,key,world,proposal,expected_revision=r)
+                    except (ValueError,TypeError,KeyError,OverflowError):reason='invalid_metadata'
+        except Exception as exc:
+            # Only real delivered content is retained. The transport's internal
+            # draft, reasoning, raw errors and usage are never copied to chat.
+            if _cancelled(cancel) or getattr(exc,'reason_code','')=='provider_cancelled':reason='cancelled'
+            elif type(exc).__name__=='BudgetError':reason='budget_blocked'
+            else:reason='interrupted'
+        except BaseException:
+            # Process termination is not a successful response. Persisted
+            # checkpoints remain readable as interrupted, never active forever.
+            _ACTIVE_STREAMS.discard(active)
+            raise
+        try:
+            if reason is not None:
+                answer=frame.visible.strip();refs=[];proposal=None
+            state='partial' if reason is not None else 'completed'
+            stream_status=reason or 'completed'
+            assistant={'role':'advisor','text':answer,'revision':r,'worldtime':t,'sources':refs,
+                       'request_id':rid,'state':state,'stream_status':stream_status}
+            messages=old['messages']+[user,assistant]
+            reply={'messages':messages[-MAX_HISTORY:],'scope':SCOPE,
+                   'truncated':old.get('truncated',False) or len(messages)>MAX_HISTORY,
+                   'status':'partial' if reason is not None else 'ok','stream_status':stream_status,
+                   'request_id':rid,'answer':answer,'revision':r,'worldtime':t,'sources':refs,'proposal':proposal,
+                   'answer_is_canonical':False,'action_executed':False,'warning':_warning(reason) if reason else WARNING}
+            # Atomic terminal result plus message. "completed" in request
+            # ledger means cached terminal response, not successful model end.
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute("UPDATE messages SET text=?,sources=?,state=?,stream_status=? WHERE world_id=? AND request_id=? AND role='advisor'",
+                           (answer,json.dumps(refs,ensure_ascii=False,allow_nan=False),state,stream_status,key,rid))
+                db.execute("UPDATE advisor_requests SET state='completed',result=? WHERE world_id=? AND request_id=?",
+                           (json.dumps(reply,ensure_ascii=False,allow_nan=False),key,rid))
+            return reply
+        finally:_ACTIVE_STREAMS.discard(active)
+
+
+def ask(root,world_id,world,question,provider,request_id=None,on_delta=None,cancel=None):
+    """V025 callers remain compatible; V026 streaming is explicit, never simulated."""
+    if on_delta is None:
+        return _ask_legacy(root,world_id,world,question,provider,request_id)
+    key=_id(world_id)
+    _require(isinstance(question,str) and 0<len(question.strip())<=MAX_QUESTION,'请输入1–2000字问题')
+    _require(callable(on_delta) and callable(getattr(provider,'presentation_stream',None)),
+             '当前模型服务未提供真实流式接口；没有发送请求。')
+    rid=_id(request_id) if request_id is not None else uuid.uuid4().hex
+    return _ask_stream(root,key,world,question.strip(),provider,rid,on_delta,cancel)

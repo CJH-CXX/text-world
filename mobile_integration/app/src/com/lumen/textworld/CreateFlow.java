@@ -163,56 +163,42 @@ final class CreateFlow {
         a.pad(button, 14, 10);
         button.setOnClickListener(v -> {
             if (a.busy) return;
-            int index = Arrays.asList(options).indexOf(button.getTag());
-            new AlertDialog.Builder(a).setTitle(title)
-                    .setSingleChoiceItems(options, index, (dialog, i) -> {
-                        dialog.dismiss();
-                        if (i == index) return;
-                        show.accept(options[i]);
-                        onChoice.accept(options[i]);
-                    }).setNegativeButton("取消", null).show();
+            final String before=String.valueOf(button.getTag());
+            ChoiceSheet.show(a,title,options,before,name->{
+                if (name.equals(before)) return;
+                show.accept(name);
+                onChoice.accept(name);
+            });
         });
         a.margin(parent, button, 5, 4);
     }
 
     private void world() throws Exception {
         JSONObject families = a.catalog.getJSONObject("families");
-        ArrayList<String> names = new ArrayList<>();
-        families.keys().forEachRemaining(names::add);
-        String family = value("family");
+        String family=value("family");
         a.margin(a.body,a.primary("全部随机",this::randomAll),3,10);
-        a.margin(a.body,a.btn("随机分类",()->randomize("family")),2,3);
-        select(a.body, "分类", names.toArray(new String[0]), family, name -> {
-            preset(name, families.optJSONObject(name).optJSONArray("subgenres").optString(0));
-            go(0);
-        });
-
-        a.margin(a.body,a.btn("随机子题材",()->randomize("subgenre")),2,3);
-        String[] genres = strs(families.getJSONObject(family).getJSONArray("subgenres"));
-        LinearLayout row = null;
-        for (int i = 0; i < genres.length; i++) {
-            if (i % 2 == 0) {
-                row = a.row();
-                a.margin(a.body, row, 4, 4);
-            }
-            String genre = genres[i];
-            boolean selected = value("subgenre").equals(genre);
-            Runnable choose = () -> {
-                if (selected) return;
-                preset(family, genre);
-                go(0);
-            };
-            Button button = a.btn(genre, choose);
-            if (selected) {
-                button.setBackground(a.ripple(a.TINT, 14));
-                button.setTextColor(a.ACCENT);
-                button.setCompoundDrawablesWithIntrinsicBounds(new Marks("check", a.ACCENT, a.dp(18)), null, null, null);
-            }
-            button.setSelected(selected);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i % 2 != 0) p.leftMargin = a.dp(8);
-            row.addView(button, p);
-        }
+        LinearLayout genreHub=a.col();
+        TextView categoryLabel=a.text("世界题材",12,a.MUTED);
+        a.margin(genreHub,categoryLabel,2,3);
+        Button pick=a.btn(family+"  /  "+value("subgenre"),()->ChoiceSheet.genres(a,families,
+                value("family"),value("subgenre"),(name,genre)->{
+                    if(name.equals(value("family"))&&genre.equals(value("subgenre")))return;
+                    preset(name,genre);go(0);
+                }));
+        pick.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        a.pad(pick,15,12);
+        pick.setTextSize(17);
+        pick.setTypeface(Typeface.DEFAULT_BOLD);
+        pick.setCompoundDrawablesWithIntrinsicBounds(null,null,new Marks("down",a.MUTED,a.dp(18)),null);
+        pick.setContentDescription("选择世界题材，当前"+family+"，"+value("subgenre"));
+        a.margin(genreHub,pick,2,5);
+        a.margin(genreHub,a.text("从一级分类选择子题材，再确认进入；角色和手填设定仍可修改。",12,a.MUTED),2,5);
+        LinearLayout randomRow=a.row();
+        randomRow.addView(a.btn("随机分类",()->randomize("family")),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams rr=new LinearLayout.LayoutParams(0,-2,1);rr.leftMargin=a.dp(8);
+        randomRow.addView(a.btn("随机子题材",()->randomize("subgenre")),rr);
+        a.margin(genreHub,randomRow,5,5);
+        a.margin(a.body,genreHub,2,9);
         write(a.body, "title", "书名", "选填，默认「" + value("subgenre") + "世界」", false, 80);
         write(a.body, "source", "故事起点", "选填，写下故事发生的地方、时间和眼前的事…", true, 4000);
         a.margin(a.body, a.primary("下一步 · 角色设定", () -> {
@@ -281,21 +267,15 @@ final class CreateFlow {
             choices.remove("系统");
             Button pick = a.btn("", () -> {});
             Runnable update = () -> pick.setText("剧情标签   " +
-                    (tags().isEmpty() ? "选填，可多选" : TextUtils.join("、", tags())) + "   ›");
+                    (creativeTags().isEmpty() ? "选填，可多选" : TextUtils.join("、", creativeTags())) + "   ›");
             update.run();
             pick.setOnClickListener(v -> {
                 if (a.busy) return;
-                boolean[] marked = new boolean[choices.size()];
-                for (int i = 0; i < marked.length; i++) marked[i] = tags().contains(choices.get(i));
-                new AlertDialog.Builder(a).setTitle("剧情标签 · 仅影响创世倾向")
-                        .setMultiChoiceItems(choices.toArray(new String[0]), marked,
-                                (dialog, i, checked) -> marked[i] = checked)
-                        .setNegativeButton("取消", null).setPositiveButton("完成", (dialog, which) -> {
-                            ArrayList<String> selected = new ArrayList<>();
-                            for (int i = 0; i < marked.length; i++) if (marked[i]) selected.add(choices.get(i));
-                            draft.putStringArrayList("tags", selected);
-                            update.run();
-                        }).show();
+                ChoiceSheet.multi(a,"剧情标签",choices,creativeTags(),selected->{
+                    if(draft.getBoolean("system")&&tags().contains("系统")) selected.add("系统");
+                    draft.putStringArrayList("tags",selected);
+                    update.run();
+                });
             });
             a.margin(extra, pick, 3, 6);
             a.margin(extra,a.btn("随机多个剧情标签",()->randomize("tags")),2,4);
@@ -307,7 +287,14 @@ final class CreateFlow {
 
     private ArrayList<String> tags() {
         ArrayList<String> selected = draft.getStringArrayList("tags");
-        return selected == null ? new ArrayList<>() : selected;
+        ArrayList<String> safe=selected==null ? new ArrayList<>() : new ArrayList<>(selected);
+        // System uses its own switch; disabling it must not retain a conflicting random tag.
+        if(!draft.getBoolean("system"))safe.remove("系统");
+        return safe;
+    }
+
+    private ArrayList<String> creativeTags() {
+        ArrayList<String> labels=tags();labels.remove("系统");return labels;
     }
 
     private void actions(String backLabel, String nextLabel, Runnable next) {
@@ -486,7 +473,7 @@ final class CreateFlow {
             String mode = draft.getInt("mode") == 0 ? "ultra" : "multi";
             JSONObject createRequest=obj("op","create","token",candidate.optString("token"),"mode",mode,"write_opening",openNarrative.isChecked());
             if(openNarrative.isChecked()&&!a.online(createRequest))return;
-            a.req(createRequest, result -> {
+            MainActivity.Done created = result -> {
                 String id = result.getString("id");
                 draft = new Bundle();
                 preset("东方仙侠", "凡人修仙");
@@ -494,7 +481,33 @@ final class CreateFlow {
                 a.dock.removeAllViews();
                 a.margin(a.dock, a.primary("打开已创建的世界", () -> a.open(id)), 0, 0);
                 a.open(id);
+            };
+            if(!createRequest.optBoolean("online")){a.req(createRequest,created);return;}
+            LinearLayout card=a.col();a.pad(card,12,10);card.setBackground(a.bg(a.CARD,15));
+            TextView stage=a.label("等待真实开篇…",14,a.ACCENT);card.addView(stage);
+            TextView prose=a.text("",a.readSize,a.TEXT);prose.setTextIsSelectable(true);prose.setLineSpacing(a.dp(a.leading),1);
+            a.margin(card,prose,7,5);a.margin(a.body,card,15,8);
+            final int[] seen={0};
+            PythonBridge.StreamSession stream=new PythonBridge.StreamSession(e->{
+                String kind=e.optString("type");
+                if("phase".equals(kind)&&"world_created".equals(e.optString("stage"))){
+                    String id=e.optString("world");
+                    if(id.matches("[0-9a-f]{32}"))a.getPreferences(0).edit().putString("last_world",id).apply();
+                    stage.setText("世界已真实建立 · 正在准备开篇");a.streamPhase("世界已保存 · 准备开篇");
+                }else if("start".equals(kind)){
+                    stage.setText("小说开篇 · 接收真实模型段落（暂稿）");prose.setText("");seen[0]=0;a.streamPhase("正在生成小说开篇…");
+                }else if("paragraph".equals(kind)&&e.optInt("index",-1)>=seen[0]){
+                    boolean follow=a.scroll.getChildAt(0).getHeight()-a.scroll.getScrollY()-a.scroll.getHeight()<a.dp(100);
+                    if(prose.length()>0)prose.append("\n\n");prose.append(e.optString("text"));seen[0]=e.optInt("index")+1;
+                    if(follow)a.scroll.post(()->a.scroll.fullScroll(android.view.View.FOCUS_DOWN));
+                }else if("final".equals(kind)){stage.setText("正在核对开篇 · 将用最终正文替换暂稿");a.streamPhase("正在保存最终开篇…");}
             });
+            a.runStreamJob("正在建立世界…",stream,()->PythonBridge.invoke(a.getApplicationContext(),createRequest,stream),created,reason->{
+                // A creation may already have committed. Never silently
+                // resubmit its old token; offer the saved world through shelf.
+                stage.setText("开篇响应未完整结束 · 请从书架核对已创建存档。");a.problem(reason);
+            });
+            a.scroll.post(()->a.scroll.fullScroll(android.view.View.FOCUS_DOWN));
         });
     }
 }
