@@ -6,7 +6,7 @@ ROOT=$PWD; : "${ANDROID_HOME:?Set ANDROID_HOME}"; : "${RUNNER_TEMP:=$PWD/ci-temp
 SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"; AVMAN="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-30;default;x86_64'
 export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
-export ECJ_JAR="$RUNNER_TEMP/textworld-ecj.jar"; curl --fail --location --proto '=https' https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$ECJ_JAR"
+export ECJ_JAR="$RUNNER_TEMP/textworld-ecj.jar"; curl --fail --location --retry 4 --retry-delay 5 --retry-max-time 120 --connect-timeout 15 --max-time 60 --proto '=https' https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$ECJ_JAR"
 printf '%s  %s\n' 01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948 "$ECJ_JAR" | sha256sum -c -
 export TW_QA_ONLY=1; export TW_KEYSTORE="$RUNNER_TEMP/smoke-only.p12"; TW_KS_PASS="$(openssl rand -hex 24)"; export TW_KS_PASS
 trap 'unset TW_KS_PASS; test ! -f "$TW_KEYSTORE" || shred -u "$TW_KEYSTORE"' EXIT
@@ -65,7 +65,7 @@ DECODER="$RUNNER_TEMP/tw-decoder-qa";mkdir -p "$DECODER"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$DECODER" tests/GameBackupInputTest.java
 java -cp "$DECODER:built/class:$ANDROID_JAR" com.lumen.textworld.GameBackupInputTest
 JSON_JAR="$RUNNER_TEMP/textworld-json-test.jar"
-curl --fail --location --proto '=https' https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$JSON_JAR"
+curl --fail --location --retry 4 --retry-delay 5 --retry-max-time 120 --connect-timeout 15 --max-time 60 --proto '=https' https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$JSON_JAR"
 printf '%s  %s\n' 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed "$JSON_JAR" | sha256sum -c -
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/UpdateChannelTest.java tests/UpdateDownloadProgressTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.UpdateChannelTest
