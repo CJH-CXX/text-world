@@ -3,4 +3,5 @@
   <application android:label="TextWorld synthetic keystore tests" android:allowBackup="false"/>
   <instrumentation android:name="com.lumen.textworld.DeviceKeyStoreInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
   <instrumentation android:name="com.lumen.textworld.StreamBridgeInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
+  <instrumentation android:name="com.lumen.textworld.CreationLoadingInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
 </manifest>

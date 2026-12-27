@@ -110,7 +110,9 @@ def _snapshot(world):
     revision = len(rows)
     player = 'a'  # the mobile session is bound to this player
     view = world.view(player)
-    panel = panels(world, player)
+    from presentation_units import currency_for_metadata, label_panel
+    currency = currency_for_metadata(rows[0])
+    panel = label_panel(panels(world, player), currency)
     _require(panel['revision'] == revision, '世界已经变化，请刷新后再提问')
     visible = view['world'] or {}
     civ = view.get('civilization') or {}
@@ -154,7 +156,7 @@ def _snapshot(world):
               for o in civ.get('offers', {}).values()
               if o.get('resource') != SYSTEM_MERIT]
     if quotes:
-        _source(sources, 'S.offers', '已有可见报价（非成交）：' + _data(quotes))
+        _source(sources, 'S.offers', '已有可见报价（非成交，单价单位：'+currency+'）：' + _data(quotes))
     # An actual action catalogue from the player packet is conservative and
     # keeps impossible/remote interventions out. It is text advice only here.
     options = action_catalogue(view)
@@ -178,7 +180,7 @@ def _snapshot(world):
     _require(len(world.kernel.records()) == revision,
              '世界已经变化，请刷新后再提问')
     return {'scope': SCOPE, 'revision': revision,
-            'worldtime': view['time'], 'sources': sources,
+            'worldtime': view['time'], 'currency_name': currency, 'sources': sources,
             'visible_candidates': options[:80]}
 
 

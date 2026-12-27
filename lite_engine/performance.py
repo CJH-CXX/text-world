@@ -277,12 +277,12 @@ class FastWorld(LiteWorld):
         if self.pool is not None:self.pool.release(self.kernel)
         else:self.kernel.db.close()
 
-    def step(self,player=None,action=None,expected_revision=None):
+    def step(self,player=None,action=None,expected_revision=None,*,routine=False):
         if (player is None)!=(action is None):raise ValueError('interactive turn must supply player and action together')
         before=self.kernel.revision()
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         results=self.kernel.step(None,autonomous=True,force_actor=player,
-            batch_decide=lambda packets:self.decide_batch(packets,player,action))
+            batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
         s=self.kernel.verify()
         return {'time':s['time'],'mode':self.mode,'offline':self.offline,'before':before,
                 'through':self.kernel.revision(),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}

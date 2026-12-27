@@ -7,7 +7,7 @@ from urllib.error import HTTPError,URLError
 from copy import deepcopy
 
 MAX_RAW=40000
-ID=re.compile(r'(?:[EBIS][0-9]+(?:\.[0-9]+){0,3})\Z')
+ID=re.compile(r'(?:[EBISR][0-9]+(?:\.[0-9]+){0,3})\Z')
 Q=re.compile(r'\{\{Q:([A-Z][A-Za-z0-9.]+)\}\}')
 QUOTED=re.compile(r'「([^「」]*)」|“([^“”]*)”|『([^『』]*)』|(?<![A-Za-z0-9])"([^"\n]*)"')
 NUM=re.compile(r'(?<![A-Za-z0-9])\d+(?:\.\d+)?')
@@ -67,7 +67,7 @@ def _plain_refs(text):
         ids=_ids(m.group(1))
         if ids is None or not ids:return m.group(0)
         refs.extend(ids);return ''
-    text=re.sub(r'[〔\[]\s*((?:[EBIS]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBIS]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
+    text=re.sub(r'[〔\[]\s*((?:[EBISR]\d+(?:\.\d+){0,3})(?:\s*[,，、]\s*[EBISR]\d+(?:\.\d+){0,3})*)\s*[〕\]]',take,text)
     return text.strip(),list(dict.fromkeys(refs))
 
 def _plain(text,truncated):
@@ -135,7 +135,7 @@ def normalize_response(raw):
         elif x.startswith('```'):
             x=re.sub(r'^```(?:json|markdown|md|text)?\s*','',x,count=1,flags=re.I)
             x=re.sub(r'\s*```$','',x,count=1);flags['format']='markdown'
-        if re.match(r'^\[[EBIS]\d+(?:\.\d+)*\]',x):
+        if re.match(r'^\[[EBISR]\d+(?:\.\d+)*\]',x):
             flags['format']='plaintext';return _plain(x,flags['truncated'])
         if x.startswith(('{','[','"')) or ('"paragraphs"' in x and '{' in x[:100]):
             # Allow a harmless heading before a JSON object; no trailing content accepted.
@@ -198,9 +198,17 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
+    player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
+    player_prefix='(?:'+'|'.join(dict.fromkeys(player_names))+')'
+    player_stance=re.compile(player_prefix+r'(?:自己|心里|已经|终于|从此|突然|当即|毫不犹豫地|不由得|默默|暗自){0,3}(爱上|喜欢上|彻底原谅|原谅了|认定.{0,8}(?:道侣|恋人)|决定.{0,5}(?:表白|答应婚事|结为道侣)|发誓.{0,8}(?:永远|一生)|下定决心.{0,8}(?:爱|娶|嫁))')
+    player_inner=re.compile(player_prefix+r'(?:自己|不由得|暗自|默默|忽然){0,2}(?:心想|心里想着|心中想道|内心其实|心里其实|暗自想到|心中决定)')
+    npc_names={f.get('actor') for f in source if isinstance(f.get('actor'),str) and f.get('actor') not in ('我','你',player_name)}
+    npc_named=re.compile('(?:'+'|'.join(re.escape(n) for n in sorted(npc_names,key=len,reverse=True))+r')(?:暗自|默默|忽然){0,2}(?:心想|心里想着|心中决定|内心其实)') if npc_names else None
+    npc_prefix='(?:他|她|对方|那人'+('|'+'|'.join(re.escape(n) for n in sorted(npc_names,key=len,reverse=True)) if npc_names else '')+')'
+    npc_asset=re.compile(npc_prefix+r'[^。！？；，\n]{0,9}(?:账上|账户|资产|财产|存款|余额|积蓄|全部身家|现金|手头还有|拥有|持有)[^。！？；，\n]{0,10}(?:\d|[零一二两三四五六七八九十百千万亿]+)(?:[^。！？；，\n]{0,5})(?:灵石|元|银两|铜钱|金币|信用点|货币|交易券|游戏币|积分|钱)')
     used_quote=set();used_current=set();accepted=[];bad=[];last=-1;texts=set();total=0
     for ix,p in enumerate(rows):
         try:
@@ -223,7 +231,21 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=()):
             allowed_nums=set(NUM.findall(cited))
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
-            if _unsupported_transition(bare,[known[i] for i in refs],cited):raise PresentationError('unsupported_transition')
+            cited_facts=[known[i] for i in refs]
+            if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
+            for match in player_stance.finditer(bare):
+                if NEGATION.search(bare[max(0,match.start()-18):match.start()]):continue
+                # A narration editor cannot invent a player stance. Explicit
+                # current own belief may be rendered only if psychology allows
+                # and the actual stance phrase exists there. Original spoken
+                # commitments are inserted unchanged through quote placeholders.
+                if psychology=='关闭' or not any(f.get('kind')=='private_belief' and f.get('actor')==player_name and match.group(1) in str(f.get('text','')) for f in cited_facts):raise PresentationError('unsupported_player_stance')
+            if psychology=='关闭' and player_inner.search(bare):raise PresentationError('psychology_disabled')
+            if npc_named and any(m.group() not in cited for m in npc_named.finditer(bare)):raise PresentationError('unsupported_npc_inner')
+            # An actor's private wealth is not a relation/status fact. Exact
+            # received quotes remain unchanged; cannot take the viewer's own
+            # balance or a public price and re-attribute it to another actor.
+            if any(m.group() not in cited for m in npc_asset.finditer(bare)):raise PresentationError('unverified_npc_assets')
             if _echoes_unconfirmed_notes(bare,cited,protected_notes):raise PresentationError('author_note_not_evidence')
             pos=sorted({cur[i] for i in refs if i in cur})
             if pos and pos[0]<last:raise PresentationError('source_order')

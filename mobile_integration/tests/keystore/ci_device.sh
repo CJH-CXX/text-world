@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java")
+J=("tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -24,9 +24,13 @@ A=("$ADB" -P "${ANDROID_ADB_SERVER_PORT:-5037}" -s "$ANDROID_SERIAL")
 runphase(){ local phase="$1"; local report="$D/$phase.txt"; "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" com.lumen.textworld.next.keystoretest/com.lumen.textworld.DeviceKeyStoreInstrumentation | tee "$report"; grep -q 'INSTRUMENTATION_CODE: -1' "$report"; }
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.2.7.apk
+"${A[@]}" install -r dist/TextWorld_M9_0.2.8.apk
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
 "${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.StreamBridgeInstrumentation | tee "$D/bridge.txt"
 grep -q "INSTRUMENTATION_CODE: -1" "$D/bridge.txt"
+
+"${A[@]}" shell am force-stop com.lumen.textworld.next
+"${A[@]}" shell am instrument -w -r -e disposable_emulator true com.lumen.textworld.next.keystoretest/com.lumen.textworld.CreationLoadingInstrumentation | tee "$D/creation.txt"
+grep -q "INSTRUMENTATION_CODE: -1" "$D/creation.txt"

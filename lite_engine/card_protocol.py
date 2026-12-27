@@ -8,6 +8,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json,re,unicodedata
 from engine.narrative import RESOURCE_LABELS
+from presentation_units import currency_label,organization_label,ROLE_TEXT,ORG_STATUS,ORG_TYPE
 
 SCHEMA='TW-cards-1';CARD_SCHEMA='TW-card-1'
 KINDS=frozenset(('character','skill','item','equipment','organization','facility','task','trade','reward'))
@@ -78,7 +79,7 @@ def _grade_for(ref,grades,grade_map):
  tier=grade_map.get(rec['label'])
  return {'rarity_tier':tier,'grade_label':rec['label'],'grade_source':{'kind':rec['source'],'ref':rec['source_ref']}}
 
-def build_card_catalogue(packet,revision,people=None,places=None,panel=None,system_cards=None,grades=None,grade_map=None):
+def build_card_catalogue(packet,revision,people=None,places=None,panel=None,system_cards=None,grades=None,grade_map=None,currency_name=None):
  """Create immutable presentation facts from actor-private legal projection.
 
  people/places may be server dictionaries: only known actor IDs / own current
@@ -87,6 +88,7 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
  provenance, absent in current M9 by default (no invented rarity).
  """
  need(isinstance(packet,dict) and isinstance(packet.get('actor'),str) and type(revision)is int and revision>=1,'invalid actor packet/revision')
+ currency=currency_label(None,currency_name)
  actor=packet['actor'];p=packet.get('profile') or {};w=packet.get('world') or {};c=packet.get('civilization') or {}
  people=people if isinstance(people,dict) else {};places=places if isinstance(places,dict) else {}
  need(grades is None or isinstance(grades,dict),'invalid grade registry')
@@ -101,7 +103,8 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
  relations=c.get('relations',{})
  contact={a for a,r in relations.items() if isinstance(a,str) and a!=actor and isinstance(r,dict)}
  heard={o.get('speaker') for o in packet.get('observations',[]) if isinstance(o,dict) and isinstance(o.get('speaker'),str) and o.get('speaker')!=actor}
- known=near|contact|heard
+ traded={o.get('buyer') if o.get('seller')==actor else o.get('seller') for o in c.get('known_trades',[]) if isinstance(o,dict) and actor in (o.get('buyer'),o.get('seller'))}
+ known=near|contact|heard|{x for x in traded if isinstance(x,str) and x!=actor}
  here=w.get('place');routes={r['to']:r for r in w.get('routes',[]) if isinstance(r,dict) and isinstance(r.get('to'),str)}
  visible_places=set(routes)|({here} if isinstance(here,str) else set())
  def pname(a):return _known_name(people,a,actor,p,known)
@@ -118,7 +121,7 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
   cards.append({'schema':CARD_SCHEMA,'ref':ref,'kind':kind,'title':_label(title),'status':status,'status_label':STATUS[status],
                 **({'rarity_tier':None,'grade_label':None,'grade_source':None} if status=='setting_only' else _grade_for(ref,grades,gm)),'rows':rows,'model_text':{},'model_basis':[],'model_text_status':'none'})
  own=[_row('identity','当前身份',_label(p.get('occupation'),'未设定')),_row('location','当前地点',loc(here) if here else '途中')]
- if integer(c.get('cash')):own.append(_row('cash','实际资产',c['cash']))
+ if integer(c.get('cash')):own.append(_row('cash','本人资产（'+currency+'）',c['cash']))
  creation=p.get('creation_details',{})
  if isinstance(creation,dict):
   for k,caption in [('age','年龄'),('gender','性别'),('appearance','外貌设定'),('background','背景设定')]:
@@ -158,7 +161,8 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
  for item,rec in sorted(w.get('items',{}).items()):
   if not isinstance(rec,dict):continue
   owner=rec.get('owner');holder=rec.get('holder')
-  if owner!=actor and holder!=actor and holder not in near:continue
+  offer=rec.get('offer') if isinstance(rec.get('offer'),dict) else {}
+  if owner!=actor and holder!=actor and (holder not in near or not (rec.get('public') is True or offer.get('buyer')==actor)):continue
   kind='equipment' if rec.get('kind') in ('equipment','weapon','armor','tool') or rec.get('type') in ('equipment','weapon','armor','tool') else 'item'
   # Existence and holder/owner are deterministic; do not infer equipped or
   # usable status from ownership or claimed magical equipment description.
@@ -176,12 +180,12 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
  for gid,g in sorted(c.get('groups',{}).items()):
   members=g.get('members',{});mine=actor in members
   if not mine and g.get('place')!=here:continue
-  rows=[_row('type','组织类型',g.get('type','未公开')),_row('status','实际组织状态',g.get('status','未公开')),
+  rows=[_row('type','组织类型',ORG_TYPE.get(g.get('type'),'未公开')),_row('status','实际组织状态',ORG_STATUS.get(g.get('status'),'未公开')),
         _row('member_count','可知成员数',len(members))]
   if mine:
-   rows.append(_row('role','本人角色',members[actor]));rows+=_count_rows('vault','本人权限内公共库存',g.get('vault'))
+   rows.append(_row('role','本人角色',ROLE_TEXT.get(members[actor],'成员')));rows+=_count_rows('vault','本人权限内公共库存',g.get('vault'))
   if isinstance(g.get('goal'),str):rows.append(_row('public_goal','公开目标',g['goal']))
-  add('organization',gid,gid,'member' if mine else 'observed',rows)
+  add('organization',gid,organization_label(gid),'member' if mine else 'observed',rows)
  if here is not None:
   rows=[_row('place','当前场所',loc(here)),_row('access','处境','身处此处，仅记录实际资源和工作')]
   rows+=_count_rows('stock','可见库存',c.get('stocks'))
@@ -195,23 +199,29 @@ def build_card_catalogue(packet,revision,people=None,places=None,panel=None,syst
   add('facility',dest,loc(dest),'reachable',rows)
  for j,r in sorted(c.get('jobs',{}).items()):
   remain=r.get('remaining');rows=[_row('boundary','状态','已登记工作；报酬仅在真实结算后入账')]
-  if integer(r.get('wage')):rows.append(_row('wage','登记报酬',r['wage']))
+  if integer(r.get('wage')):rows.append(_row('wage','登记报酬（'+currency+'）',r['wage']))
   if integer(remain):rows.append(_row('remaining','剩余岗位容量',remain))
   if r.get('topic'):rows.append(_row('knowledge','工作条件',r['topic']))
   add('task','job:'+j,_label(r.get('label'),j),'job_available' if integer(remain) and remain>0 else 'job_unavailable',rows)
  for key,o in sorted(c.get('offers',{}).items()):
   if o.get('seller')!=actor and o.get('seller') not in near:continue
   rows=[_row('seller','公开报价者',pname(o.get('seller'))),_row('resource','交易物资',_resource(o.get('resource','物资')))]
-  for field,label in [('amount','报价数量'),('unit_price','已登记单价')]:
+  for field,label in [('amount','报价数量'),('unit_price','已登记单价（'+currency+'）')]:
    if integer(o.get(field)):rows.append(_row(field,label,o[field]))
   add('trade','offer:'+key,'物资报价 · '+_resource(o.get('resource','物资')),'offer',rows)
  for subtype,records,stat in [('loan',c.get('loan_offers',{}),'loan_offer'),('debt',c.get('debts',{}),'debt')]:
   for key,o in sorted(records.items()):
    if actor not in (o.get('lender'),o.get('target'),o.get('borrower')):continue
    rows=[_row('lender','出借人',pname(o.get('lender'))),_row('borrower','相关借款人',pname(o.get('target',o.get('borrower'))))]
-   for field,label in [('amount','本金提议'),('repayment','应还提议'),('principal','结算本金'),('outstanding','当前欠款')]:
+   for field,label in [('amount','本金提议（'+currency+'）'),('repayment','应还提议（'+currency+'）'),('principal','结算本金（'+currency+'）'),('outstanding','当前欠款（'+currency+'）')]:
     if integer(o.get(field)):rows.append(_row(field,label,o[field]))
    add('trade',subtype+':'+key,'借贷信息' if subtype=='loan' else '债务记录',stat,rows)
+ for o in c.get('known_trades',[])[-6:]:
+  if actor not in (o.get('buyer'),o.get('seller')):continue
+  rows=[_row('seller','实际卖方',pname(o.get('seller'))),_row('buyer','实际买方',pname(o.get('buyer'))),_row('resource','物资',_resource(o.get('resource','物资')))]
+  if integer(o.get('amount')) and integer(o.get('unit_price')):
+   rows+= [_row('amount','实际成交数量',o['amount']),_row('unit_price','实际成交单价（'+currency+'）',o['unit_price'])]
+   add('trade','settled:'+json.dumps(o,ensure_ascii=False,sort_keys=True),'已成交 · '+_resource(o.get('resource','物资')),'committed',rows)
  # System cards must be provided by the deterministic system adapter for the
  # current PLAYER and same revision. Disabled/unverified snapshots never grant
  # or display system authority based on prose.

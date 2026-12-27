@@ -164,6 +164,31 @@ final class ShelfFlow {
         }
     }
 
+    /** SAF document selection remains the only transfer boundary. These
+     * confirmation sheets do not write, read, upload or delete any file. */
+    void confirmImport(Runnable choose){
+        if(!idle())return;
+        Sheet sheet=new Sheet("导入世界备份","从已导出的 TextWorld 存档创建独立世界");
+        sheet.info("选择你的文字世界 .twbackup.json（最大 16 MiB）。系统会校验内容并重放真实世界记录，校验通过才新建存档。",false);
+        sheet.info("不会覆盖现有世界，不会调用 AI。不要导入来历不明或他人私密备份。",false);
+        sheet.confirm("选择文件",false,()->{
+            if(!idle())return;sheet.dialog.dismiss();choose.run();
+        });
+        sheet.show();
+    }
+    void confirmExport(String id,String name,Runnable choose){
+        if(!idle()||!identifier(id))return;
+        String target=name==null||name.trim().isEmpty()?"指定世界":name.trim();
+        Sheet sheet=new Sheet("导出完整世界备份",target);
+        sheet.info("世界编号： "+id,false);
+        sheet.info("文件包含该世界的人物私密信息、隐藏剧情和已存档事实。请保存到你信任的位置，不要随意分享。",true);
+        sheet.info("不包含 API 密钥、计费记录、全局偏好或世界意识问答。只导出副本，不删除、不覆盖游戏中当前存档。",false);
+        sheet.confirm("选择位置",false,()->{
+            if(!idle())return;sheet.dialog.dismiss();choose.run();
+        });
+        sheet.show();
+    }
+
     void menu(JSONObject entry){
         if(!idle()||entry==null)return;
         final String id=entry.optString("id");if(!identifier(id))return;
@@ -174,7 +199,7 @@ final class ShelfFlow {
             sheet.action("永久删除","不可恢复 · 需要二次确认",true,()->beginDelete(entry));
         }else{
             sheet.action("重命名","只改变书名显示，不改世界事实",false,()->rename(entry));
-            sheet.action("导出世界备份","保存到你指定的文件 · 可稍后重新导入",false,()->a.startExportFor(id));
+            sheet.action("导出世界备份","保存到你指定的文件 · 可稍后重新导入",false,()->a.startExportFor(id,title(entry)));
             sheet.action("移入回收站","隐藏这个世界，存档仍完整保留",false,()->archive(entry));
             sheet.action("永久删除","不可恢复 · 需要二次确认",true,()->beginDelete(entry));
         }

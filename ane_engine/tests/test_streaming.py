@@ -203,7 +203,7 @@ class ProductionSSETrial(unittest.TestCase):
    r=render_opening(s,w.kernel,'demo','reader','a',provider=DeepSeek('SYNTHETIC_TEST_ONLY',timeout=5),settings=Settings(perspective='第三人称限知',psychology='关闭'),on_stream=sink)
   self.assertEqual(gate_seen,[True]);self.assertEqual(len(received),1);self.assertTrue(received[0]['stream'])
   p=json.loads(received[0]['messages'][1]['content'])
-  self.assertEqual(p['goal_chars'],[1000,2000]);self.assertNotIn('NPC_PRIVATE_ONLY_FOR_TEST',str(p));self.assertNotIn('作者草案不得当事实',str(p))
+  self.assertEqual(p['goal_chars'],[800,1500]);self.assertNotIn('NPC_PRIVATE_ONLY_FOR_TEST',str(p));self.assertNotIn('作者草案不得当事实',str(p))
   self.assertGreaterEqual(r['length_chars'],1000,r);self.assertEqual(r['provider_calls'],1);self.assertEqual(r['provider_usage']['total_tokens'],300)
   self.assertIn(r['literary_status'],('editorial','partial'),r);self.assertEqual(r['stream_status'],'live')
   self.assertIn('「我现在不承诺拜师。」',r['text']);self.assertIn('「要换药材，先拿来可验的货物。」',r['text'])

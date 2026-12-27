@@ -12,7 +12,7 @@ import mobile_episode as episodes
 import world_shelf as shelf
 import world_editor as editor
 from engine.narrative import RESOURCE_LABELS
-PENDING={}; INTENTS={}; PLAYER='device-reader'
+PENDING={}; INTENTS={}; PLANS={}; PLAYER='device-reader'
 def require(x,m):
  if not x:raise ValueError(m)
 def wpath(root,id):return shelf.active_path(root,id)
@@ -64,15 +64,21 @@ def _read_submission(root,world,rev):
 def book(w,id,root,listing=None):
  m=metadata(w);local=listing if listing is not None else shelf.status(root,id)
  return dict(id=id,title=editor.title(root,id,local.get('title_override') or m['title']),original_title=m['title'],genre=m['textworld']['family'],mode=w.mode,archived=bool(local.get('archived')))
+def currency(w):
+ from presentation_units import currency_for_metadata
+ return currency_for_metadata(metadata(w))
+def visible_panel(w):
+ from presentation_units import label_panel
+ return label_panel(panels(w,'a'),currency(w))
 def offer_actions(w):
- p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
+ coin=currency(w);p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names={k:o.get('name',k) for k,o in raw['actors'].items()}
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
  aa=[]
  def add(label,kind,**kwargs):aa.append({'label':label,'action':dict(kind=kind,**kwargs)})
  if p['cognition']['sleeping']:add('醒来','wake')
  else:
   for n,s in v['jobs'].items():
-   if s['remaining']>0:add(s['label']+' · 报酬 '+str(s['wage']),'civ_work',job=n)
+   if s['remaining']>0:add(s['label']+' · 报酬 '+str(s['wage'])+' '+coin,'civ_work',job=n)
   for n,amt in v['stocks'].items():
    if amt>0:add('就地取'+RESOURCE_LABELS.get(n,n),'civ_harvest',resource=n,amount=1)
   for n,amt in v['inventory'].items():
@@ -91,7 +97,7 @@ def scene(w,panel=None,cards=None):
  from scene_choices import build_choices
  raw=record(w.kernel,1)
  return build_choices(w.view('a'),revision(w.kernel),people={k:o.get('name',k) for k,o in raw['actors'].items()},
-                      places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=panels(w,'a') if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards)
+                      places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=visible_panel(w) if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
 def card_catalogue(w,panel=None,cards=None):
  # All rows originate from the same current server-bound reader projection.
  from card_protocol import build_card_catalogue
@@ -99,8 +105,8 @@ def card_catalogue(w,panel=None,cards=None):
  return build_card_catalogue(w.view('a'),revision(w.kernel),
   people={k:o.get('name',k) for k,o in raw['actors'].items()},
   places={k:o.get('label',k) for k,o in raw['world']['places'].items()},
-  panel=panels(w,'a') if panel is None else panel,
-  system_cards=system_snapshot(w) if cards is None else cards)
+  panel=visible_panel(w) if panel is None else panel,
+  system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
 def card_refs(cards,display):
  # Only server-derived action bindings for current actual system DTOs.
  from card_protocol import ref_for
@@ -116,9 +122,26 @@ def card_refs(cards,display):
  return out
 def action_preview(w,opt):
  a=opt['action'];kind=a['kind'];rid=a.get('resource','');name=RESOURCE_LABELS.get(rid,rid)
+ coin=currency(w);view=w.view('a');c=view.get('civilization') or {}
+ raw=record(w.kernel,1);names={k:o.get('name',k) for k,o in raw['actors'].items()}
  if kind=='civ_harvest':return f"就地取{name} ×{a['amount']}"
  if kind=='civ_consume':return f"用掉{name} ×{a['amount']}"
- if kind=='civ_offer':return f"为{name}报价：数量 {a['amount']}，单价 {a['price']}"
+ if kind=='civ_offer':return f"为{name}报价：数量 {a['amount']}，单价 {a['price']} {coin}"
+ if kind=='civ_buy':
+  offer=c.get('offers',{}).get(a['seller']+':'+rid,{})
+  price=offer.get('unit_price')
+  if type(price)is int:return f"向{names.get(a['seller'],a['seller'])}买{name} ×{a['amount']}，总价 {a['amount']*price} {coin}"
+ if kind=='civ_loan_offer':return f"向{names.get(a['target'],a['target'])}借出 {a['amount']} {coin}，约定归还 {a['repayment']} {coin}"
+ if kind=='civ_borrow':
+  loan=c.get('loan_offers',{}).get(a['lender']+':'+view['actor'],{})
+  if type(loan.get('amount'))is int and type(loan.get('repayment'))is int:return f"向{names.get(a['lender'],a['lender'])}借入 {loan['amount']} {coin}，约定归还 {loan['repayment']} {coin}"
+ if kind=='civ_repay':return f"向{names.get(a['lender'],a['lender'])}偿还 {a['amount']} {coin}"
+ if kind in ('civ_deposit','civ_withdraw'):
+  group='开局宗门' if a['group']=='opening_sect' else a['group']
+  return f"{'存入' if kind=='civ_deposit' else '按权限取出'}{group}的{name} ×{a['amount']}"
+ if kind=='pay':return f"向{names.get(a.get('target'),a.get('target','当前对象'))}支付 {a.get('amount')} {coin}"
+ if kind in ('buy','offer'):return f"{'购买' if kind=='buy' else '报价'}物品 {a.get('item','')}，价格 {a.get('price')} {coin}"
+ if kind=='give':return f"赠予{names.get(a.get('target'),a.get('target','当前对象'))}物品 {a.get('item','')}"
  aa,nearby=offer_actions(w)
  if kind=='say':
   person={i['id']:i['name'] for i in nearby}
@@ -158,50 +181,64 @@ class Meter:
  def presentation_stream(self,inst,pk,limit,on_delta=None,cancel=None):
   return self._meter(lambda i,p,n:self.real.presentation_stream(i,p,n,on_delta=on_delta,cancel=cancel or self.is_cancelled),inst,pk,limit)
 def read(w,id,root,client=None,events=None):
- m=metadata(w); panel=panels(w,'a');cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
+ m=metadata(w);coin=currency(w);panel=visible_panel(w);cards=system_snapshot(w);_,people=offer_actions(w);choices=scene(w,panel,cards);aa=choices['primary']+choices['more']
  # Current, player-visible prices only. This is display metadata, never
  # executable input or a promise that future market conditions stay fixed.
  civ=w.view('a')['civilization']
  for item in aa:
   action=item['action'];kind=action.get('kind')
   if kind=='civ_buy':
-   q=civ['offers'].get(action['seller']+':'+action['resource'],{});price=q.get('price')
-   if type(price)is int and price>=0:item['charge']=str(price*action['amount'])+' 现金'
+   q=civ['offers'].get(action['seller']+':'+action['resource'],{});price=q.get('unit_price')
+   if type(price)is int and price>=0:item['charge']=str(price*action['amount'])+' '+coin
   elif kind=='civ_work':
    wage=civ['jobs'].get(action['job'],{}).get('wage')
-   if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)
- total=revision(w.kernel);after=total-1 if record(w.kernel,total)['kind']=='batch' else total;output={'text':'','status':'insufficient'};ep={}
+   if type(wage)is int and wage>=0:item['charge']='报酬 '+str(wage)+' '+coin
+ total=revision(w.kernel);is_batch=record(w.kernel,total)['kind']=='batch'
+ seq=total if is_batch else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
+ output={'text':'','status':'insufficient'};ep={};span=seq
  base_cards=card_catalogue(w,panel,cards)
  with closing(Studio(root/'reader.db')) as st:
   options=episodes.prefs(st,PLAYER)
-  if after<total:
-   ep=episodes.episode(st,w,id,PLAYER,total,client,events=events,card_catalogue=base_cards)
-   if not episodes.ok(ep):
-    cfgkey=j(st.settings(PLAYER).__dict__) if hasattr(st,'settings') else ''
-    st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
-    saved=st.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,total,cfgkey)).fetchone()
-    if saved:output=json.loads(saved[0])
-    else:
-     output=st.render(w.kernel,id,PLAYER,'a',after=after)
-     with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,total,cfgkey,j(output)))
-  else:
-   seq=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
-   ep=episodes.load(st,id,w.kernel,seq)
-  seq=total if after<total else (episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel))
+  ep=episodes.load(st,id,w.kernel,seq)
+  span=episodes.range_start(w.kernel,seq,ep)
+  if is_batch:
+   # The provider is available only for the just committed explicit action.
+   # A normal read or current-system receipt cannot start another request.
+   ep=episodes.episode(st,w,id,PLAYER,seq,client,events=events,card_catalogue=base_cards)
   from card_wire import safe_display_cards
   display=safe_display_cards(base_cards,ep.get('display_cards'))
+  from ane_engine.chapter_cards import chapter_card_refs
+  # Cards shown inline are only a small set grounded in actual chapter changes.
+  # The complete current DTO remains available in the explicit state panel.
+  valid_refs={c['ref'] for c in base_cards['cards']}
+  cached_refs=ep.get('chapter_card_refs')
+  if seq==total and isinstance(cached_refs,list) and len(cached_refs)<=4 and all(isinstance(x,str) and x in valid_refs for x in cached_refs) and len(set(cached_refs))==len(cached_refs):
+   chapter_refs=cached_refs
+  else:
+   chapter_refs=chapter_card_refs(base_cards,w.kernel,'a',span if seq==total else total-1,total,opening=(seq==total==episodes.initial_revision(w.kernel)))
+   if seq==total:episodes.remember_chapter_refs(st,id,w.kernel,seq,chapter_refs)
   override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
-  if override is not None:ep=override
+  progress=ep.get('advance',{})
+  if override is not None:ep={**ep,**override}
   if episodes.ok(ep):
-   output={**output,'text':ep['text'],'passage_id':ep.get('passage_id','')}
+   output={'text':ep['text'],'passage_id':ep.get('passage_id','')}
+  elif seq!=episodes.initial_revision(w.kernel):
+   cfgkey=j({'settings':st.settings(PLAYER).__dict__,'after':span})
+   st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
+   saved=st.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,seq,cfgkey)).fetchone()
+   if saved:output=json.loads(saved[0])
+   else:
+    output=st.render(w.kernel,id,PLAYER,'a',after=span,through=seq)
+    with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,seq,cfgkey,j(output)))
  fallback=''
  if not output.get('text'):
   chapter=w.story('a');fallback=chapter.get('text','').strip()
   text=fallback if fallback else m['opening']['text']
  else:text=output['text']
- source=('当前回合 · 限知事实' if after<total else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
- if episodes.ok(ep):source='已确认的小说开篇' if after==total and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if after<total else '已知事件回顾')
- return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ source=('当前回合 · 限知事实' if is_batch else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
+ if episodes.ok(ep):source='已确认的小说开篇' if not is_batch and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if is_batch else '已知事件回顾')
+ return {**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_card_refs':chapter_refs,'advance':progress,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
  from genesis_system import review_summary
@@ -231,6 +268,8 @@ def _handle(q,events=None):
   if result.get('status') in ('deleted','pending_cleanup'):
    for token,(wid,_) in list(INTENTS.items()):
     if wid==q['id']:INTENTS.pop(token,None)
+   for token,row in list(PLANS.items()):
+    if row['world']==q['id']:PLANS.pop(token,None)
   return result
  if op=='backup_export':
   from world_backup import export_world
@@ -324,7 +363,7 @@ def _handle(q,events=None):
     with closing(Studio(root/'reader.db')) as st:
      pref=episodes.prefs(st,PLAYER);initial=seq==episodes.initial_revision(w.kernel)
      cfg=EpisodeConfig(enabled=True,length=pref['length'],generation_tokens=episodes.TOKENS[pref['length']],review_tokens=1200,max_calls=2,review_mode='严格')
-     return render_episode(st,w.kernel,id,PLAYER,'a',after=0 if initial else seq-1,through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction,**({'on_stream':events.ane,'cancel':events.cancelled} if events.live else {}))
+     return render_episode(st,w.kernel,id,PLAYER,'a',after=episodes.range_start(w.kernel,seq,episodes.load(st,id,w.kernel,seq)),through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction,**({'on_stream':events.ane,'cancel':events.cancelled} if events.live else {}))
    if op=='advisor_confirm':
     if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
     events.phase('settling');result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None)
@@ -350,16 +389,28 @@ def _handle(q,events=None):
    with closing(Studio(root/'reader.db')) as st:
     r=episodes.episode(st,w,id,PLAYER,target,client,force=True,events=events,card_catalogue=card_catalogue(w) if target==current else None)
    view=read(w,id,root);return {**view,'target_revision':target,'attempt':episodes.summary(r),'literary_status':r.get('literary_status','fallback'),'literary_reason':r.get('literary_reason',''),'through':target,'status':'ok'}
+  if op=='scene_plan_preview':
+   from scene_choices import validate_scene_plan
+   rev=q.get('revision')
+   require(type(rev)is int and rev==revision(w.kernel),'世界已变化，请刷新后再选择')
+   bundle=scene(w);PLANS.clear();result=validate_scene_plan(w.view('a'),bundle,q.get('choice_ids'),rev)
+   if result.get('ok'):
+    items={x['id']:x for x in bundle['primary']+bundle['more']}
+    ordered=[items[x] for x in q['choice_ids']]
+    token=uuid.uuid4().hex
+    PLANS[token]={'world':id,'revision':rev,'index':0,'steps':ordered}
+    result={**result,'plan_token':token}
+   return result
   if op=='mode':w.set_mode(q['mode'])
   elif op=='act':
    rev=q['revision'];require(type(rev) is int and rev==revision(w.kernel),'世界已变化，请刷新后再行动')
-   aa,people=offer_actions(w)
+   aa,people=offer_actions(w);selected_choice=None;intent_ref=None
    if 'proposal_token' in q:
     from intent import validate_selected
     ref=q['proposal_token'];selected=INTENTS.get(ref)
     require(selected and selected[0]==id,'候选已失效或属于另一个存档')
     a=validate_selected(w.view('a'),selected[1],q.get('index'),rev)
-    INTENTS.pop(ref,None)
+    intent_ref=ref
    elif 'scene_choice_id' in q or 'choice_id' in q or 'choice' in q:
     from scene_choices import validate_scene_choice
     choices=scene(w);available=choices['primary']+choices['more']
@@ -367,6 +418,7 @@ def _handle(q,events=None):
     else:
      idx=q['choice'];require(type(idx) is int and 0<=idx<len(available),'当前不可执行该选项');cid=available[idx]['id']
     a=validate_scene_choice(w.view('a'),choices,cid,rev)
+    selected_choice=next(x for x in available if x['id']==cid)
    elif 'intent' in q:
     t=q['intent'].strip().rstrip('。？！!');require(0<len(t)<=500,'请输入 1–500 字当下行动')
     choices={z['label']:z['action'] for z in aa};choices.update({z['label'].split(' · ')[0]:z['action'] for z in aa})
@@ -387,33 +439,87 @@ def _handle(q,events=None):
      require(a is not None,'这句话还不能转为合法行动，世界没有推进。可写“去地点”“取水”“休息”，或对身边人物说话。')
    else:
     text=q.get('say','').strip();target=q.get('target');require(isinstance(text,str) and 0<len(text)<=500 and target in {p['id'] for p in people},'请选择身边的人，并写下想说的话（1–500 字）');a={'kind':'say','targets':[target],'text':text}
+   # Safety is enforced by the bridge, not merely a button label. The
+   # proposed/typed action cannot bypass financial/irreversible confirmation.
+   from scene_choices import confirmation_for
+   safety=confirmation_for(w.view('a'),a)
+   if selected_choice and selected_choice.get('requires_confirmation') is True:safety=True
+   if safety:require(q.get('confirmed') is True,'此行动涉及重要消耗或不可逆变化，请确认实际内容后再执行')
+   repeat=q.get('repeat',1);require(type(repeat)is int and 1<=repeat<=12,'连续行动次数无效')
+   if repeat>1:require(q.get('confirmed') is True,'连续行动必须先确认明确次数及条件')
+   plan_token=q.get('plan_token');plan=None
+   if plan_token is not None:
+    plan=PLANS.get(plan_token)
+    require(plan and plan['world']==id and plan['revision']==rev and type(q.get('plan_index'))is int and q['plan_index']==plan['index'],'连续选择已失效，请重新预览')
+    expect=plan['steps'][plan['index']]
+    require(q.get('confirmed') is True and repeat==1 and selected_choice is not None and selected_choice['action']==expect['action'],'行动内容或确认已变化，连续选择停止')
+    # Prices, quantities, visible target detail and confirmation class must
+    # still match the exact terms shown during the single preview.
+    for field in ('label','detail','risk','requires_confirmation','plan_policy','guard'):
+     require(selected_choice.get(field)==expect.get(field),'行动条件已变化，请重新预览')
+    # Consume before any model request: a lost reply cannot repeat this step.
+    PLANS.pop(plan_token,None)
    if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
+   if intent_ref is not None:INTENTS.pop(intent_ref,None)
    events.phase('settling')
-   r=w.player_turn('a',a,rev)
-   committed=revision(w.kernel)
-   if committed>rev:
+   from auto_advance import advance
+   def on_commit(report):
+    committed=report['through']
+    # Cache an interval marker after each actual commit. No API in this callback.
     _log_submission(root,id,committed,q.get('display_words'))
-    events.phase('committed',revision=committed,worldtime=w.view('a')['time'],world=id)
-   res=read(w,id,root,client,events)
+    episodes.mark_span(root,id,w.kernel,rev,committed)
+    events.phase('committed',revision=committed,worldtime=report['time'],world=id)
+   r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit)
+   committed=revision(w.kernel);require(committed==r['through'],'连续推进的账本游标不一致')
+   if committed==rev:
+    if r['stop_reason']=='cancelled':raise ResponseUsageError({},'provider_cancelled')
+    raise ValueError(r['stop_label'])
+   if committed>rev:
+    # Durable final chapter interval and user-visible stop reason. A process
+    # death during generation can recover the same facts without auto retry.
+    episodes.mark_span(root,id,w.kernel,rev,committed,r,cancelled=events.cancelled())
+    _log_submission(root,id,committed,q.get('display_words'))
+   # A failed/no-commit action or cancelled request never starts a prose request.
+   res=read(w,id,root,client if committed>rev and not events.cancelled() else None,events)
    statuses=[i['status'] for i in r['own_results']]
    issues=r.get('decision_issues',{});issues={k:v for k,v in issues.items() if k in ('discarded_beliefs','normalized_aliases','fallback_actions','invalid_belief_envelopes') and type(v) is int and v>=0}
-   res['decision_issues']=issues
+   res['decision_issues']=issues;res['advance']=episodes.advance_summary(r)
    notices=[]
    if issues.get('discarded_beliefs') or issues.get('invalid_belief_envelopes'):notices.append('部分 NPC 的无效记忆依据未被采纳')
    if issues.get('fallback_actions'):notices.append(str(issues['fallback_actions'])+' 个 NPC 的无效行为由规则接管')
    res['decision_notice']='；'.join(notices)
-   res['outcome']='行动已结算' if statuses==['accepted'] else ('行动未完成：'+','.join(statuses) if statuses else '本批次没有玩家行动。')
+   res['outcome']='行动已结算' if statuses and all(x=='accepted' for x in statuses) else ('行动未完成：'+','.join(statuses) if statuses else r['stop_label'])
+   if r['stop_reason'] not in ('completed','target_reached'):res['outcome']+='；'+r['stop_label']
+   if plan is not None:
+    next_index=plan['index']+1
+    continuation=bool(committed>rev and all(x=='accepted' for x in statuses) and r['stop_reason'] in ('completed','target_reached') and next_index<len(plan['steps']) and not events.cancelled())
+    if continuation:
+     # Exact selected current action must still appear in the newly visible
+     # server catalogue. No auto-created substitute and no crossing a scene.
+     fresh=scene(w);target=plan['steps'][next_index]
+     continuation=any(x['action']==target['action'] and all(x.get(k)==target.get(k) for k in ('label','detail','risk','requires_confirmation','plan_policy','guard')) for x in fresh['primary']+fresh['more'])
+    if continuation:
+     PLANS[plan_token]={**plan,'revision':committed,'index':next_index}
+    res['plan_continue']=continuation
+    res['plan_stop']='' if continuation or next_index==len(plan['steps']) else r['stop_label'] if r['stop_reason'] not in ('completed','target_reached') else '后续行动条件已变化，请重新选择'
    return res
   elif op=='system':system_command(w,'a',q['request'],q['revision'],q['operation'],q['item'])
   elif op=='history':
    # Render past facts actually observed, never observer's omniscient packets.
-   total=revision(w.kernel);end=max(0,min(int(q.get('end',total)),total));start=max(0,end-10);rows=narrative_rows(w.kernel,start,end);out=[]
+   total=revision(w.kernel);end=max(0,min(int(q.get('end',total)),total));start=max(0,end-10);out=[]
    from engine import narrative
-   for seq in range(start,end):
-    if rows[seq]['kind']!='batch':continue
-    c=narrative.render(collect(w.kernel,'actor','a',after=seq,through=seq+1),title=metadata(w)['title'])
-    if c.get('text'):out.append(c['text'])
-   return {'lines':out,'before':start,'end':end}
+   with closing(Studio(root/'reader.db')) as st:
+    seq=end
+    while seq>start:
+     if record(w.kernel,seq).get('kind')!='batch':seq-=1;continue
+     ep=episodes.load(st,id,w.kernel,seq);after=episodes.range_start(w.kernel,seq,ep)
+     override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
+     if override is not None:ep={**ep,**override}
+     text=ep.get('text') if episodes.ok(ep) else narrative.render(collect(w.kernel,'actor','a',after=after,through=seq),title=metadata(w)['title']).get('text')
+     if text:out.append(text)
+     seq=after
+    start=min(start,seq)
+   return {'lines':out[::-1],'before':start,'end':end}
   elif op=='feedback':
    with closing(Studio(root/'reader.db')) as s:s.feedback(PLAYER,q['passage'],q['label'],approve_example=False)
    return {'recorded':True}

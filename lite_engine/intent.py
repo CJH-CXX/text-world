@@ -31,6 +31,21 @@ INSTRUCTION=(
     'For proposal return at most four options, one if user asks one action. Do not include narrative, '
     'thoughts, explanations, future steps, results, or additional fields.'
 )
+# The parser describes ordinary action alternatives, but consequential
+# transfers/commitments require a distinct human confirmation in the UI.
+# This classification is computed from the actual materialized kind, never
+# from model-authored risk labels, and does not relax current-state validation.
+FINANCIAL_ACTIONS={'pay','buy','give','offer','civ_offer','civ_buy','civ_loan_offer',
+                   'civ_borrow','civ_repay','civ_deposit','civ_withdraw','org_pay'}
+IRREVERSIBLE_ACTIONS={'civ_dissolve','civ_vote_close','civ_rule_propose','civ_rule_vote','org_role'}
+COMMITMENT_ACTIONS={'civ_join','civ_leave','civ_form','org_create','org_invite','org_join','org_leave'}
+ORDINARY_ACTIONS={'wait','rest','wake','say','move','civ_work','civ_harvest','civ_produce',
+                  'civ_consume','civ_teach','civ_experiment','civ_socialize'}
+def action_safety(action):
+    kind=action.get('kind') if isinstance(action,dict) else None
+    risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
+    return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS}
+
 class ProposalError(ValueError):pass
 def require(ok,why):
     if not ok:raise ProposalError(why)
@@ -174,7 +189,7 @@ class IntentParser:
             require(isinstance(item,dict) and set(item)=={'id','args'} and isinstance(item['id'],str) and item['id'] in by_id,'unknown action candidate')
             c=by_id[item['id']];a=materialize(packet,c,item['args']);key=digest(a)
             require(key not in seen,'duplicate action proposal');seen.add(key)
-            out.append({'id':c['id'],'args':deepcopy(item['args']),'action':a,'label':c['label']})
+            out.append({'id':c['id'],'args':deepcopy(item['args']),'action':a,'label':c['label'],**action_safety(a)})
         return {'schema':'TW-intent-1','actor':packet['actor'],'revision':revision,'status':status,'options':out,
                 'clarification':{'proposal':'选择一个当前行动，剩余计划需在新状态重新确认。','clarify':'当前目标或参数不明确，请说明想做的一个当下行动。','unsupported':'目前没有可执行该请求的权限或规则。'}[status],
                 'calls':1,'usage':dict(self.last_usage),'requires_confirmation':True}
@@ -186,7 +201,7 @@ def validate_selected(packet,proposal,index,revision):
     options=proposal.get('options')
     require(isinstance(options,list) and 1<=len(options)<=MAX_OPTIONS and type(index) is int and 0<=index<len(options),'select exactly one alternative')
     selected=options[index];by_id={x['id']:x for x in action_catalogue(packet)}
-    require(isinstance(selected,dict) and set(selected)=={'id','args','action','label'} and isinstance(selected['id'],str) and selected['id'] in by_id,'current action no longer available')
+    require(isinstance(selected,dict) and set(selected)=={'id','args','action','label','risk','requires_confirmation'} and isinstance(selected['id'],str) and selected['id'] in by_id,'current action no longer available')
     action=materialize(packet,by_id[selected['id']],selected['args'])
-    require(action==selected['action'],'modified proposal')
+    require(action==selected['action'] and all(selected[k]==v for k,v in action_safety(action).items()),'modified proposal')
     return action

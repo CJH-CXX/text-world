@@ -60,11 +60,15 @@ final class WorldPanels {
             String title = group.optString("title");
             if ("inventory".equals(id)) title = "背包";
             if ("relations".equals(id)) title = "人物关系";
-            if ("system.shop".equals(id)) title = "补给商城";
+            if ("system.shop".equals(id)) title = "系统商城";
             a.section(title);
             JSONArray rows = group.getJSONArray("rows");
             if (rows.length() == 0) {
                 a.caption("暂无记录");
+                continue;
+            }
+            if ("system.shop".equals(id)) {
+                shopRows(rows);
                 continue;
             }
             LinearLayout card = a.col();
@@ -102,6 +106,10 @@ final class WorldPanels {
             case "prepared_goods": return "加工品";
             case "wood": return "木材";
             case "opening_sect": return "开局宗门";
+            case "religious": return "宗门组织";
+            case "tw_merit": return "贡献点";
+            case "organization": return "组织";
+            case "dissolved": return "已解散";
             case "informal": return "同伴互助";
             case "active": return "已成立";
             case "proposed": return "筹备中";
@@ -113,11 +121,12 @@ final class WorldPanels {
 
     private void detail(LinearLayout card, JSONObject row) {
         String label = name(row.optString("label"));
-        String value = row.optString("value");
+        String value = name(row.optString("value"));
+        if(row.opt("value") instanceof Number && !row.optString("currency").isEmpty())value+=" "+row.optString("currency");
         if (row.has("max")) value += " / " + row.optString("max");
         if (row.has("interactions")) value = "往来 " + row.optInt("interactions") + " 次";
         if (row.has("wage")) {
-            value = "报酬 " + row.optInt("wage") + "   ·   剩余 " + row.optInt("remaining");
+            value = "报酬 " + row.optInt("wage") + (row.optString("currency").isEmpty()?"":" "+row.optString("currency")) + "   ·   剩余 " + row.optInt("remaining");
             if (!row.isNull("requires_knowledge")) value += "\n需要" + name(row.optString("requires_knowledge"));
         }
         if (row.has("known_members")) {
@@ -141,59 +150,80 @@ final class WorldPanels {
         a.margin(card, box, 10, 10);
     }
 
-    private void systemRow(LinearLayout card, JSONObject row) {
-        String op = row.optString("action");
-        boolean claim = "claim".equals(op);
-        boolean buy = "buy".equals(op);
-        boolean available = row.optBoolean("available") && (claim || buy) && !row.optString("item").isEmpty();
-        String label = row.optString("label");
-        String currency = row.optString("currency", "贡献点");
-        String price = row.optString("price") + " " + currency;
-        String desc = row.optString("status");
-        if (claim) {
-            if (!available && "可领取".equals(desc)) desc = "暂不可领取";
-            desc += "  ·  奖励 " + row.optString("reward") + " 贡献点";
+    private void shopRows(JSONArray rows) throws Exception {
+        // Items in the bag are usable independently of which tab was open.
+        // Group the list by actual product category, no per-item giant cards.
+        java.util.LinkedHashMap<String,java.util.ArrayList<JSONObject>> groups=new java.util.LinkedHashMap<>();
+        groups.put("随身可用",new java.util.ArrayList<>());
+        for(int i=0;i<rows.length();i++){
+            JSONObject item=rows.getJSONObject(i);
+            String category=item.optString("category","日常补给");
+            groups.computeIfAbsent(category,k->new java.util.ArrayList<>()).add(item);
         }
-        if (buy) {
-            desc = "库存 " + row.optString("stock");
-            if (!available) {
-                String station = lookup("system", "system.account", "补给站");
-                desc += row.optInt("stock") == 0 ? "  ·  售罄"
-                        : !station.isEmpty() && !station.equals(location()) ? "  ·  请返回补给站" : "  ·  暂不可兑换";
+        for(java.util.Map.Entry<String,java.util.ArrayList<JSONObject>> group:groups.entrySet()){
+            if(group.getValue().isEmpty())continue;
+            a.margin(a.body,a.label(group.getKey(),14,a.MUTED),12,6);
+            LinearLayout card=a.col();a.pad(card,12,3);card.setBackground(a.bg(a.CARD,14));
+            a.body.addView(card,-1,-2);
+            boolean first=true;
+            for(JSONObject item:group.getValue()){
+                if(!first)a.line(card);first=false;systemRow(card,item);
             }
         }
-        LinearLayout line = a.row(), copy = a.col();
-        a.flex(line, copy);
-        copy.addView(a.label(label, 16, a.TEXT));
-        a.margin(copy, a.text(desc, 13, a.MUTED), 5, 0);
-        LinearLayout right=a.col();right.setGravity(Gravity.END);
-        if(buy){TextView cost=a.text(price,14,a.ACCENT);cost.setGravity(Gravity.END);right.addView(cost,-2,-2);}
-        if (available) {
-            String world = a.current;
-            int revision = a.view.optInt("revision");
-            Runnable submit = () -> {
-                if (!a.systemEnabled() || !world.equals(a.current) || revision != a.view.optInt("revision")) {
-                    a.toast("场景已变化，请重新选择");
-                    return;
-                }
-                JSONObject q = obj("op", "system", "id", world, "revision", revision,
-                        "request", UUID.randomUUID().toString(), "operation", op, "item", row.optString("item"));
-                a.req(q, result -> {
-                    apply(result, "system");
-                    a.toast(claim ? "已领取奖励" : "已兑换" + label + "，可在背包查看");
-                });
-            };
-            Button action = a.primary(claim ? "领取奖励" : "兑换一份", () -> {
-                if (claim) submit.run();
-                else new AlertDialog.Builder(a).setTitle("兑换" + label + "？")
-                        .setMessage("将消耗 " + price + "，获得 " + label + " × 1。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("确认兑换", (d, i) -> submit.run()).show();
-            });
-            a.margin(right,action,buy?5:0,0);
+    }
+
+    private int gradeColor(String tier) {
+        if(tier.isEmpty())return a.TEXT;
+        WorldDetailCard.Tier grade=tier.contains("上品")?WorldDetailCard.Tier.RARE:
+                tier.contains("中品")?WorldDetailCard.Tier.UNCOMMON:WorldDetailCard.Tier.COMMON;
+        return CardRenderer.rarityColor(a.palette,grade);
+    }
+
+    private void systemRow(LinearLayout card, JSONObject row) {
+        String op = row.optString("action");
+        boolean claim = "claim".equals(op), buy = "buy".equals(op), use="use".equals(op);
+        boolean available = row.optBoolean("available") && (claim || buy || use) && !row.optString("item").isEmpty();
+        String label=row.optString("label"),tier=row.optString("rarity","");
+        String currency=row.optString("currency","贡献点"),price=row.optString("price")+" "+currency;
+        String desc=row.optString("status");
+        boolean service="service".equals(row.optString("delivery"));
+        String verb=use?row.optString("verb","使用"):"兑换";
+        if(claim){desc+=" · 奖励 "+row.optString("reward")+" 贡献点";}
+        else if(buy||use){
+            desc=service?"一次性传授":buy?"库存 "+row.optString("stock")+(row.optInt("owned")>0?" · 已有 "+row.optInt("owned"):""):"背包 "+row.optString("owned");
+            if(!available){String reason=row.optString("reason","");if(!reason.isEmpty())desc+=" · "+reason;}
         }
-        if(buy||available){line.addView(a.space(8));line.addView(right,-2,-2);}
-        a.margin(card,line,10,10);
+        LinearLayout line=a.row(),copy=a.col();line.setGravity(Gravity.CENTER_VERTICAL);a.flex(line,copy);
+        copy.addView(a.label(label,16,gradeColor(tier)));
+        if(!tier.isEmpty())a.margin(copy,a.text(tier,12,gradeColor(tier)),3,0);
+        String explanation=row.optString("description","");
+        if(!explanation.isEmpty())a.margin(copy,a.text(explanation,13,a.MUTED),4,0);
+        if(!desc.isEmpty())a.margin(copy,a.text(desc,12,a.MUTED),4,0);
+        LinearLayout right=a.col();right.setGravity(Gravity.END);
+        if(buy){TextView cost=a.text(price,14,a.ACCENT);cost.setGravity(Gravity.CENTER);right.addView(cost,-1,-2);}
+        if(available){
+            String world=a.current;int revision=a.view.optInt("revision");
+            Runnable submit=()->{
+                if(a.busy||!a.systemEnabled()||!world.equals(a.current)||revision!=a.view.optInt("revision")){
+                    a.toast("场景已变化，请重新选择");return;}
+                JSONObject q=obj("op","system","id",world,"revision",revision,"request",UUID.randomUUID().toString(),"operation",op,"item",row.optString("item"));
+                a.req(q,result->{apply(result,"system");a.toast(claim?"已领取奖励":buy?"已兑换 "+label:"已"+verb+" "+label);});
+            };
+            Button action=a.primary(claim?"领取奖励":buy?"兑换一份":verb,()->{
+                if(claim)submit.run();
+                else ReadingActionSheet.confirm(a,(buy?"兑换":"确认"+verb)+" "+label,
+                    java.util.Arrays.asList(buy?"消耗 "+price+(service?"，获得此次指导":"，获得 "+label+" ×1"):explanation,
+                        buy?explanation:"将实际消耗背包中的该物品一份。"),
+                    buy?(service?"直接结算本次指导，不生成物品。":"兑换后物品进入背包，不会直接使用。"):"仅影响已经登记的物品效果。",
+                    buy?"确认兑换":"确认"+verb,submit);
+            });
+            // Fixed usable width prevents the vertical/wrapped 兑/换 button.
+            action.setSingleLine(true);action.setTextSize(13);a.pad(action,6,4);
+            LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(a.dp(100),a.dp(44));
+            button.topMargin=a.dp(buy?6:0);right.addView(action,button);
+        }
+        if(buy||available){line.addView(a.space(8));line.addView(right,a.dp(100),-2);}
+        a.margin(card,line,9,9);
     }
 
     private void apply(JSONObject result, String page) throws Exception {
@@ -218,8 +248,8 @@ final class WorldPanels {
                 })).show());
         a.add("导出本世界备份",a::startExport);
         a.section("当前段落");
-        a.add("AI 重新小说化本段  ·  最多 2 次请求", this::literary);
-        a.add("叙事篇幅与节奏", a.settings::narrativeSettings);
+        a.add("重新整理本段正文", this::literary);
+        a.add("叙事风格与篇幅", a.settings::narrativeSettings);
         String passage = a.view.optString("passage");
         if (!passage.isEmpty()) a.add("反馈这段叙事", () -> {
             String[] labels = {"喜欢这段文风","人机感严重","人物表现不合理","剧情推进过慢","剧情推进过快"};
@@ -230,18 +260,7 @@ final class WorldPanels {
         });
     }
 
-    private void preferences() {
-        String[] names = {"我 · 第一人称","你 · 第二人称","他 / 她 · 第三人称限知",
-                "关闭心理描写","适量心理描写","慢节奏","均衡节奏","快节奏"};
-        String[] keys = {"perspective","perspective","perspective","psychology","psychology","pace","pace","pace"};
-        String[] values = {"第一人称","第二人称","第三人称限知","关闭","适中","慢节奏","均衡","快节奏"};
-        new AlertDialog.Builder(a).setTitle("叙事偏好 · 应用于所有世界")
-                .setItems(names, (d, i) -> a.req(obj("op", "pref", "id", a.current,
-                        "settings", obj(keys[i], values[i])), r -> {
-                    apply(r, "reader");
-                    a.toast("已应用" + names[i]);
-                })).setNegativeButton("取消", null).show();
-    }
+    private void preferences() { a.settings.narrativeSettings(); }
 
     void literary() {a.story.editText("rewrite","重写当前正文");}
 

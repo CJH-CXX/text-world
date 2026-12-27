@@ -74,6 +74,8 @@ def configure_system(m, *, model=False):
     # already allocated location reserve, never rewrite author material inventories.
     need(c.get('reserves',{}).get(station,{}).get(MERIT)==RESERVE,'系统初始贡献金库必须为12')
     m['assumptions'].append('新版系统绑定玩家：预留12贡献点总量；礼包/阶段奖励仅从现有有限储备转移。普通物资用尽时不凭空补发。')
+    from .shop_catalog import fund_initial
+    fund_initial(m)
 
 def validate_system(sc,sy,cfg=None):
     keys={'enabled','owner','station'}
@@ -197,6 +199,6 @@ def system_cards(w,actor,after=0):
         for r in receipts(rows,actor):
             if r['revision']>after:
                 events.append({'id':'receipt:'+str(r['revision']),'seq':r['revision'],'kind':'receipt',
-                     'title':'已结算领取' if r['command']['operation']=='claim' else '已结算兑换',
-                     'item':r['command']['item'],'delta':deepcopy(r['player_delta']),'station':r['station'],'evidence':r['evidence']})
+                     'title':{'claim':'已结算领取','buy':'已结算兑换','use':'已使用物品'}[r['command']['operation']],
+                     'item':r['command']['item'],'delta':deepcopy(r['player_delta']),'station':r['station'],'evidence':r['evidence'],**({'effect':deepcopy(r['effect'])} if 'effect' in r else {})})
         return {'schema':VERSION,'revision':len(rows),'cards':cards,'events':sorted(events,key=lambda e:(e['seq'],0 if e['kind']=='receipt' else 1,e['id']))}

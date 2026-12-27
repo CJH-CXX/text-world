@@ -222,7 +222,9 @@ class DeleteTests(unittest.TestCase):
         with closing(sqlite3.connect(target)) as db,db:
             db.execute('CREATE TABLE turns(world TEXT NOT NULL, rev INTEGER NOT NULL, player TEXT, prose TEXT, clock INTEGER, outcome TEXT'
                        + (", editorial TEXT DEFAULT ''" if version>=2 else '')
-                       + (", cards TEXT DEFAULT ''" if version>=3 else '')+', PRIMARY KEY(world,rev))')
+                       + (", cards TEXT DEFAULT ''" if version>=3 else '')
+                       + (", chapter_through INTEGER DEFAULT 0, chapter_refs TEXT DEFAULT ''" if version>=4 else '')
+                       + ', PRIMARY KEY(world,rev))')
             db.execute('PRAGMA user_version='+str(version))
             db.executemany('INSERT INTO turns(world,rev,player,prose,clock,outcome) VALUES(?,?,?,?,?,?)',
                            [(a,1,'PLAYER_A','PRIVATE_PROSE_A',1,'A'),
@@ -232,8 +234,12 @@ class DeleteTests(unittest.TestCase):
                 db.execute("UPDATE turns SET cards=? WHERE world=?",('[{"id":"CARD_A"}]',a))
                 db.execute("UPDATE turns SET cards=? WHERE world=?",('[{"id":"CARD_B"}]',b))
 
-    def test_android_transcript_exact_target_cleanup_v1_v2_v3(self):
-        for version in (1,2,3):
+            if version>=4:
+                db.execute("UPDATE turns SET chapter_through=rev,chapter_refs=? WHERE world=?",('["CARD_A"]',a))
+                db.execute("UPDATE turns SET chapter_through=rev,chapter_refs=? WHERE world=?",('["CARD_B"]',b))
+
+    def test_android_transcript_exact_target_cleanup_v1_v2_v3_v4(self):
+        for version in (1,2,3,4):
             with self.subTest(version=version),tempfile.TemporaryDirectory() as d:
                 original=self.root
                 try:
@@ -255,7 +261,7 @@ class DeleteTests(unittest.TestCase):
 
     def test_android_transcript_trigger_blocks_cleanup_and_retry_exact_id(self):
         target=self.android_layout()
-        a,b=self.new('A'),self.new('B');self.transcript_db(target,a,b)
+        a,b=self.new('A'),self.new('B');self.transcript_db(target,a,b,4)
         with closing(sqlite3.connect(target)) as db,db:
             # Unknown trigger would delete unrelated rows; host must refuse.
             db.execute("CREATE TRIGGER unknown_delete AFTER DELETE ON turns BEGIN DELETE FROM turns WHERE world!=OLD.world; END")
@@ -274,6 +280,36 @@ class DeleteTests(unittest.TestCase):
         with closing(sqlite3.connect(target)) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM turns WHERE world=?',(a,)).fetchone()[0],0)
             self.assertEqual(db.execute('SELECT count(*) FROM turns WHERE world=?',(b,)).fetchone()[0],1)
+
+    def test_android_v3_migrated_v4_rows_pending_wrong_schema_then_retry(self):
+        target=self.android_layout()
+        a,b=self.new('A'),self.new('B');self.transcript_db(target,a,b,3)
+        with closing(sqlite3.connect(target)) as db,db:
+            legacy=db.execute('SELECT * FROM turns ORDER BY world,rev').fetchall()
+            # Exact LogBook onUpgrade statements; no fabricated historical refs.
+            db.execute('ALTER TABLE turns ADD COLUMN chapter_through INTEGER DEFAULT 0')
+            db.execute("ALTER TABLE turns ADD COLUMN chapter_refs TEXT DEFAULT ''")
+            db.execute('PRAGMA user_version=4')
+            self.assertEqual(db.execute('SELECT * FROM turns ORDER BY world,rev').fetchall(),
+                             [x+(0,'') for x in legacy])
+            db.execute("UPDATE turns SET chapter_through=rev+1,chapter_refs=? WHERE world=?",('["VERIFIED_A"]',a))
+            db.execute("UPDATE turns SET chapter_through=rev+1,chapter_refs=? WHERE world=?",('["VERIFIED_B"]',b))
+            other=db.execute('SELECT * FROM turns WHERE world=?',(b,)).fetchall()
+            db.execute('PRAGMA user_version=5')
+        preview=self.q('world_delete_preview',id=a)
+        p=self.q('world_delete_confirm',id=a,token=preview['token'],confirmed=True)
+        self.assertEqual(p['status'],'pending_cleanup')
+        with closing(sqlite3.connect(target)) as db,db:
+            self.assertEqual(db.execute('SELECT count(*) FROM turns WHERE world=?',(a,)).fetchone()[0],2)
+            self.assertEqual(db.execute('SELECT * FROM turns WHERE world=?',(b,)).fetchall(),other)
+            db.execute('PRAGMA user_version=4')
+        mobile.WORLD_POOL.close();deletion._PREVIEWS.clear()
+        retry=self.q('world_delete_preview',id=a)
+        self.assertEqual(retry['status'],'pending_cleanup');self.assertEqual(retry['revision'],0)
+        self.assertTrue(self.q('world_delete_confirm',id=a,token=retry['token'],confirmed=True)['deleted'])
+        with closing(sqlite3.connect(target)) as db:
+            self.assertEqual(db.execute('SELECT * FROM turns WHERE world=?',(a,)).fetchall(),[])
+            self.assertEqual(db.execute('SELECT * FROM turns WHERE world=?',(b,)).fetchall(),other)
 
     def test_android_transcript_missing_and_symlink_external_never_created_or_followed(self):
         target=self.android_layout()

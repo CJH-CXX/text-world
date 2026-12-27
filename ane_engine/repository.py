@@ -1,6 +1,7 @@
 """SQLite sidecar. Never accepts prompts as SQL/FTS. All writes are transactional."""
 import json
 import hashlib
+from .style_presets import normalize_style,normalize_saved
 import re
 import sqlite3
 from pathlib import Path
@@ -38,6 +39,7 @@ class Repository:
                 if self.db.execute('SELECT 1 FROM ane_example WHERE external_key=?',(key,)).fetchone():continue
                 self._insert(dict(zip(('category',*DIM,'body','strengths','weaknesses'),row))|{'source':key,'quality':4,'rights':'项目原创'},'', 'approved','本版编写时逐条校阅（非玩家评级）','',key)
             self._install_bundled_style()
+            self._install_bundled_style_v3()
     def _install_bundled_style(self):
         # Immutable packaged release; preserve every old skill, active custom
         # choice, explicit rollback, personal feedback and user example.
@@ -71,6 +73,61 @@ class Repository:
             if e['genre'] not in {'东方仙侠','都市日常','现代言情'}:raise ValueError('not an authorized style reference category')
             self._insert(e,'','approved','原创合成示例；发布前项目编辑逐条校阅及固定结构测试，不是玩家评分','',key)
         self.db.execute('INSERT INTO ane_migration(version,description) VALUES (2,?)',('humanity-v2 七项原创规范及审核种子；不修改已有玩家偏好、人物记忆或世界账本',))
+    def _install_bundled_style_v3(self):
+        if self.db.execute('SELECT 1 FROM ane_migration WHERE version=3').fetchone():return
+        folder=BASE/'skills'/'v3';manifest=folder/'release.json'
+        if not manifest.is_file():return
+        meta=json.loads(manifest.read_text(encoding='utf8'));expected={n+'.md' for n in SKILLS}|{'positive_examples.json'}
+        if meta.get('schema')!='tw.ane.skill_release/1' or meta.get('release')!='humanity-v3' or meta.get('migration')!=3 or set(meta.get('files',{}))!=expected:raise ValueError('invalid v3 writing skill release')
+        files={n:(folder/n).read_bytes() for n in expected}
+        if any(hashlib.sha256(v).hexdigest()!=meta['files'][n] for n,v in files.items()):raise ValueError('v3 writing skill integrity failure')
+        for name in SKILLS:
+            body=checked(files[name+'.md'].decode('utf8'),3200)
+            version=self.db.execute('SELECT max(version)+1 FROM ane_skill WHERE name=?',(name,)).fetchone()[0]
+            active=self.db.execute('SELECT a.version,s.author,s.reason FROM ane_active a JOIN ane_skill s USING(name,version) WHERE a.name=?',(name,)).fetchone()
+            explicit=self.db.execute("SELECT 1 FROM ane_skill_log WHERE name=? AND action IN ('activate','rollback') LIMIT 1",(name,)).fetchone()
+            proof=js({'release':meta['release'],'sha256':meta['files'][name+'.md'],'verification':meta['check'],'active_before':active[0]})
+            self.db.execute("INSERT INTO ane_skill VALUES (?, ?, ?, 'TextWorld', 'humanity-v3 bundled editorial release', 'verified')",(name,version,body))
+            self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_install','TextWorld',?)",(name,version,proof))
+            default=(active[0]==1 or (active[1]=='TextWorld' and active[2]=='humanity-v2 bundled editorial release'))
+            if default and not explicit:
+                self.db.execute('UPDATE ane_active SET version=? WHERE name=?',(version,name))
+                self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_activate','TextWorld',?)",(name,version,proof))
+            else:self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'bundled_preserve_choice','TextWorld',?)",(name,version,js({'active_unchanged':active[0],'release':meta['release']})))
+        for item in json.loads(files['positive_examples.json']):
+            key='ANE-humanity-v3-'+checked(item['key'],60)
+            if self.db.execute('SELECT 1 FROM ane_example WHERE external_key=?',(key,)).fetchone():continue
+            e={k:item[k] for k in ('category',*DIM,'body','strengths','weaknesses')}|{'source':key,'quality':4,'rights':'项目原创'}
+            if e['genre'] not in {'东方仙侠','都市日常','现代言情'}:raise ValueError('not an authorized style reference category')
+            self._insert(e,'','approved','原创合成示例；项目编辑逐条校阅及固定结构测试，不是玩家评分','',key)
+        # Persist the normalized reader settings, preserving all other values.
+        # Corrupt/unrecognized individual rows are not silently overwritten.
+        for row in list(self.db.execute('SELECT player,settings FROM ane_profile')):
+            try:
+                old=json.loads(row['settings']);new=normalize_saved(old)
+                if not isinstance(old,dict):continue
+            except (ValueError,TypeError):continue
+            if new!=old:self.db.execute('UPDATE ane_profile SET settings=? WHERE player=?',(js(new),row['player']))
+        # Existing personal taste weights follow the mapped style label; clamp
+        # merged votes just as the original feedback system does.
+        for row in list(self.db.execute("SELECT owner,value,weight FROM ane_weight WHERE dimension='style'")):
+            new=normalize_style(row['value'],strict=False)
+            if new==row['value']:continue
+            self.db.execute("INSERT INTO ane_weight VALUES (?,'style',?,?) ON CONFLICT(owner,dimension,value) DO UPDATE SET weight=max(-4,min(4,ane_weight.weight+excluded.weight))",(row['owner'],new,row['weight']))
+            self.db.execute("DELETE FROM ane_weight WHERE owner=? AND dimension='style' AND value=?",(row['owner'],row['value']))
+        self.db.execute('INSERT INTO ane_migration(version,description) VALUES (3,?)',('humanity-v3 七项写作规范与独立阅读设置；保留世界及用户原偏好含义',))
+    def rollback_bundled_style_v3(self,*,reviewer,reason):
+        reviewer=checked(reviewer);reason=checked(reason)
+        with self.db:
+            for name,version in list(self.db.execute("SELECT name,version FROM ane_skill WHERE reason='humanity-v3 bundled editorial release' AND author='TextWorld'")):
+                active=self.db.execute('SELECT version FROM ane_active WHERE name=?',(name,)).fetchone()[0]
+                if active!=version:continue
+                row=self.db.execute("SELECT evidence FROM ane_skill_log WHERE name=? AND version=? AND action IN ('bundled_activate','bundled_preserve_choice') ORDER BY id DESC LIMIT 1",(name,version)).fetchone()
+                evidence=json.loads(row[0]) if row else {};fallback=evidence.get('active_before',evidence.get('active_unchanged',1))
+                if not self.db.execute("SELECT 1 FROM ane_skill WHERE name=? AND version=? AND status='verified'",(name,fallback)).fetchone():fallback=1
+                self.db.execute('UPDATE ane_active SET version=? WHERE name=?',(fallback,name))
+                self.db.execute("INSERT INTO ane_skill_log(name,version,action,actor,evidence) VALUES (?,?,'rollback',?,?)",(name,fallback,reviewer,js({'disabled_release':'humanity-v3','reason':reason,'previous_version':version})))
+            self.db.execute("UPDATE ane_example SET state='rejected',reviewer=?,revision=revision+1 WHERE owner='' AND external_key LIKE 'ANE-humanity-v3-%' AND state='approved'",(reviewer+' | '+reason,))
     def rollback_bundled_style(self,*,reviewer,reason):
         """Disable this packaged release only, retaining user-approved records and all versions."""
         reviewer=checked(reviewer);reason=checked(reason)
@@ -124,9 +181,9 @@ class Repository:
         candidates=[]
         for r in self.db.execute("SELECT * FROM ane_example WHERE state='approved' AND (owner='' OR (owner=? AND (scope='' OR scope=?)))",(player,scope)):
             if r['genre'] in excluded:continue
-            rank=([(r[d]==scene.get(d),d) for d in (*DIM,'category')])
+            rank=([(normalize_style(r[d],strict=False)==normalize_style(scene.get(d),strict=False) if d=='style' else r[d]==scene.get(d),d) for d in (*DIM,'category')])
             score=sum((4 if d in ('scene','category') else 2) for match,d in rank if match)+min(6,fts.get(r['id'],0))+r['quality']*.1
-            score+=sum(weights.get((d,r[d]),0)*.5 for d in ('style','category'))
+            score+=sum(weights.get((d,normalize_style(r[d],strict=False) if d=='style' else r[d]),0)*.5 for d in ('style','category'))
             candidates.append((-score,r['id'],r))
         out=[]
         for _,_,r in sorted(candidates):

@@ -73,7 +73,7 @@ class FlexibleTest(unittest.TestCase):
  def test_multiple_envelopes_and_format_faults(self):
   p,flags=normalize_response({'choices':[{'message':{'content':'```markdown\n[E1.1] 我在外门院落。\n```'},'finish_reason':'stop'}]});self.assertEqual(p[0]['refs'],['E1.1'])
   p,flags=normalize_response({'paragraphs':[None,{'refs':'E2.1, E2.2','content':'有效段落。'}]});self.assertEqual(flags['invalid_rows'],1);self.assertEqual(p[0]['refs'],['E2.1','E2.2'])
-  self.assertEqual(EpisodeConfig().target(False,opening=True),[1000,2000])
+  self.assertEqual(EpisodeConfig().target(False,opening=True),[800,1500])
 
  def test_author_world_preferences_are_scoped_not_evidence(self):
   notes={'direction':['描写不要草率，使用慢热自然的表达。'],'setting':['未来隐藏提案 AUTHOR_PRIVATE_MARKER_ONLY']}

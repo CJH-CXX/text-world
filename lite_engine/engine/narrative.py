@@ -2,8 +2,12 @@
 from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
+from presentation_units import currency_for_metadata
 IMPORTANT={'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
-RESOURCE_LABELS={'food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
+RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
+# Static labels for the versioned shop, copied from the confirmed catalogue.
+# No runtime dependency on genesis_system and no change to legacy labels.
+RESOURCE_LABELS.update({'tw1_array_basics': '基础阵纹知识', 'tw1_array_book': '《山门阵纹初解》', 'tw1_array_marker': '阵纹标桩', 'tw1_baicao': '《百草识灵篇》', 'tw1_baicao_adv': '《百草辨性录》', 'tw1_bigu': '辟谷丹', 'tw1_craft_basics': '基础工务知识', 'tw1_futuremeal': '浓缩能量餐', 'tw1_futurewater': '净化补水包', 'tw1_herbal': '干制灵草', 'tw1_herbal_bundle': '干制药草束', 'tw1_histbook': '《工务常识》', 'tw1_histmeal': '行路干粮', 'tw1_histsalves': '随行药包', 'tw1_histwood': '成束木料', 'tw1_prepared_goods': '手工加工品', 'tw1_qinglu': '清露丹', 'tw1_repair_kit': '维修工具', 'tw1_servicebook': '实用服务技能手册', 'tw1_stone': '青纹石', 'tw1_techbook': '基础设备维护手册', 'tw1_techparts': '标准维修组件', 'tw1_timber': '青松木料', 'tw1_travelkit': '应急物资包', 'tw1_travelmeal': '耐储口粮', 'tw1_travelwater': '密封水囊', 'tw1_urbanmaterial': '手工材料包', 'tw1_urbanmeal': '便携营养餐', 'tw1_urbanwater': '运动饮料', 'tw1_wood_tool': '木制用具', 'tw1_yangxi': '养息散'})
 def canon(x):return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
 def digest(rows):return hashlib.sha256(canon(rows).encode()).hexdigest()
 def _short(v):return str(v)[:120]
@@ -19,7 +23,7 @@ def _fact(out,seq,index,t,kind,actor,text,weight,quote=None):
     if quote is not None:f['quote']=quote
     out.append(f)
 def _action_sentence(root,x,who,status,viewer=None):
-    k=x.get('kind','unknown')
+    k=x.get('kind','unknown');unit=currency_for_metadata(root)
     def o(f):
         v=x.get(f,'未知');return _short(RESOURCE_LABELS.get(v,v) if isinstance(v,str) else v)
     def person(f):return _name(root,x.get(f,'未知'),viewer)
@@ -32,7 +36,7 @@ def _action_sentence(root,x,who,status,viewer=None):
     if k=='civ_teach':return f'{who}向{person("target")}传授了{o("topic")}。',None,7
     if k=='civ_experiment':return f'{who}用掉实验所需的材料，尝试验证{o("topic")}。',None,8
     if k=='civ_buy':return f'{who}从{person("seller")}手中买下{o("amount")}单位{o("resource")}。',None,6
-    if k=='civ_offer':return f'{who}提出报价：{o("amount")}单位{o("resource")}，单价{o("price")}。',None,3
+    if k=='civ_offer':return f'{who}提出报价：{o("amount")}单位{o("resource")}，单价{o("price")}{unit}。',None,3
     if k=='civ_produce':return f'{who}按{o("recipe")}的配方完成了生产。',None,4
     if k=='civ_harvest':return f'{who}收集了{o("amount")}单位{o("resource")}。',None,2
     if k=='civ_consume':return f'{who}用掉了{o("amount")}单位{o("resource")}。',None,1
@@ -44,9 +48,9 @@ def _action_sentence(root,x,who,status,viewer=None):
     if k=='civ_rule_vote':return f'{who}对{o("group")}的规则提案投了'+('赞成' if x.get('accept') else '反对')+'票。',None,8
     if k=='civ_vote_close':return f'{who}同意解散{o("group")}。',None,7
     if k=='civ_dissolve':return f'{who}执行了{o("group")}的解散决议。',None,8
-    if k=='civ_loan_offer':return f'{who}向{person("target")}提出借贷条件：本金{o("amount")}，应偿还{o("repayment")}。',None,5
+    if k=='civ_loan_offer':return f'{who}向{person("target")}提出借贷条件：本金{o("amount")}{unit}，应偿还{o("repayment")}{unit}。',None,5
     if k=='civ_borrow':return f'{who}从{person("lender")}处接受了已确认的贷款。',None,6
-    if k=='civ_repay':return f'{who}向{person("lender")}偿还了{o("amount")}。',None,5
+    if k=='civ_repay':return f'{who}向{person("lender")}偿还了{o("amount")}{unit}。',None,5
     if k=='civ_deposit':return f'{who}向{o("group")}的共同库房存入{o("amount")}单位{o("resource")}。',None,4
     if k=='civ_withdraw':return f'{who}从{o("group")}的共同库房取出{o("amount")}单位{o("resource")}。',None,4
     if k=='eat':return f'{who}进食了。',None,1
@@ -55,6 +59,35 @@ def _action_sentence(root,x,who,status,viewer=None):
     if k=='goal':return f'{who}完成了自身已记录的目标{o("goal")}。',None,5
     if k=='wait':return None,None,0
     return f'{who}完成了一项已结算行为：{k}。',None,IMPORTANT.get(k,2)
+_NEEDS_LABEL={'hunger':'饥饿需求','thirst':'口渴需求','safety':'生存压力'}
+def _system_use_fact(root,row,seq,viewer):
+    """Only the bound actor can read a private, committed item-use receipt.
+    Values come from its actual committed effect/state, not prose or a
+    proposed SKU. An uninvolved reader receives no receipt at all.
+    """
+    r=row.get('textworld_receipt');meta=root.get('textworld_genesis') or {}
+    cfg=meta.get('textworld',{});sys=cfg.get('system',{})
+    if not isinstance(r,dict) or r.get('schema')!='tw.receipt/1' or r.get('revision')!=seq:return None
+    actor=r.get('actor')
+    if viewer is None or viewer!=actor or sys.get('enabled') is not True or actor!=sys.get('owner'):return None
+    cmd=r.get('command') or {};effect=r.get('effect') or {};delta=r.get('player_delta');c=row.get('civilization') or {}
+    item=cmd.get('item')
+    if cmd.get('operation')!='use' or cmd.get('quantity')!=1 or item not in RESOURCE_LABELS or delta!={item:-1}:return None
+    label=RESOURCE_LABELS[item];who=_name(root,actor,viewer)
+    if effect.get('kind')=='knowledge':
+        topic=effect.get('topic');level=effect.get('understanding')
+        k=c.get('knowledge',{}).get(actor,{}).get(topic,{})
+        if type(level)is not int or not 0<=level<=1000 or k.get('understanding')!=level:return None
+        if not any(x.get('kind')=='system_manual' and x.get('actor')==actor and x.get('item')==item and x.get('time')==row['time'] for x in k.get('sources',[]) if isinstance(x,dict)):return None
+        return f'{who}研读了{label}（实际消耗一份）；已结算的{RESOURCE_LABELS.get(topic,"相关知识")}理解度为{level}（满度1000）。'
+    if effect.get('kind')=='need':
+        need=effect.get('need');before=effect.get('before');after=effect.get('after')
+        if need not in _NEEDS_LABEL or type(before) not in (int,float) or type(after) not in (int,float):return None
+        if not 0<=after<=before<=1 or c.get('people',{}).get(actor,{}).get('drives',{}).get(need)!=after:return None
+        verb='服用' if label.endswith(('丹','散')) else '使用'
+        return f'{who}{verb}了{label}（实际消耗一份）；{_NEEDS_LABEL[need]}由{round(before*100)}%变为{round(after*100)}%。'
+    return None
+
 def collect(kernel,mode='god',actor=None,after=0,through=None):
     rows=kernel.records()
     if not rows or rows[0].get('kind')!='root':raise ValueError('world unavailable')
@@ -109,6 +142,10 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='civ_upgrade' and seq>after:
+            sentence=_system_use_fact(root,row,seq,viewer)
+            if sentence is not None:
+                i+=1;_fact(out,seq,i,t,'system_use',viewer,sentence,8)
         elif kind=='civ_shock' and seq>after and viewer is None:
             i+=1;_fact(out,seq,i,t,'resource_shock',None,f'{_place(root,row.get("place"))}的{RESOURCE_LABELS.get(row.get("resource"),row.get("resource"))}库存明确减少了{row.get("amount")}单位。',8)
         if 'civilization' in row:

@@ -50,7 +50,7 @@ class LongFormTests(unittest.TestCase):
    self.assertTrue(any(f['phase']=='past' for f in p['facts']));self.assertFalse(any('B_PRIVATE_ONLY_FOR_TEST' in str(f) for f in p['facts']));raise RuntimeError('stop after inspecting request')
   self.assertEqual(self.run_ep(check,after=previous,force=True)['provider_calls'],1)
  def test_latest_immersion_targets(self):
-  c=EpisodeConfig();self.assertEqual(c.target(False),[600,1000]);self.assertEqual(c.target(True),[1000,2000]);self.assertEqual(c.max_calls,1);self.assertEqual(EpisodeConfig(length='超长').target(True),[1500,2400]);self.assertEqual(EpisodeConfig(length='短').target(True),[160,320])
+  c=EpisodeConfig();self.assertEqual(c.target(False),[400,800]);self.assertEqual(c.target(True),[800,1500]);self.assertEqual(c.max_calls,1);self.assertEqual(EpisodeConfig(length='超长').target(True),[1500,2400]);self.assertEqual(EpisodeConfig(length='短').target(True),[160,320])
  def test_opening_is_real_visible_projection_and_no_step(self):
   k=LiteWorld(Path(self.tmp.name)/'open.db',offline=True);self.addCleanup(k.close);k.initialize(genesis.build('修仙开篇',genre='cultivation'),True)
   k.kernel.schedule(5,'b','PENDING_NPC_HIDDEN');k.kernel.schedule(5,'a','FUTURE_SELF_NOT_DELIVERED')

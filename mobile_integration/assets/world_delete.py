@@ -306,12 +306,13 @@ def _cleanup_android_transcript(root,key):
             v1={'world','rev','player','prose','clock','outcome'}
             v2=v1|{'editorial'}
             v3=v2|{'cards'}
-            # Exact three known LogBook schemas, including the V027 cards
-            # stored on the same world/revision row. No broad new table.
+            v4=v3|{'chapter_through','chapter_refs'}
+            # Only the four known LogBook schemas. V028 adds chapter bounds
+            # and selected card refs on the same existing world/revision row.
             version=db.execute('PRAGMA user_version').fetchone()[0]
-            allowed={0:(v1,v2,v3),1:(v1,),2:(v2,),3:(v3,)}
+            allowed={0:(v1,v2,v3),1:(v1,),2:(v2,),3:(v3,),4:(v4,)}
             need(version in allowed and set(columns) in allowed[version]
-                 and all(r['type'].upper()==('INTEGER' if k in ('rev','clock') else 'TEXT')
+                 and all(r['type'].upper()==('INTEGER' if k in ('rev','clock','chapter_through') else 'TEXT')
                          for k,r in columns.items())
                  and columns['world']['notnull']==1 and columns['rev']['notnull']==1
                  and columns['world']['pk']==1 and columns['rev']['pk']==2

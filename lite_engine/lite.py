@@ -415,7 +415,7 @@ class LiteWorld:
         return p['actor'],reply,kind+'-fallback-rule' if stats['fallback_actions'] else kind,stats
     def _record_issues(self,stats):
         for k,v in stats.items(): self.decision_issues[k]+=v
-    def decide_batch(self,packets,player=None,action=None):
+    def decide_batch(self,packets,player=None,action=None,routine=False):
         self.routes={};self.calls=[]
         self.decision_issues=dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)
         others=[p for p in packets if p['actor']!=player or action is None]
@@ -424,9 +424,13 @@ class LiteWorld:
             p=next(p for p in packets if p['actor']==player)
             results[player]=validate(p,{'action':action,'beliefs':[]})
             self.routes[player]='player'
-        if self.offline:
+        # Only a bounded continuation may request a routine batch. Preserve
+        # actual configured model routing for every batch containing an active
+        # relevant resident. No remote actor's private data reaches the player.
+        quiet=routine and not self.offline and not any(self.important_for_continuation(p,player) for p in others)
+        if self.offline or quiet:
             for p in others:
-                results[p['actor']]=RuleAgent()(p);self.routes[p['actor']]='offline-rule'
+                results[p['actor']]=RuleAgent()(p);self.routes[p['actor']]='offline-rule' if self.offline else 'routine-rule'
         elif others:
             if self.client is None:raise ValueError('no API key; explicitly choose offline for rules only')
             if self.mode=='ultra':
@@ -444,7 +448,7 @@ class LiteWorld:
                     stimulated=bool(p.get('memory_delta',{}).get('episodes'))
                     urgent=max((p.get('civilization') or {}).get('drives',{}).values(),default=0)>=.8
                     periodic=(len(history)%8==0)
-                    return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic)
+                    return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic or (routine and self.important_for_continuation(p,player)))
                 def choose(p):
                     if route(p):
                         return self._model_decision(p,self._invoke(p['actor'],private_instruction(p),_model_packet(p),1024),'private-model')
@@ -453,12 +457,19 @@ class LiteWorld:
                     for aid,reply,kind,stats in pool.map(choose,others):
                         results[aid]=reply;self.routes[aid]=kind;self._record_issues(stats)
         return [results[p['actor']] for p in packets]
-    def step(self,player=None,action=None,expected_revision=None):
+    @staticmethod
+    def important_for_continuation(p,player):
+        c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
+        if c.get('sleeping') or w.get('busy'):return False
+        return bool(player in w.get('nearby',[]) or p.get('memory_delta',{}).get('episodes') or
+                    any(not g.get('done') for g in c.get('goals',[])) or
+                    max(v.get('drives',{}).values(),default=0)>=.8)
+    def step(self,player=None,action=None,expected_revision=None,*,routine=False):
         if (player is None)!=(action is None):raise ValueError('interactive turn must supply player and action together')
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         try:
-            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action))
+            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
         except Exception:
             # No fallback is silently substituted after an API error.
             raise

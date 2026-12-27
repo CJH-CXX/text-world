@@ -76,7 +76,7 @@ class EndToEnd(unittest.TestCase):
    self.assertIn(opening['episode']['literary_status'],('verified','reviewed','editorial','partial'),opening['episode'])
    s,rows=self.state(wid);self.assertFalse(any(r.get('kind')=='batch' for r in rows))
    before=len(self.calls);self.assertEqual(self.q('read',id=wid)['text'],opening['text']);self.assertEqual(len(self.calls),before)
-   self.assertGreaterEqual(opening['suggested_count'],3);self.assertLessEqual(opening['suggested_count'],5)
+   self.assertGreaterEqual(opening['suggested_count'],4);self.assertLessEqual(opening['suggested_count'],8)
    item=next(a for a in opening['actions'][:opening['suggested_count']] if a['action']['kind']=='say')
    first=self.q('act',**self.live(id=wid,revision=initial,scene_choice_id=item['id']))
    self.assertEqual(first['revision'],initial+1);self.assertIn('已结算',first['outcome']);self.assertTrue(first['text'])
