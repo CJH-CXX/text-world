@@ -6,6 +6,7 @@ import uuid
 from collections import Counter
 from dataclasses import asdict,dataclass,replace
 from .repository import Repository,DIM,LABELS,checked,js
+from .style_policy import theme,select_skills
 
 class ProviderError(RuntimeError):pass
 class InsufficientMaterial(ValueError):pass
@@ -40,7 +41,14 @@ class Quality:
         if scene not in ('学术讨论','报告','课堂') and sum(alltext.count(x) for x in ('综上所述','这充分体现','从这个角度来看','由此可见'))>=2:flag('报告腔','同一非报告场景出现多次结论句。')
         if sum(alltext.count(x) for x in ('眼神中闪过','复杂的情绪','不易察觉的'))>=2:flag('套用神态','重复概括情绪；可保留已记录的动作或原话替代笼统描述。')
         if any(len(p)>450 for p in texts) and s.detail in ('极简','简洁'):flag('篇幅偏长','与玩家选择的简短阅读不符。')
-        if scene in ('初见','初次交谈','收徒') and any(x in alltext for x in ('死心塌地','毫无保留地信任','无条件服从','一见倾心')):flag('关系跳跃','初识场景出现绝对关系判断，需要长期经历依据。')
+        if scene in ('初见','初次交谈','收徒') and any(x in alltext for x in ('死心塌地','毫无保留地信任','无条件服从','一见倾心','从此再无戒备','终于彻底原谅')):flag('关系跳跃','初识场景出现绝对关系判断，需要长期经历依据。')
+        # Context-sensitive advice only: these markers are not bans, and any
+        # actual recorded direct speech stays untouched.
+        if scene not in ('学术讨论','报告','课堂','议事') and len(plain)>=3:
+            conclusion=('这意味着','这说明','这也证明','这一行为','这充分体现','由此可见','这一刻才明白')
+            if sum(sum(p.count(t) for t in conclusion) for p in plain)>=3:flag('解释过密','多次评价已经写出的行为；先保留实际经过，让余意留在正文里。')
+        if len(plain)>=4 and sum(any(w in p for w in ('眼神中','看了他一眼','看了她一眼','低下头','沉默片刻','没有说话')) for p in plain)>=4:flag('动作贴纸','多段依赖相似神态衔接，请确认动作是否真实且能改变读者理解。')
+        if len(texts)>=5 and scene not in ('辩论','审讯','庭审') and sum(not p.strip(' 。？！\n') for p in plain)>=len(texts)-1:flag('叙述偏薄','多段纯对白，若有已记录场景与行为可与原话自然交织。')
         return flags
 
 def _narrative():
@@ -196,6 +204,7 @@ class Studio(Repository):
         if not isinstance(meta,dict) or not set(meta)<=set(('genre','scene','emotion','relation')):raise ValueError('invalid scene tags')
         meta={k:checked(v,60) for k,v in meta.items()}
         defaults={'genre':'自定义','scene':'日常','emotion':'平静','relation':'相识','style':st.style,'perspective':st.perspective}|meta
+        style_theme=theme(rows[0],defaults);defaults['genre']=style_theme['genre']
         sections=[];calls=0;allchecks=[];source=None;active=[]
         for lens in views:
             bundle=kernel.collect('actor' if lens else 'god',lens,after,bound) if hasattr(kernel,'collect') else n.collect(kernel,'actor' if lens else 'god',lens,after,bound)
@@ -204,13 +213,8 @@ class Studio(Repository):
             if not picks:continue
             tag=defaults|{'category':_category(picks)}
             ek=_scope_key(world,scope,source)
-            exs=self.examples(player,tag,ek,budget=budget)
-            names=['perspective_control','world_causality','narrative_style']
-            if any(f['kind']=='say' for f in picks):names+=['natural_dialogue']
-            if any(f['kind'] in ('goal','move','civ_work','civ_experiment') for f in picks):names+=['character_behavior']
-            if st.psychology!='关闭' and tag['scene'] in ('交谈','初见','初次交谈','冲突','收徒'):names+=['emotion_evolution']
-            if signals.get('mechanical',0)>0:names+=['anti_mechanical']
-            if signals.get('unmotivated',0)>0:names+=['character_behavior']
+            exs=self.examples(player,tag,ek,budget=budget,exclude_genres=('科幻',))
+            names=select_skills(picks,tag,st,signals,task='factual',theme_mode=style_theme['mode'])
             skills=self.active_skills(names);active.extend((s['name'],s['version']) for s in skills)
             # Only the permitted lens's observable records; each lens gets a SEPARATE provider call.
             actor_name=str(rows[0].get('actors',{}).get(lens,{}).get('name') or lens or '')

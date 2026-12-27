@@ -23,6 +23,10 @@ java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.Updat
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.UpdateDownloadProgressTest
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath built/class -d "$DECODER" tests/ThemePaletteTest.java
 java -cp "$DECODER:built/class" com.lumen.textworld.ThemePaletteTest
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/WorldDetailCardTest.java tests/CardHistoryTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.WorldDetailCardTest tests/actual_m9_cards.json
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.CardHistoryTest tests/actual_m9_cards.json
+
 
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
@@ -36,13 +40,24 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-"$ADB" install -r dist/TextWorld_M9_0.2.6.apk
+"$ADB" install -r dist/TextWorld_M9_0.2.7.apk
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0
 if ! bash tests/keystore/ci_device.sh;then echo 'Android instrumentation group FAILED';QA_RESULT=1;fi
 "$ADB" shell am force-stop com.lumen.textworld.next
 "$ADB" shell input keyevent 82; "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity | tee evidence/ci-start.txt
-if ! python -B tests/v026_device_flow.py;then echo 'Android UI group FAILED';QA_RESULT=1;fi
-# SAF external file picker is a separate device acceptance, not part of this offline smoke.
+if ! python -B tests/v027_device_flow.py;then echo 'Android UI group FAILED';QA_RESULT=1;fi
+# Separate destructive acceptance restricted to a fresh disposable emulator;
+# never applies on a connected phone or any existing world data. The first
+# suite's synthetic data and snapshots are independent of this test.
+if [[ "${TW_QA_ONLY:-0}" == 1 && "$ANDROID_SERIAL" == emulator-* && "$("$ADB" shell getprop ro.kernel.qemu|tr -d '\r')" == 1 ]];then
+ "$ADB" shell am force-stop com.lumen.textworld.next
+ "$ADB" shell pm clear com.lumen.textworld.next | grep -q Success
+ "$ADB" shell am start -W -n com.lumen.textworld.next/com.lumen.textworld.MainActivity
+ if ! python -B tests/v027_shelf_device_flow.py;then echo 'Synthetic permanent-delete device group FAILED';QA_RESULT=1;fi
+else
+ echo 'Refuse destructive test outside disposable QA emulator';QA_RESULT=1
+fi
+# SAF external picker is independent, not part of this offline core acceptance.
 exit "$QA_RESULT"

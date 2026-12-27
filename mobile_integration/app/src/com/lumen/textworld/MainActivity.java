@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     ThemeFlow themeFlow;
     StoryFlow story;
     WorldPanels panels;
+    final ShelfFlow shelfFlow=new ShelfFlow(this);
     Dialog drawer;
     String restore;
 
@@ -137,6 +138,7 @@ public final class MainActivity extends Activity {
     void open(String id) {
         runJob("正在载入存档…",()->{
             JSONObject result=PythonBridge.invoke(getApplicationContext(),obj("op","read","id",id));
+            if(!id.equals(result.optString("id")))throw new java.io.IOException("响应世界与请求不一致");
             story.load(result);
             return result;
         },r->{
@@ -516,92 +518,16 @@ public final class MainActivity extends Activity {
             }catch(Exception ex){runOnUiThread(()->loading.setText("无法读取，点书架重试。"));}
         });
     }
-    void book(LinearLayout parent,JSONObject entry,Dialog sheet) {
-        String id=entry.optString("id");
-        LinearLayout book=col();pad(book,12,12);
-        boolean active=current.equals(id);
-        book.setBackground(ripple(active?TINT:sheet==null?CARD:Color.TRANSPARENT,13));
-        book.addView(label(entry.optString("title"),16,active?ACCENT:TEXT));
-        margin(book,text(entry.optString("genre")+"  ·  "+("ultra".equals(entry.optString("mode"))?"标准":"真实"),13,MUTED),5,0);
-        click(book,()->{if(sheet!=null)sheet.dismiss();if(active&&view!=null)screen("reader");else open(id);});
-        if(sheet==null){
-            Button manage=btn("管理世界",()->manageWorld(entry));manage.setContentDescription("管理"+entry.optString("title"));
-            margin(book,manage,9,0);
-        }
-        margin(parent,book,1,6);
-    }
-    void manageWorld(JSONObject entry){
-        if(busy)return;
-        final String id=entry.optString("id"),name=entry.optString("title");
-        new AlertDialog.Builder(this).setTitle(name+" · 世界管理")
-          .setItems(new String[]{"重命名","移入回收站"},(d,choice)->{
-            if(choice==0){
-                EditText editor=new EditText(this);editor.setSingleLine(true);editor.setText(name);
-                editor.setSelectAllOnFocus(true);editor.setSaveEnabled(false);
-                editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
-                LinearLayout box=col();pad(box,18,12);box.addView(editor,-1,-2);
-                AlertDialog rename=new AlertDialog.Builder(this).setTitle("重命名世界").setMessage("仅改书架书名，原世界历史不受影响。").setView(box).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
-                rename.setOnShowListener(event->rename.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                  String title=editor.getText().toString().trim();
-                  if(title.isEmpty()||title.codePointCount(0,title.length())>80){editor.setError("请输入1–80字");return;}
-                  rename.dismiss();req(obj("op","world_rename","id",id,"title",title),r->{
-                    if(current.equals(id)&&view!=null)view.put("title",r.optString("title_override"));
-                    screen("saves");toast("世界已重命名");
-                  });
-                }));
-                rename.show();
-            }else{
-                new AlertDialog.Builder(this).setTitle("移入回收站？").setMessage("「"+name+"」会从书架隐藏，当前世界若正在打开会退出。进度、对话、账单及存档原文件全部保留，可从回收站恢复。")
-                  .setNegativeButton("取消",null).setPositiveButton("移入回收站",(dialog,w)->req(obj("op","world_archive","id",id,"confirmed",true),r->{
-                    if(current.equals(id)){current="";view=null;story.switchTo("");getPreferences(0).edit().remove("last_world").apply();}
-                    screen("saves");toast("已移入回收站，可恢复");
-                  })).show();
-            }
-          }).setNegativeButton("关闭",null).show();
-    }
-    void recycle(JSONArray archived){
-        if(archived==null||archived.length()==0)return;
-        section("回收站 · "+archived.length()+" 个世界");
-        caption("已隐藏的世界仍保存在本机，恢复后可以继续游戏。");
-        for(int i=0;i<archived.length();i++){
-            JSONObject entry=archived.optJSONObject(i);if(entry==null)continue;
-            LinearLayout row=row();pad(row,12,6);row.setBackground(bg(CARD,12));flex(row,label(entry.optString("title"),15,TEXT));
-            Button restore=btn("恢复",()->req(obj("op","world_restore","id",entry.optString("id")),r->{screen("saves");toast("已恢复到书架");}));
-            restore.setContentDescription("恢复"+entry.optString("title"));row.addView(restore);margin(body,row,4,4);
-        }
-    }
-    void shelf(){
-        req(obj("op","shelf"),r->{
-            JSONArray worlds=r.getJSONArray("worlds");
-            if(worlds.length()==0)caption("书架还是空的。确认开篇后，世界会自动保存在这里。");
-            for(int i=0;i<worlds.length();i++)book(body,worlds.getJSONObject(i),null);
-            margin(body,primary("新建世界",()->screen("create")),8,8);
-            add("从文件导入世界",this::startImport);
-            recycle(r.optJSONArray("archived_worlds"));
-            runJob("读取旧档…",()->obj("old",legacy.list()),oldResult->{
-                JSONArray old=oldResult.getJSONArray("old");
-                if(old.length()>0)section("旧存档 · 只读");
-                for(int i=0;i<old.length();i++){
-                    JSONObject oldw=old.getJSONObject(i);
-                    add(oldw.optString("title"),()->runJob("正在读取…",()->{
-                        JSONArray es=legacy.events(oldw.optString("id"));
-                        StringBuilder t=new StringBuilder(oldw.optString("opening"));
-                        for(int k=0;k<es.length();k++){
-                            JSONObject e=es.optJSONObject(k);
-                            t.append("\n\n").append(e.optString("narrative",e.optString("text")));
-                        }
-                        return obj("text",t.toString());
-                    },result->new AlertDialog.Builder(this).setTitle(oldw.optString("title"))
-                        .setMessage(result.optString("text")).setPositiveButton("返回",null).show(),null));
-                }
-            },null);
-        });
-    }
+    void book(LinearLayout parent,JSONObject entry,Dialog sheet){shelfFlow.book(parent,entry,sheet);}
+    void manageWorld(JSONObject entry){shelfFlow.menu(entry);}
+    void recycle(JSONArray archived){shelfFlow.recycle(archived);}
+    void shelf(){shelfFlow.render();}
  void startImport(){
   new AlertDialog.Builder(this).setTitle("从备份新建存档？").setMessage("请选择你自己导出的文字世界 JSON。原有世界不会被覆盖，导入不调用 AI。")
    .setNegativeButton("取消",null).setPositiveButton("选择文件",(d,v)->{try{startActivityForResult(GameBackup.source(),GameBackup.OPEN);}catch(Exception e){toast("此设备没有可用的系统文件选择器。");}}).show();
  }
- void startExport(){final String id=current;if(id==null||!id.matches("[0-9a-f]{32}"))return;
+ void startExport(){startExportFor(current);}
+ void startExportFor(final String id){if(id==null||!id.matches("[0-9a-f]{32}")||busy||story.chatPending())return;
   new AlertDialog.Builder(this).setTitle("导出完整世界备份？").setMessage("文件含所有人物的私密信息与隐藏剧情，请保存在你信任的位置，不要随意分享。不包含密钥、账单、偏好或助手聊天。")
    .setNegativeButton("取消",null).setPositiveButton("选择位置",(d,v)->{try{pendingBackupWorld=id;startActivityForResult(GameBackup.destination(id),GameBackup.SAVE);}catch(Exception e){pendingBackupWorld="";toast("此设备没有可用的系统文件选择器。");}}).show();
  }

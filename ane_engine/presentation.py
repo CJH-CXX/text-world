@@ -19,14 +19,14 @@ FENCED=re.compile(r'^\s*```(?:json|markdown|md|text)?\s*\n?(.*?)\n?\s*```\s*$' ,
 RISKY=('淅沥','雨滴','雨声','雨幕','下起雨','下起雪','雪花','阳光','夕阳','月光','风吹','微笑','笑了','皱眉','皱起眉','红了脸','脸颊发红','点点头','摇了摇头','叹了口气','握住','拍了拍','转身离开','递给','掏出','抽出','心跳加快','扑进','拥抱','泪水','眼泪','嘴角')
 TRANSITIONS=[
  (r'(?:正式(?:拜入|加入)|拜.{0,6}为师|(?:已|正式|从此)成为.{0,12}弟子|正式收徒)',{'civ_join','org_join','org_create','organization'}),
- (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'goal','innovation_result','progression'}),
+ (r'(?:成功突破|晋升至|晋升为|突破到|修为(?:暴涨|大进))',{'progression'}),
  (r'(?:领取了|获得了|换得了|奖励到账|兑换成功|拿到了|入账了)(?:[^。！？；，\n]{0,20})(?:灵石|贡献点|功法|法宝|经验|丹药|奖励|货币)',{'civ_harvest','civ_buy','civ_produce','civ_work','give','goal','system_claim','system_purchase','resource_transfer'}),
- (r'(?:结为道侣|正式成婚|正式订婚|正式确立恋爱关系|突然爱上|无条件服从|全都归顺)',{'relationship_change','organization','goal'}),
+ (r'(?:结为道侣|正式成婚|正式订婚|正式确立恋爱关系|突然爱上|忽然爱上|立刻爱上|从此再无戒备|无条件服从|全都归顺)',{'relationship_change','organization','goal'}),
 ]
 NPC_PRIVATE=re.compile(r'(?:他|她|对方|那人)(?:[^。！？；，\n]{0,7})(?:心想|暗自想到|心中决定|心里想着|内心其实|默默决定)')
 NEGATION=re.compile(r'(?:没有|没能|尚未|还未|未曾|并未|不是|不代表|不意味着|不能|不曾|不等于|不打算|还没|拒绝|未确认|不必|不要|不可能|未必|并非|并不是|无需|无须|未|不)[^。！？；，\n]{0,8}$')
 def _unsupported_transition(text,cited_facts,cited):
-    kinds={f.get('kind') for f in cited_facts if f.get('phase')=='current' and not any(x in str(f.get('text','')) for x in ('没有成功','尝试了但','未结算'))}
+    kinds={f.get('kind') for f in cited_facts if f.get('phase')=='current' and not any(x in str(f.get('text','')) for x in ('没有成功','尝试了但','未结算','没有达到','未达到','未通过','没有通过','测试失败','验证失败','未完成'))}
     for pattern,allowed in TRANSITIONS:
         for m in re.finditer(pattern,text):
             if NEGATION.search(text[max(0,m.start()-18):m.start()]):continue

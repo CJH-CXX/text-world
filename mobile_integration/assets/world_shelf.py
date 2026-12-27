@@ -5,6 +5,8 @@ import re,sqlite3,time
 ID=re.compile(r'[0-9a-f]{32}')
 def path(root,world):
  if not isinstance(world,str) or not ID.fullmatch(world):raise ValueError('存档编号无效')
+ from world_delete import guard_world
+ guard_world(root,world)
  p=Path(root)/(world+'.sqlite')
  if not p.is_file():raise ValueError('找不到这个世界存档')
  return p

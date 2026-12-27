@@ -44,6 +44,7 @@ final class WorldPanels {
         JSONObject panel = a.view.getJSONObject("panel");
         JSONArray groups = panel.getJSONArray("panels");
         if (!system) {
+            CardGallery.add(a,a.body,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),false,null,"人物、技能、物品及世界详情");
             LinearLayout links = a.row();
             a.flex(links, a.btn("已知事件", () -> a.screen("history")));
             links.addView(a.space(10));

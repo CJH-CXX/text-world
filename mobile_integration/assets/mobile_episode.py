@@ -68,7 +68,7 @@ def load(s,world,k,seq):
  result=json.loads(row[1])
  return result if isinstance(result,dict) else {}
 def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial') and bool(r.get('text'))
-def episode(s,w,world,owner,seq,client,*,force=False,events=None):
+def episode(s,w,world,owner,seq,client,*,force=False,events=None,card_catalogue=None):
  """One bounded presentation attempt after settlement, or explicit rewrite.
  No attempt is ever initiated by a plain read. A failure keeps a successful
  earlier episode; a crash/kill may be charged, so no automatic retry.
@@ -86,15 +86,15 @@ def episode(s,w,world,owner,seq,client,*,force=False,events=None):
  try:
   is_opening=seq==initial_revision(w.kernel)
   from world_editor import author_context
-  result=render_episode(s,w.kernel,world,owner,'a',after=0 if is_opening else seq-1,through=seq,provider=client,config=cfg,force=force,opening=is_opening,author_context=author_context(__import__('pathlib').Path(s.db.execute('PRAGMA database_list').fetchone()[2]).parent,world),**({'on_stream':events.ane,'cancel':events.cancelled} if events is not None and events.live else {}))
+  result=render_episode(s,w.kernel,world,owner,'a',after=0 if is_opening else seq-1,through=seq,provider=client,config=cfg,force=force,opening=is_opening,card_catalogue=card_catalogue,author_context=author_context(__import__('pathlib').Path(s.db.execute('PRAGMA database_list').fetchone()[2]).parent,world),**({'on_stream':events.ane,'cancel':events.cancelled} if events is not None and events.live else {}))
  except Exception:
   result={'literary_status':'fallback','literary_reason':'local_presentation_failure','text':'','provider_calls':0}
  # Cache only user-visible presentation fields. Never raw provider packets,
  # private NPC context, key, review prompts, or sources beyond player scope.
- result={k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls','output_format','partial_reason','rejected_paragraphs','factual_patch_count','stream_status','stream_delta_count','streamed_paragraph_count','stream_cancelled','stream_error')}
+ result={k:v for k,v in result.items() if k in ('text','passage_id','literary_status','literary_reason','semantic_status','length_chars','target_chars','length_warning','provider_calls','output_format','partial_reason','rejected_paragraphs','factual_patch_count','stream_status','stream_delta_count','streamed_paragraph_count','stream_cancelled','stream_error','display_cards','cards_status')}
  if ok(result) or not ok(previous):
   with s.db:s.db.execute('INSERT OR REPLACE INTO mobile_episode_cache VALUES(?,?,?,?,?)',(world,seq,fp,'completed',dumps(result)))
  return result
 def summary(r):
- return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'),('output_format',''),('partial_reason',''),('rejected_paragraphs',[]),('factual_patch_count',0),('provider_calls',0),('stream_status','not_used'),('stream_delta_count',0),('streamed_paragraph_count',0),('stream_cancelled',False),('stream_error',''))}
+ return {k:r.get(k,v) for k,v in (('literary_status','factual'),('literary_reason',''),('length_chars',None),('target_chars',[]),('length_warning',''),('semantic_status','factual_render'),('output_format',''),('partial_reason',''),('rejected_paragraphs',[]),('factual_patch_count',0),('provider_calls',0),('stream_status','not_used'),('stream_delta_count',0),('streamed_paragraph_count',0),('stream_cancelled',False),('stream_error',''),('cards_status','factual'))}
 
