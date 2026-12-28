@@ -29,8 +29,9 @@ if [[ -z "${TW_CHRONICLE_QA:-}" ]];then
  mkdir -p "$TW_CHRONICLE_QA" "$D/native-game"
  unzip -q built/assets/game.zip -d "$D/native-game"
  TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_longplay.py --assets "$TW_CHRONICLE_QA"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_recall.py --assets "$TW_CHRONICLE_QA"
 fi
-cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation}.json "$D/instrument-assets/"
+cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation,reunion}.json "$D/instrument-assets/"
 PYTHONPATH="tests:assets:..:../lite_engine" python -B - "$D/instrument-assets/qa-actor-spawn.json" <<'QASPAWN'
 import json,sys
 from pathlib import Path
@@ -118,8 +119,8 @@ v033_run(){
   if ! grep -q "$flag=true" "$D/$name.txt";then echo "Missing real device marker: $flag";V033_RC=1;fi
  done
 }
-v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons no_online_or_state_change
-for world in cultivation campus;do
+v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons reunion_replay_and_icons no_online_or_state_change
+for world in cultivation campus reunion;do
  file="/sdcard/Android/data/com.lumen.textworld.next/files/v2-$world.png"
  if "${A[@]}" shell test -s "$file";then "${A[@]}" pull "$file" "evidence/v2-chronicle-$world.png";fi
 done

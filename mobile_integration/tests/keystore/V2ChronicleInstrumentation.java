@@ -22,7 +22,7 @@ import org.json.JSONObject;
 
 import static com.lumen.textworld.MainActivity.obj;
 
-/** Test APK only. Install two host-produced 24-turn synthetic histories via
+/** Test APK only. Install two 24-turn and one 31-turn synthetic histories via
  * the real mobile dispatcher, inspect actual views and leave the log intact. */
 public final class V2ChronicleInstrumentation extends Instrumentation {
     private boolean allowed;
@@ -128,9 +128,17 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         JSONObject old=invoke(obj("op","read","id",id));
         need("legacy".equals(old.getString("narrative_mode")),"restore enabled network mode");
         int rev=old.getInt("revision");
-        need(rev==25&&old.getString("text").contains("痕迹到门口就断了"),"incorrect restored text");
+        boolean reunion="reunion".equals(name);
+        String last=reunion?"换过接头，没再漏了":"痕迹到门口就断了";
+        String choice=reunion?"去天台":"查看地面划痕";
+        need(rev==(reunion?32:25)&&old.getString("text").contains(last),"incorrect restored text");
         JSONArray history=invoke(obj("op","history","id",id,"end",rev)).getJSONArray("lines");
         need(history.length()==10&&old.getString("text").equals(history.getString(9)),"history mismatch");
+        if(reunion){
+            JSONArray early=invoke(obj("op","history","id",id,"end",3)).getJSONArray("lines");
+            need(early.length()==2&&early.getString(1).contains("两短一长，打在铃上"),"lost original answer");
+            need(history.getString(4).contains("两短一长。你来敲吧"),"missing reunion after restore");
+        }
         need(old.getJSONObject("panel").getBoolean("system_enabled")==system,"system mismatch");
         JSONObject nativeRead=invoke(obj("op","narrative_mode","id",id,"revision",rev,"mode","native"));
         need(nativeRead.getInt("revision")==rev,"mode switch added an event");
@@ -138,9 +146,11 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         JSONArray options=nativeRead.getJSONArray("actions");
         for(int index=0;index<options.length();index++){
             JSONObject item=options.getJSONObject(index);
-            if(!"查看地面划痕".equals(item.optString("label")))continue;
+            if(reunion)need(!"查看漏水声".equals(item.optString("label")),"closed incident still selectable");
+            if(!choice.equals(item.optString("label")))continue;
             JSONArray step=item.getJSONArray("local_step");
-            real=step.length()==2&&"inspect".equals(step.getString(0))&&"地面划痕".equals(step.getString(1))
+            real=step.length()==2&&(reunion?"visit":"inspect").equals(step.getString(0))
+                 &&(reunion?"天台":"地面划痕").equals(step.getString(1))
                  &&item.getString("id").length()==20;
         }
         need(real,"missing bound local action");
@@ -159,12 +169,12 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             }
             return true;
         }),"icon count, label or tap area");
-        await(()->show("痕迹到门口就断了"),"prose did not render");
-        await(()->show("查看地面划痕"),"real scene option did not render");
+        await(()->show(last),"prose did not render");
+        await(()->show(choice),"real scene option did not render");
         capture(name,report);
         phase=name+"_select";
         click("多选");
-        click("查看地面划痕");
+        click(choice);
         await(()->show("已选 1 项"),"local selection was lost");
         click("清空");
         await(()->find(activity.root,"已选 1 项")==null,"selection was not cleared");
@@ -172,7 +182,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         if(system){tab(1,"system");tab(0,"reader");}
         tab(labels.length-1,"advisor");
         tab(0,"reader");
-        await(()->show("痕迹到门口就断了"),"lost prose after switching tabs");
+        await(()->show(last),"lost prose after switching tabs");
         JSONObject read=invoke(obj("op","read","id",id));
         need(read.getInt("revision")==rev&&old.getString("text").equals(read.getString("text")),
              "selection or navigation advanced world");
@@ -194,6 +204,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             long calls=invoke(obj("op","usage")).getLong("calls");
             inspect("cultivation",true,report);
             inspect("campus",false,report);
+            inspect("reunion",false,report);
             need(invoke(obj("op","usage")).getLong("calls")==calls,"unexpected provider request");
             report.putString("no_online_or_state_change","true");
             code=Activity.RESULT_OK;

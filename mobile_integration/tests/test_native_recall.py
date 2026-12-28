@@ -6,6 +6,8 @@ subprocess restarts share no Python cache with the writer.
 """
 import json
 import unittest
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import test_native_longplay as play
@@ -13,6 +15,8 @@ from performance import FastKernel
 
 
 class Reunion(unittest.TestCase):
+    asset_dir=None
+
     def test_return_after_twenty_chapters(self):
         game=play.Longplay('test_campus')
         self.addCleanup(game.doCleanups)
@@ -88,7 +92,11 @@ class Reunion(unittest.TestCase):
         self.assertEqual(game.cold_starts,3)
         self.assertEqual(game.q('usage')['calls'],31)
         game.history(game.wid)
-        game.checkpoint()
+        archive=game.checkpoint()
+        self.assertIn(['visit','天台'],[x.get('local_step') for x in game.read['actions']])
+        self.assertNotIn(['inspect','漏水声'],[x.get('local_step') for x in game.read['actions']])
+        if self.asset_dir:
+            (self.asset_dir/'qa-v2-reunion.json').write_text(archive,encoding='utf-8')
         sizes=[s[0] for s in game.tallies]
         print('NATIVE REUNION '+json.dumps(dict(
             entry='mobile.dispatch',full_reads_at_return=full_reads,same_save_turns=len(game.documents),fixture_calls=len(sizes),
@@ -99,4 +107,9 @@ class Reunion(unittest.TestCase):
 
 
 if __name__=='__main__':
-    unittest.main()
+    if sys.argv[1:2]==['--assets']:
+        Reunion.asset_dir=Path(sys.argv[2])
+        if not Reunion.asset_dir.is_dir():
+            raise ValueError('missing QA directory')
+        del sys.argv[1:3]
+    unittest.main(verbosity=2)
