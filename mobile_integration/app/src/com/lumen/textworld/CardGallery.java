@@ -13,6 +13,48 @@ final class CardGallery {
         if(dto==null)return Collections.emptyList();
         return WorldDetailCard.parseCatalogue(dto,"a",revision);
     }
+    /** Validated, category-scoped facts. Keep details lazy, with no revision IDs
+     * or generated action bindings visible in the reader's archive. */
+    static void addArchive(MainActivity a,LinearLayout parent,List<WorldDetailCard> cards){
+        if(cards.isEmpty())return;
+        a.section("详细记录");
+        LinearLayout list=a.col();parent.addView(list);
+        CardRenderer renderer=new CardRenderer(a,a.palette);
+        String world=a.current;long revision=a.view.optLong("revision");
+        int[] page={0};Runnable[] draw={null};
+        draw[0]=()->{
+            list.removeAllViews();
+            int first=page[0]*PAGE,end=Math.min(cards.size(),first+PAGE);
+            for(int i=first;i<end;i++){
+                WorldDetailCard c=cards.get(i);
+                LinearLayout row=a.row();row.setMinimumHeight(a.dp(48));
+                TextView name=a.text(CardRenderer.displayName(c.title),16,
+                        CardRenderer.showGrade(c)?CardRenderer.rarityColor(a.palette,c.tier):a.TEXT);
+                a.flex(row,name);
+                TextView sub=a.text(c.statusLabel,12,a.MUTED);sub.setGravity(Gravity.END);
+                sub.setMaxWidth(a.dp(120));row.addView(sub,-2,-2);
+                row.addView(a.space(12));TextView arrow=a.text("›",19,a.MUTED);row.addView(arrow,-2,-2);
+                a.pad(row,2,5);row.setBackground(a.ripple(android.graphics.Color.TRANSPARENT,5));
+                row.setFocusable(true);row.setContentDescription(CardRenderer.displayName(c.title)+"，"+c.statusLabel+"，展开详情");
+                LinearLayout detail=a.col();list.addView(row);list.addView(detail);a.line(list);
+                a.click(row,()->{
+                    if(!"panel".equals(a.page)||!world.equals(a.current)||a.view==null||revision!=a.view.optLong("revision"))return;
+                    boolean open=detail.getChildCount()!=0;detail.removeAllViews();
+                    if(!open)a.margin(detail,renderer.renderArchive(c),4,8);
+                    arrow.setText(open?"›":"⌄");
+                    row.setContentDescription(CardRenderer.displayName(c.title)+"，"+c.statusLabel+(open?"，展开详情":"，收起详情"));
+                });
+            }
+            if(cards.size()>PAGE){
+                LinearLayout nav=a.row();
+                Button prev=a.btn("上一页",()->{page[0]--;draw[0].run();});prev.setEnabled(page[0]>0);
+                Button next=a.btn("下一页",()->{page[0]++;draw[0].run();});next.setEnabled(end<cards.size());
+                nav.addView(prev,-2,-2);TextView n=a.text((first+1)+"–"+end+" / "+cards.size(),12,a.MUTED);
+                n.setGravity(Gravity.CENTER);a.flex(nav,n);nav.addView(next,-2,-2);a.margin(list,nav,6,2);
+            }
+        };
+        draw[0].run();
+    }
     static void add(MainActivity a,LinearLayout parent,JSONObject dto,long revision,boolean featured,Set<String> exclude,String heading){
         if(dto==null)return;
         final List<WorldDetailCard> cards;

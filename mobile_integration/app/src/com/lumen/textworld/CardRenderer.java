@@ -228,7 +228,7 @@ public final class CardRenderer {
         // An empty field is shown with a neutral dash, not an assertion that a
         // resource, number, or capability exists.
         if(value.isEmpty())value="—";
-        TextView key=label(row.label,13,theme.muted,false);
+        TextView key=label(row.label.replace(" · tw_merit"," · 贡献点"),13,theme.muted,false);
         TextView val=label(value,15,theme.text,row.type==WorldDetailCard.ValueType.INT);
         if(value.codePointCount(0,value.length())>21||value.contains("\n")
                 ||row.label.codePointCount(0,row.label.length())>10){
@@ -314,7 +314,16 @@ public final class CardRenderer {
     public LinearLayout render(WorldDetailCard data,ActionBinding action){return renderInternal(data,action,false);}
     /** Only meaningful story events use the shorter presentation; full detail remains elsewhere. */
     public LinearLayout renderCompact(WorldDetailCard data,ActionBinding action){return renderInternal(data,action,true);}
+    /** Archive detail retains gameplay facts but not duplicate flags or calibration metadata. */
+    LinearLayout renderArchive(WorldDetailCard data){return renderInternal(data,null,false,true);}
+    static boolean archiveMetadata(WorldDetailCard.Row row){
+        return "confidence".equals(row.key)||"scope".equals(row.key)||"event".equals(row.key)
+                ||"task_state".equals(row.key)||"available".equals(row.key)||"claimed".equals(row.key);
+    }
     private LinearLayout renderInternal(WorldDetailCard data,ActionBinding action,boolean compact){
+        return renderInternal(data,action,compact,false);
+    }
+    private LinearLayout renderInternal(WorldDetailCard data,ActionBinding action,boolean compact,boolean archive){
         if(data==null)throw new IllegalArgumentException("缺少卡片数据");
         final int rarity=data.tier==WorldDetailCard.Tier.UNKNOWN?theme.text:rarityColor(theme,data.tier),chipSurface=rarityChip(theme,data.tier);
         LinearLayout outer=vertical();pad(outer,compact?12:14,compact?10:13);
@@ -354,7 +363,7 @@ public final class CardRenderer {
         for(WorldDetailCard.Row row:data.rows){
             // Internal sequence and other residents' private wallets remain
             // in validated data if present, but never in ordinary card UI.
-            if("receipt".equals(row.key)||privateNpcAsset(data,row))continue;
+            if("receipt".equals(row.key)||privateNpcAsset(data,row)||(archive&&archiveMetadata(row)))continue;
             if(compact&&(row.key.equals("available")||row.key.equals("claimed")||row.key.equals("task_state")||row.key.equals("event")))continue;
             switch(group(row,data.kind)){
                 case DESCRIPTION:desc.add(row);break;

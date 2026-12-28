@@ -175,6 +175,7 @@ public final class MainActivity extends Activity {
             return result;
         },r->{
             story.switchTo(id);
+            if(!id.equals(current))panels.resetArchive();
             current=id;
             view=r;
             getPreferences(0).edit().putString("last_world",id).apply();
