@@ -10,10 +10,19 @@ def initial(profile):
     return dict(at=0, hunger=.15, fatigue=.15, valence=0., arousal=.15,
                 goals=deepcopy(profile.get('goals', [])), sleeping=False)
 
-def advance(state, t):
+def routine_actor(root):
+    """Only new, explicitly versioned story worlds opt in. Old logs replay unchanged."""
+    meta=root.get('textworld_genesis') or {}
+    if meta.get('daily_life')=='story-v1':
+        return (meta.get('textworld') or {}).get('actor')
+    return None
+
+
+def advance(state, t, routine=False):
     s=deepcopy(state); dt=t-s['at']; assert dt>=0
-    s['hunger']=clamp(s['hunger']+dt/720)
-    s['fatigue']=clamp(s['fatigue']+dt*(-1/480 if s['sleeping'] else 1/960))
+    if not routine:
+        s['hunger']=clamp(s['hunger']+dt/720)
+        s['fatigue']=clamp(s['fatigue']+dt*(-1/480 if s['sleeping'] else 1/960))
     s['valence']*=exp(-dt/180); s['arousal']=.15+(s['arousal']-.15)*exp(-dt/90)
     s['at']=t; return s
 

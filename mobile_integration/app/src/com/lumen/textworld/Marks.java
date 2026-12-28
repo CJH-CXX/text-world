@@ -59,10 +59,20 @@ final class Marks extends Drawable {
                 line(2.5f, 12, 12, 16.5f, 21.5f, 12);
                 line(2.5f, 17, 12, 21.5f, 21.5f, 17);
                 break;
-            case "spark":
-                star(10, 13, 7.5f, 8.5f);
-                line(19, 2.5f, 19, 7.5f);
-                line(16.5f, 5, 21.5f, 5);
+            case "world":
+                circle(12,12,9.5f);
+                path.addOval(7.5f,2.5f,16.5f,21.5f,Path.Direction.CW);
+                line(2.5f,12,21.5f,12);
+                break;
+            case "archive":
+                path.addRoundRect(3,5,21,21,2,2,Path.Direction.CW);
+                line(7,2,17,2);
+                line(7.5f,10,16.5f,10);
+                line(7.5f,15,13,15);
+                break;
+            case "stop":
+                pen.setStyle(Paint.Style.FILL);
+                path.addRoundRect(5,5,19,19,2,2,Path.Direction.CW);
                 break;
             case "down":
                 line(5.5f, 9, 12, 15.5f, 18.5f, 9);
@@ -140,16 +150,6 @@ final class Marks extends Drawable {
 
     private void circle(float x, float y, float r) {
         path.addCircle(x, y, r, Path.Direction.CW);
-    }
-
-    private void star(float x, float y, float width, float height) {
-        float dx = width * .8f, dy = height * .8f;
-        path.moveTo(x, y - height);
-        path.cubicTo(x + 1, y - dy / 2, x + dx / 2, y - 1, x + width, y);
-        path.cubicTo(x + dx / 2, y + 1, x + 1, y + dy / 2, x, y + height);
-        path.cubicTo(x - 1, y + dy / 2, x - dx / 2, y + 1, x - width, y);
-        path.cubicTo(x - dx / 2, y - 1, x - 1, y - dy / 2, x, y - height);
-        path.close();
     }
 
     @Override public void draw(Canvas canvas) {

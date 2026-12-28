@@ -32,10 +32,10 @@ MAX_TIME = 10**9
 _ID = re.compile(r'[a-f0-9]{32}\Z')
 _HASH = re.compile(r'[a-f0-9]{64}\Z')
 _ASSET_ID = re.compile(r'[A-Za-z0-9_.\-]{1,80}\Z')
-_META_KEYS = {'textworld', 'title', 'source', 'constraints', 'pending', 'assumptions',
+_META_KEYS = {'daily_life', 'textworld', 'title', 'source', 'constraints', 'pending', 'assumptions',
               'opening', 'historical_archive', 'time_origin', 'scenario_origin',
               'world_context', 'relation_evidence', 'model_initialization', 'portable_world'}
-_META_REQUIRED = _META_KEYS - {'world_context', 'relation_evidence', 'model_initialization', 'portable_world'}
+_META_REQUIRED = _META_KEYS - {'daily_life', 'world_context', 'relation_evidence', 'model_initialization', 'portable_world'}
 _CFG_KEYS = {'schema', 'family', 'subgenre', 'template', 'actor', 'entry', 'resolved_entry',
              'entry_note', 'difficulty', 'difficulty_effect', 'tags', 'system', 'random_seed',
              'character_fields', 'source_sha256', 'genre_pending', 'provenance'}
@@ -169,6 +169,8 @@ def _system_metadata(root, cfg):
 def _metadata(root, *, exporting=False):
     m = root.get('textworld_genesis')
     need(isinstance(m, dict) and _META_REQUIRED <= m.keys() <= _META_KEYS, '世界元数据缺失或版本不支持')
+    if 'daily_life' in m:
+        need(m['daily_life'] in ('story-v1','survival-v1'),'无法识别该存档的起居规则')
     cfg = m['textworld']
     need(isinstance(cfg, dict) and cfg.keys() == _CFG_KEYS and cfg.get('schema') == GENESIS_VERSION,
          '世界创世版本不支持')

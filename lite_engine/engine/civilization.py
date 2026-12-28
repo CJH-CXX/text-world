@@ -95,7 +95,7 @@ def initialize(spec,actors,world_state):
         s['jobs'][j]={'place':r['place'],'employer':r['employer'],'wage':r['wage'],'capacity':r['capacity'],'topic':topic,'label':str(r.get('label',j))[:120],'period':-1,'used':0}
     if 'progression' in spec:s['progression']=practice.initialize(spec['progression'],actors,world_state)
     s['initial_total']=total_material(s);return s
-def advance(s,t):
+def advance(s,t,routine_actor=None):
     need(integer(t) and t>=s['at'],'civilization time reversal');dt=t-s['at']
     if not dt:return s
     for p,rr in s['regeneration'].items():
@@ -106,10 +106,11 @@ def advance(s,t):
                 add(s['reserves'][p],res,-n);add(s['stocks'][p],res,n);event(s,t,None,'environment_transfer',place=p,resource=res,amount=n)
     for a,p in s['people'].items():
         d=p['drives'];inv=s['inventories'][a];cash=s['cash'][a]
-        d['hunger']=clamp(d['hunger']+dt/2880);d['thirst']=clamp(d['thirst']+dt/2160)
+        if a!=routine_actor:
+            d['hunger']=clamp(d['hunger']+dt/2880);d['thirst']=clamp(d['thirst']+dt/2160)
         d['affiliation']=clamp(d['affiliation']+dt/7200);d['purpose']=clamp(d['purpose']+dt/7200)
-        d['safety']=clamp(d['safety']+dt*(.00011 if inv.get('food',0)<1 or inv.get('water',0)<1 else -.00004));
-        if d['safety']>.7 and min(inv.get('food',0),inv.get('water',0))==0:
+        if a!=routine_actor:d['safety']=clamp(d['safety']+dt*(.00011 if inv.get('food',0)<1 or inv.get('water',0)<1 else -.00004))
+        if a!=routine_actor and d['safety']>.7 and min(inv.get('food',0),inv.get('water',0))==0:
             p['traits']['prudence']=clamp(p['traits']['prudence']+min(.002,dt/600000));p['traits']['trust']=clamp(p['traits']['trust']-min(.001,dt/1200000))
         d['wealth']=clamp(d['wealth']+dt*(.00005 if cash<5 else -.000035));d['esteem']=clamp(d['esteem']+dt/12000)
     for a,topics in s['knowledge'].items():

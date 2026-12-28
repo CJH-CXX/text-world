@@ -72,7 +72,12 @@ def currency(w):
 def visible_panel(w):
  from presentation_units import label_panel
  from portable_projection import imported,panel_scope
- return panel_scope(label_panel(panels(w,'a'),currency(w)),imported(w))
+ panel=panel_scope(label_panel(panels(w,'a'),currency(w)),imported(w))
+ if metadata(w).get('daily_life')!='survival-v1':
+  panel['panels']=[group for group in panel['panels'] if group['id']!='needs']
+  for group in panel['panels']:
+   if group['id']=='status':group['rows']=[row for row in group['rows'] if row['label']!='身体状态']
+ return panel
 def offer_actions(w):
  coin=currency(w);p=w.view('a'); v=p['civilization']; raw=record(w.kernel,1); names=actor_labels(w,p,raw)
  places={k:i.get('label',k) for k,i in raw['world']['places'].items()}
@@ -308,7 +313,7 @@ def read(w,id,root,client=None,events=None):
  if continuity and seq<=imported.get('portable_anchor',0):
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'survival':m.get('daily_life')=='survival-v1','revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -407,12 +412,17 @@ def _handle(q,events=None):
   else:m=propose(source,q['config'])
   v=validate(m);require(v['ok'],'；'.join(v['errors']))
   from genesis_system import review_summary
-  PENDING.clear();token=uuid.uuid4().hex;PENDING[token]=m
+  # Bind the optional mobile lifestyle rule to the exact reviewed candidate.
+  # It is not model input. Older hosts and all existing saves keep legacy rules.
+  daily=q.get('daily_life')
+  require(daily in (None,'story-v1','survival-v1'),'起居规则无效')
+  PENDING.clear();token=uuid.uuid4().hex;PENDING[token]=(m,daily)
   return {'title':m['title'],'opening':m['opening']['text'],'warnings':v['warnings'],'token':token,'generator':'DeepSeek · 已请求并收到结构化结果' if use_model else '本机规则候选 · 无模型请求','details':brief(m)}
  if op=='create':
   # Explicit online opening is permitted only after the user confirmed the candidate.
   opening_client=Meter(root,q.get('key',''),q.get('model','deepseek-flash'),events=events) if q.get('online') is True and q.get('write_opening') is True else None
-  m=PENDING.get(q['token']);require(m is not None,'请重新预览开篇设定')
+  candidate=PENDING.get(q['token']);require(candidate is not None,'请重新预览开篇设定')
+  m,daily=candidate
   events.phase('creating')
   td=tempfile.TemporaryDirectory(prefix='.twcreate-',dir=root)
   pub=None
@@ -420,7 +430,7 @@ def _handle(q,events=None):
    stage=Path(td.name)/'world.sqlite'
    w=LiteWorld(stage,offline=True,mode=q['mode'])
    try:
-    init=initialize(w,m,confirmed=True);w.kernel.verify();tip=seal_sqlite(w.kernel.db)
+    init=initialize(w,m,confirmed=True,**({'daily_life':daily} if daily else {}));w.kernel.verify();tip=seal_sqlite(w.kernel.db)
     require(tip[0]==init['revision'],'初始化游标不匹配')
    finally:w.close()
    pub=publish_new(stage,root,blocked=lambda identifier:deletion.is_blocked(root,identifier),
@@ -461,7 +471,7 @@ def _handle(q,events=None):
   return {'worlds':result,'archived_worlds':archived,'pending_cleanup_worlds':deletion.pending(root),'publication_recovery':publication_recovery}
 
  id=q['id'];p=wpath(root,id)
- offline=op in ('portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','domain_disciple','practice_goal_preview','organization_import_inspect','organization_import_preview','organization_import_confirm') or not q.get('online',False)
+ offline=op in ('advisor_setting_preview','advisor_setting_adopt','advisor_setting_revert','advisor_discard','portable_history','portable_export','domain_command','domain_apply','rule_config_inspect','rule_config_preview','rule_config_confirm','domain_gift','domain_disciple','practice_goal_preview','organization_import_inspect','organization_import_preview','organization_import_confirm') or not q.get('online',False)
  # Advisor rule proposals default offline; ordinary advisor calls still use their existing stream protocol.
  if op=='advisor_rule_preview':
   require(type(q.get('allow_model',False)) is bool,'模型解析授权必须明确')
@@ -598,13 +608,31 @@ def _handle(q,events=None):
    # no generic WGS contribution/reward fabricated. A reused request is
    # the original receipt, never presented as another new deduction/draw.
    return {**read(w,id,root),'domain_receipt':receipt,'domain_committed':changed,'outcome':'领域规则已真实结算' if changed else '该请求已结算，未重复执行'}
+  if op in ('advisor_setting_preview','advisor_setting_adopt','advisor_setting_revert','advisor_discard'):
+   # This route never requests narration, calls player_turn or returns an executable action.
+   rev=q.get('revision')
+   require(type(rev)is int and rev==revision(w.kernel),'世界已变化，请重新打开提案')
+   if op=='advisor_setting_preview':
+    receipt=editor.preview(root,id,w,q.get('proposal'),expected_revision=rev,coauthor=True,
+                           replaces=q.get('replaces'),revises=q.get('revises'))
+   elif op=='advisor_discard':
+    receipt=editor.discard(root,id,q.get('token'))
+   else:
+    require(q.get('confirmed') is True,'请先核对并确认这项设定')
+    if op=='advisor_setting_adopt':
+     receipt=editor.confirm(root,id,w,q.get('token'),rev,allow_action=False,author_only=True)
+    else:
+     receipt=editor.undo(root,id,w,q.get('token'),rev,author_only=True)
+   return {'id':id,'revision':rev,'title':book(w,id,root)['title'],'action_executed':False,
+           'receipt':receipt,'editor':editor.status(root,id)}
   if op=='world_advisor':
    from world_advisor import ask
    require(not offline and client is not None,'世界助手需要在设置里验证 DeepSeek Key；离线不会生成假回答。')
    events.phase('advisor')
    kwargs={'on_delta':events.advisor,'cancel':events.cancelled} if events.live else {}
-   return {**ask(root,id,w,q.get('question'),client,request_id=q.get('request_id'),**kwargs),'editor':editor.status(root,id),'usage':totals(root)}
+   return {**ask(root,id,w,q.get('question'),client,request_id=q.get('request_id'),coauthor=True,**kwargs),'editor':editor.status(root,id),'usage':totals(root)}
   if op=='advisor_preview':
+   require(isinstance(q.get('proposal'),dict) and q['proposal'].get('kind')!='act','请在剧情页执行行动')
    result=editor.preview(root,id,w,q.get('proposal'))
    return {**result,'editor':editor.status(root,id)}
   if op in ('advisor_confirm','advisor_undo'):
@@ -618,7 +646,7 @@ def _handle(q,events=None):
      return render_episode(st,w.kernel,id,PLAYER,'a',after=episodes.range_start(w.kernel,seq,episodes.load(st,id,w.kernel,seq)),through=seq,provider=client,config=cfg,force=True,opening=initial,author_context=author_context,rewrite_instruction=instruction,**({'on_stream':events.ane,'cancel':events.cancelled} if events.live else {}))
    if op=='advisor_confirm':
     if events.cancelled():raise ResponseUsageError({},'provider_cancelled')
-    events.phase('settling');result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None)
+    events.phase('settling');result=editor.confirm(root,id,w,q.get('token'),q.get('revision'),rewriter=rewrite if client is not None else None,allow_action=False)
    else:result=editor.undo(root,id,w,q.get('edit_id'),q.get('revision'))
    # Only a genuinely newly committed action may trigger normal presentation.
    if result.get('action_executed') and revision(w.kernel)>current:events.phase('committed',revision=revision(w.kernel),worldtime=w.view('a')['time'],world=id)

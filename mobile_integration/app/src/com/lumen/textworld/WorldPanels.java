@@ -57,8 +57,9 @@ final class WorldPanels {
         for (int i = 0; i < groups.length(); i++) {
             JSONObject group = groups.getJSONObject(i);
             if (!(system ? "system" : "world").equals(group.optString("scope"))) continue;
-            count++;
             String id = group.optString("id");
+            if("needs".equals(id))continue;
+            count++;
             String title = group.optString("title");
             if ("inventory".equals(id)) title = "背包";
             if ("relations".equals(id)) title = "人物关系";

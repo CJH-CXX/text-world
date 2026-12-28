@@ -41,6 +41,7 @@ class Kernel:
         check(rows and rows[0]['kind']=='root','missing root')
         root=rows[0]; s=dict(time=0, actors=root['actors'], resources=root['resources'], inbox={a:[] for a in root['actors']}, beliefs={a:{} for a in root['actors']}, pending=[], history={a:[] for a in root['actors']})
         s['world']=root.get('world')
+        if cog.routine_actor(root):s['routine_actor']=cog.routine_actor(root)
         if 'civilization' in root:s['civilization']=root['civilization']
         s['social']={a:social.initial(p) for a,p in s['actors'].items()}
         s['memory']={a:memory.initial() for a in s['actors']}
@@ -90,7 +91,7 @@ class Kernel:
     def memory_delta(self,a,after=0):
         return memory.delta(self.state()['memory'][a],after)
     def packet(self,s,a):
-        packet=dict(social=deepcopy(s['social'][a]), memory_delta=memory.delta(s['memory'][a],s['memory'][a]['cursor']), recall=memory.recall(s['memory'][a]), world=world.view(s['world'],a) if s['world'] is not None else None,actor=a,time=s['time'],profile=s['actors'][a],observations=s['inbox'][a],beliefs=s['beliefs'][a],history=s['history'][a], cognition=cog.advance(s['cognition'][a],s['time']), drives=cog.drives(cog.advance(s['cognition'][a],s['time'])))
+        packet=dict(social=deepcopy(s['social'][a]), memory_delta=memory.delta(s['memory'][a],s['memory'][a]['cursor']), recall=memory.recall(s['memory'][a]), world=world.view(s['world'],a) if s['world'] is not None else None,actor=a,time=s['time'],profile=s['actors'][a],observations=s['inbox'][a],beliefs=s['beliefs'][a],history=s['history'][a], cognition=cog.advance(s['cognition'][a],s['time'],a==s.get('routine_actor')), drives=cog.drives(cog.advance(s['cognition'][a],s['time'],a==s.get('routine_actor'))))
         if 'civilization' in s:
             packet['civilization']=civ.view(s['civilization'],a,packet['world'])
             packet['cognition']['hunger']=packet['civilization']['drives']['hunger'];packet['drives']['eat']=packet['civilization']['drives']['hunger']
@@ -126,7 +127,7 @@ class Kernel:
         completions=practice.due_times(s.get('civilization',{}))
         t=min(([p['time'] for p in s['pending']]+list(wakes.values())+[b['until'] for b in s['world']['busy'].values()] if s['world'] is not None else [p['time'] for p in s['pending']]+list(wakes.values()))+completions); s['time']=t
         if s['world'] is not None: world.complete(s['world'],t)
-        if 'civilization' in s:civ.advance(s['civilization'],t)
+        if 'civilization' in s:civ.advance(s['civilization'],t,s.get('routine_actor'))
         due=[p for p in s['pending'] if p['time']==t]; actors=sorted({p['actor'] for p in due}|{a for a,w in wakes.items() if w==t})
         for p in due:
             obs={'id':p['id'],'text':p['text']}; s['inbox'][p['actor']].append(obs); memory.observe(s['memory'][p['actor']],obs,t)
@@ -184,7 +185,7 @@ class Kernel:
                 if s['resources'][action['resource']]>0: s['resources'][action['resource']]-=1
                 else: status='conflict'
             phys_action={'kind':'eat'} if kind=='civ_consume' and action.get('resource')=='food' else action
-            cognition[a]=cog.settle(cog.advance(s['cognition'][a],t),phys_action,status)
+            cognition[a]=cog.settle(cog.advance(s['cognition'][a],t,a==s.get('routine_actor')),phys_action,status)
             if 'civilization' in s:cognition[a]['hunger']=s['civilization']['people'][a]['drives']['hunger']
             results.append(dict(id=f'b{base}:{a}',actor=a,action=action,beliefs=r['beliefs'],status=status))
             if reason is not None:results[-1]['reason']=reason

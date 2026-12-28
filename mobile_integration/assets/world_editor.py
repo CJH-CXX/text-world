@@ -150,6 +150,11 @@ def _dto(row):
          'display':_display(row['kind'],p),'undoable':row['state']=='confirmed' and row['kind']!='act'}
     for k in ('text','target_revision','target_source','action'):
         if k in p:out[k]=p[k]
+    for k in ('replaces','revises','review','scope'):
+        if k in p:out[k]=p[k]
+    if r.get('disposition') in ('replaced','discarded','revised'):
+        out['disposition']=r['disposition']
+        out['status_label']={'replaced':'已替换','discarded':'已放弃','revised':'已修改'}[r['disposition']]
     if r:out['result']=r
     if row['completed_revision'] is not None:out['completed_revision']=row['completed_revision']
     return out
@@ -176,15 +181,82 @@ def rewrite_override(root,world_id,target_revision,source_hash):
 
 def status(root,world_id):
     key=_id(world_id);rows=_rows(root,key)
-    return {'pending':[_dto(r) for r in rows if r['state']=='pending'],
-            'edits':[_dto(r) for r in rows if r['state']!='pending'][-100:],
-            'author_context':author_context(root,key)}
+    edits=[];pending=[];active=[]
+    for version,row in enumerate(rows,1):
+        dto=_dto(row)
+        dto['version']=version
+        if row['state']=='pending':pending.append(dto)
+        else:edits.append(dto)
+        if row['state']=='confirmed' and row['kind'] in _NOTES:active.append(dto)
+    return {'pending':pending,'edits':edits[-100:],'active':active,
+            'author_context':{k:[x['text'] for x in active if x['kind']==k][-_NOTE_LIMIT:]
+                              for k in ('direction','setting')}}
 
-def preview(root,world_id,w,proposal,expected_revision=None):
+
+def discard(root,world_id,token):
+    """Discard author drafts only. No kernel operation and no mutation on duplicate requests."""
+    key=_id(world_id);tok=_token(token)
+    with _LOCK,closing(_db(root,True)) as db,db:
+        row=db.execute('SELECT * FROM edits WHERE world=? AND token=?',(key,tok)).fetchone()
+        need(row is not None,'没有找到提案')
+        if row['state']=='failed' and json.loads(row['result']).get('disposition')=='discarded':
+            return _dto(row)
+        need(row['state']=='pending','提案已经处理，请刷新设定')
+        db.execute("UPDATE edits SET state='failed',result=? WHERE token=? AND world=?",
+                   (_json({'disposition':'discarded','message':'已放弃'}),tok,key))
+        return _dto(db.execute('SELECT * FROM edits WHERE token=?',(tok,)).fetchone())
+
+
+def _norm(text):
+    return re.sub(r'[\s，。！!；;、,\.]+','',text.strip()).casefold()
+
+
+def _topic(text):
+    # An explicit "topic: rule" gives a stable, author-chosen identity.
+    m=re.match(r'^\s*([^：:\n]{1,24})[：:](.+)$',text,re.S)
+    return _norm(m[1]) if m else ''
+
+
+def _review(db,key,w,kind,payload):
+    """Bounded deterministic checks, not a claim to infer every narrative contradiction."""
+    old=payload.get('replaces')
+    active=[dict(r) for r in db.execute(
+        "SELECT token,payload FROM edits WHERE world=? AND kind=? AND state='confirmed'",(key,kind))]
+    if old:
+        need(kind in _NOTES and any(r['token']==old for r in active),'原设定已变化，请重新选择要替换的版本')
+    text=payload['text'];normalized=_norm(text);topic=_topic(text)
+    blocked=[];scope='仅影响后续叙述，保留历史、角色记忆与已结算资源。'
+    if kind=='title':scope='仅改变书架与阅读页中的世界名称。'
+    if kind in _NOTES:
+        for r in active:
+            if r['token']==old:continue
+            other=json.loads(r['payload'])['text']
+            if normalized==_norm(other):blocked.append('已有相同的正式设定。')
+            elif topic and topic==_topic(other):blocked.append('同一主题已有设定，请从原条目选择修改。')
+        if re.search(r'(改写|修改|重置|删除|撤销|抹去|重构|篡改|回溯).{0,12}(历史|过去|已发生|上回合|既有事实|已结算|经历|记忆)|从未发生|追溯生效',text):
+            blocked.append('这会改动已发生的历史。请改成从现在起生效的设定，或另建世界。')
+        if re.search(r'(直接|立刻|强制|凭空|自动).{0,10}(给我|增加|扣除|获得|发放|到账|服从|授予|加入)|修改.{0,6}(余额|库存|好感度|账本)',text):
+            blocked.append('不能用设定发放资源、指定人物意愿或修改账本。')
+        # Compare explicit claims only against the current player's own projection.
+        profile=w.view('a').get('profile') or {}
+        if topic in ('主角姓名','角色姓名','主角身份','当前身份'):
+            value=profile.get('name' if '姓名' in topic else 'occupation')
+            if value and _norm(re.split('[:：]',text,1)[1])!=_norm(str(value)):
+                blocked.append('与角色档案中的当前身份或姓名不符。请保留既有事实。')
+        if re.search('价格|消耗|奖励|抽奖|商城|兑换|倍率|系统规则|结算|货币|经验值',text):
+            scope='仅作叙事约定。实际价格、消耗与奖励仍以已登记的可执行规则为准。'
+    return {'allowed':not blocked,'issues':list(dict.fromkeys(blocked)),'impact':scope}
+
+
+def preview(root,world_id,w,proposal,expected_revision=None,*,coauthor=False,replaces=None,revises=None):
     key=_id(world_id)
     need(isinstance(proposal,dict) and isinstance(proposal.get('kind'),str)
          and proposal['kind'] in _KINDS,'目前不支持该世界修改')
     kind=proposal['kind'];rev=_revision(w)
+    if coauthor:
+        need(kind in ('direction','setting','title'),'角色行动与正文重写请在剧情页操作')
+        if replaces is not None:_token(replaces)
+        if revises is not None:_token(revises)
     need(expected_revision is None or (type(expected_revision)is int and expected_revision==rev),
          '世界已变化，请重新预览')
     fp=_fingerprint(w,rev)
@@ -208,19 +280,35 @@ def preview(root,world_id,w,proposal,expected_revision=None):
     need(_revision(w)==rev,'世界已变化，请重新预览')
     token=uuid.uuid4().hex
     with _LOCK,closing(_db(root,True)) as db,db:
-        if kind in _NOTES:
-            count=db.execute("SELECT count(*) FROM edits WHERE world=? AND kind=? AND state='confirmed'",(key,kind)).fetchone()[0]
-            need(count<_NOTE_LIMIT,'当前作者指令太多，请先撤销不再采用的指令')
-        # Keep only the latest pending suggestion per world; it prevents stale
-        # overlapping proposals, and no world/action has been executed.
-        db.execute("UPDATE edits SET state='failed',result=? WHERE world=? AND state='pending'",
-                   (_json({'message':'被新的预览取代'}),key))
+        if coauthor:
+            payload['scope']='author'
+            if replaces:payload['replaces']=replaces
+            if revises:
+                draft=db.execute("SELECT kind,state,payload FROM edits WHERE token=? AND world=?",(revises,key)).fetchone()
+                need(draft and draft['kind']==kind and draft['state']=='pending','提案已有变化，请重新打开')
+                need(json.loads(draft['payload']).get('replaces')==replaces,'原设定版本不匹配')
+                payload['revises']=revises
+            payload['review']=_review(db,key,w,kind,payload)
+            count=db.execute("SELECT count(*) FROM edits WHERE world=? AND state='pending'",(key,)).fetchone()[0]
+            need(revises or count<12,'待处理提案较多，请先处理已有提案')
+            if revises:
+                db.execute("UPDATE edits SET state='failed',result=? WHERE world=? AND token=?",
+                           (_json({'disposition':'revised','by':token}),key,revises))
+        else:
+            # Legacy preview is still single-slot, but cannot supersede coauthor drafts.
+            if kind in _NOTES:
+                count=db.execute("SELECT count(*) FROM edits WHERE world=? AND kind=? AND state='confirmed'",(key,kind)).fetchone()[0]
+                need(count<_NOTE_LIMIT,'当前作者指令太多，请先撤销不再采用的指令')
+            for pending in db.execute("SELECT token,payload FROM edits WHERE world=? AND state='pending'",(key,)).fetchall():
+                if json.loads(pending['payload']).get('scope')!='author':
+                    db.execute("UPDATE edits SET state='failed',result=? WHERE token=?",
+                               (_json({'message':'被新的预览取代'}),pending['token']))
         db.execute("""INSERT INTO edits(token,world,kind,state,revision,fingerprint,payload,result)
           VALUES(?,?,?,'pending',?,?,?,'{}')""",(token,key,kind,rev,fp,_json(payload)))
         row=db.execute('SELECT * FROM edits WHERE token=?',(token,)).fetchone()
     return _dto(row)
 
-def confirm(root,world_id,w,token,revision,rewriter=None):
+def confirm(root,world_id,w,token,revision,rewriter=None,*,allow_action=True,author_only=False):
     """Commit exactly one preview. Safe duplicate confirm returns receipt.
     For rewrite: caller-supplied ANE callback must return reviewed/verified
     presentation text; the regular episode cache is not overwritten here.
@@ -232,19 +320,30 @@ def confirm(root,world_id,w,token,revision,rewriter=None):
         with closing(db):
             row=db.execute('SELECT * FROM edits WHERE token=? AND world=?',(tok,key)).fetchone()
             need(row is not None,'找不到这个世界的编辑预览')
+            need(allow_action or row['kind']!='act','请从剧情页选择并执行行动')
+            need(not author_only or row['kind'] in ('direction','setting','title'),'只可采纳世界设定')
             if row['state']=='confirmed':return _confirmation(row)
             need(row['state']=='pending','预览已失效或未完成，不能重复执行')
             need(type(revision)is int and revision==row['revision']==_revision(w)
                  and _fingerprint(w,revision)==row['fingerprint'],'世界已变化，请重新预览后确认')
             kind=row['kind'];p=json.loads(row['payload'])
+            if p.get('scope')=='author' or author_only:
+                review=_review(db,key,w,kind,p)
+                need(review['allowed'],' '.join(review['issues']))
+                if p.get('scope')=='author':
+                    need(author_only and p.get('review')==review,'提案已变化，请重新核对影响')
             if kind in _NOTES:
                 count=db.execute("SELECT count(*) FROM edits WHERE world=? AND kind=? AND state='confirmed'",(key,kind)).fetchone()[0]
-                need(count<_NOTE_LIMIT,'当前作者指令太多，请先撤销不再采用的指令')
+                need(count<_NOTE_LIMIT or p.get('replaces'),'当前设定已满，请修改或撤销已有设定')
             if kind=='rewrite':need(callable(rewriter),'当前没有可用的审核改写服务，未修改正文')
             if kind in ('direction','setting','title'):
                 result={'message':'已保存作者指令，后续表达采用；未修改已结算世界事实'}
                 if kind=='title':result={'message':'已更改此世界的显示名称'}
                 with db:
+                    if p.get('replaces'):
+                        changed=db.execute("UPDATE edits SET state='undone',result=? WHERE token=? AND world=? AND kind=? AND state='confirmed'",
+                                           (_json({'disposition':'replaced','by':tok}),p['replaces'],key,kind))
+                        need(changed.rowcount==1,'原设定已变化，未执行替换')
                     db.execute("UPDATE edits SET state='confirmed',result=?,completed_revision=? WHERE token=?",
                                (_json(result),revision,tok))
                 return _confirmation(db.execute('SELECT * FROM edits WHERE token=?',(tok,)).fetchone())
@@ -293,13 +392,15 @@ def _confirmation(row):
     return {**dto,'status':'confirmed','revision':row['completed_revision'],
             'action_executed':bool(r.get('action_executed')),'message':r.get('message','已确认')}
 
-def undo(root,world_id,w,edit_id,revision):
+def undo(root,world_id,w,edit_id,revision,*,author_only=False):
     key=_id(world_id);tok=_token(edit_id)
     with _LOCK,closing(_db(root,True)) as db:
         row=db.execute('SELECT * FROM edits WHERE token=? AND world=?',(tok,key)).fetchone()
         need(row is not None,'找不到该世界的编辑记录')
         need(type(revision)is int and _revision(w)==revision,'世界已变化，请刷新后撤销')
         need(row['kind']!='act','真实结算的世界行动不能由正文编辑器撤销')
+        need(not author_only or row['kind'] in ('setting','direction','title'),'重写请在剧情页撤销')
+        need(author_only or json.loads(row['payload']).get('scope')!='author','请在设定变更记录确认回退')
         target={}
         if row['kind']=='rewrite':
             p=json.loads(row['payload']);seq=p.get('target_revision');source=p.get('target_source')
@@ -311,6 +412,17 @@ def undo(root,world_id,w,edit_id,revision):
             target={'target_revision':seq,'target_source':source}
         if row['state']=='undone':return {'id':tok,'kind':row['kind'],'status':'undone','revision':revision,**target,'message':'已撤销'}
         need(row['state']=='confirmed','该编辑尚未确认或已失效')
-        with db:db.execute("UPDATE edits SET state='undone' WHERE token=?",(tok,))
+        with db:
+            previous=json.loads(row['payload']).get('replaces')
+            if previous:
+                prior=db.execute('SELECT * FROM edits WHERE world=? AND token=? AND kind=?',(key,previous,row['kind'])).fetchone()
+                need(prior and prior['state']=='undone' and json.loads(prior['result']).get('by')==tok,
+                     '旧版设定的状态已变化，请重新核对。')
+                payload={'text':json.loads(prior['payload'])['text'],'replaces':tok}
+                review=_review(db,key,w,row['kind'],payload)
+                need(review['allowed'],' '.join(review['issues']))
+                db.execute("UPDATE edits SET state='confirmed',result=? WHERE token=?",
+                           (_json({'message':'已恢复此版设定'}),previous))
+            db.execute("UPDATE edits SET state='undone' WHERE token=?",(tok,))
         return {'id':tok,'kind':row['kind'],'status':'undone','revision':revision,**target,
                 'message':'已撤销编辑；此前真实世界事件不受影响'}

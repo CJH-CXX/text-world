@@ -26,10 +26,9 @@ class OrgUIContract(unittest.TestCase):
         for word in ('原档金库未知（不等于零）','不形成亲传绑定','不发放奖励','不是当前具名名单'):self.assertIn(word,self.flow+self.protocol)
         self.assertIn('chapter_source',self.protocol);self.assertIn('disciple_bindings',self.protocol);self.assertIn('unknown_archive_no_native_assets_transferred',self.protocol)
     def test_integrated_entries(self):
-        for name in ('WorldPanels.java','StoryFlow.java'):
-            body=src(name)
-            self.assertIn('OrganizationMigrationFlow.supported(a.view)',body)
-            self.assertIn('OrganizationMigrationFlow.open(a',body)
+        self.assertIn('OrganizationMigrationFlow.supported(a.view)',src('WorldPanels.java'))
+        self.assertIn('OrganizationMigrationFlow.open(a',src('WorldPanels.java'))
+        self.assertNotIn('OrganizationMigrationFlow.open(a',src('StoryFlow.java'))
         self.assertIn('organization_migration',src('StoryFlow.java'))
         self.assertIn('own_role_text',src('WorldPanels.java'))
 if __name__=='__main__':unittest.main()

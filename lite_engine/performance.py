@@ -16,6 +16,7 @@ def _root(event):
     s=dict(time=0,actors=actors,resources=event['resources'],inbox={a:[] for a in actors},beliefs={a:{} for a in actors},
            pending=[],history={a:[] for a in actors},world=event.get('world'))
     if 'civilization'in event:s['civilization']=event['civilization']
+    if cog.routine_actor(event):s['routine_actor']=cog.routine_actor(event)
     from domain_ledger import seed_at,initialize
     seed=seed_at(event)
     if seed is not None:s['domain']=initialize(seed)
