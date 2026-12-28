@@ -135,6 +135,7 @@ def writing_view(packet):
     story['写法'] = [prefs[k] for k in ('style','perspective','custom_style','pace','dialogue','detail','psychology')
                      if prefs.get(k) and prefs[k] not in ('均衡', '适中')]
     story.update(_stories(public, packet.get('established_facts', {}), request or action.get('text', '')))
+    story['本段经过'] = public.get('scene_progress')
     story['此处见闻'] = public.get('local_scene')
     story['依次进行'] = public.get('local_steps')
     actors = {a: p for a,p in packet['actors'].items() if _onsite(p, player)}
@@ -145,7 +146,7 @@ def writing_view(packet):
         story['能应答'] = [a for a in packet['eligible_speech_recipients'] if a in actors]
         story['玩家动作'] = _bindings(packet['candidates'], public)
     else:
-        if not public.get('local_steps'):
+        if not public.get('local_steps') and not public.get('scene_progress'):
             story['玩家行动'] = _label(action, public, public.get('player_input') or action['kind'])
         if action.get('kind') == 'say':
             story['受话人'] = action['targets']

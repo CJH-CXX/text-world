@@ -139,12 +139,34 @@ def _native_prose_guard(text, event, prior, player, lore=False, local_lines=()):
         value=inv.get('tw_merit',0) if m[1]=='贡献点' else cash_now if m[1] in (currency,'货币','钱') else None
         check(value is not None and _native_number(m[2])==value,'native prose balance differs from settled ledger')
 
+def _native_interval(meta,event,prior,player):
+    """Verify the whole confirmed interval, including on replay. A forged
+    boundary must not swallow a prior chapter, system operation or speech.
+    """
+    if 'span' not in meta:return event,prior
+    span=meta['span']
+    check(isinstance(span,dict) and set(span)=={'schema','after','steps'} and span['schema']=='tw.native-span/1','invalid native span')
+    base=span['after']
+    check(type(base)is int and 1<=base<=len(prior) and len(prior)+1-base<=12,'invalid native span')
+    allowed={'civ_work','civ_experiment','civ_produce','civ_practice','move','rest','wake','civ_harvest','civ_consume','wait'}
+    receipts=[];steps=[]
+    for row in [*prior[base:],event]:
+        check(row.get('kind')=='batch' and 'interactive_speech' not in row and
+              (row is event or 'native_scene' not in row),'invalid native span')
+        own=[r for r in row['results'] if r['actor']==player]
+        check(len(own)==1 and own[0]['status']=='accepted' and own[0]['action']['kind'] in allowed,'invalid native span')
+        steps.append(own[0]['id'])
+        receipts.extend(row['results'])
+    check(steps==span['steps'],'invalid native span')
+    return {**event,'results':receipts},prior[:base]
+
+
 def validated_native_scene(meta,event,prior,player):
     """Recompute all receipt and state assertions against the actual event
     before append, including on native backup replay. Prose/lore have no
     executable rights: unknown or subjective facts remain non-objective.
     """
-    check(isinstance(meta,dict) and set(meta)-{'continuity'}=={'schema','player','prose','new_facts','assertions','claims'} and meta['schema']=='tw.native-scene/1' and meta['player']==player,'invalid native scene envelope')
+    check(isinstance(meta,dict) and set(meta)-{'continuity','span'}=={'schema','player','prose','new_facts','assertions','claims'} and meta['schema']=='tw.native-scene/1' and meta['player']==player,'invalid native scene envelope')
     text=meta['prose']
     check(isinstance(text,str) and 0<len(text.strip())<=12000 and not re.search(r'</?(?:think|analysis|reasoning)\b',text,re.I) and all(ord(c)>=32 or c in '\r\n\t' for c in text),'invalid native prose')
     # A native chapter must match real action outcomes, not promise effects of
@@ -170,7 +192,8 @@ def validated_native_scene(meta,event,prior,player):
     if 'continuity' in meta:
         from ane_engine.native_continuity import settled_lines
         local_lines=settled_lines(meta,prior,event,player)
-    _native_prose_guard(text,event,prior,player,local_lines=local_lines)
+    interval,prefix=_native_interval(meta,event,prior,player)
+    _native_prose_guard(text,interval,prefix,player,local_lines=local_lines)
     facts=meta['new_facts'];seen=set();established=native_scene_index(prior)
     check(isinstance(facts,list) and len(facts)<=32,'invalid native facts')
     for f in facts:

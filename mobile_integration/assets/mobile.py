@@ -337,7 +337,7 @@ def read(w,id,root,client=None,events=None):
   native=native_scene_at(w.kernel,seq)
   ep=episodes.load(st,id,w.kernel,seq)
   if native is not None:
-   ep={**ep,'text':native['prose'],'literary_status':'native_committed','literary_reason':'native_atomic_scene','provider_calls':0,'length_chars':len(native['prose']),'span_after':seq-1,'span_through':seq}
+   ep={**ep,'text':native['prose'],'literary_status':'native_committed','literary_reason':'native_atomic_scene','provider_calls':0,'length_chars':len(native['prose']),'span_after':native.get('span',{}).get('after',seq-1),'span_through':seq}
   span=episodes.range_start(w.kernel,seq,ep)
   if is_batch and native is None:
    # The provider is available only for the just committed explicit action.
@@ -912,16 +912,21 @@ def _handle(q,events=None):
     events.phase('committed',revision=committed,worldtime=report['time'],world=id)
    if narrative_mode(w)=='native':
     require(native_prepared is not None or (client is not None and not offline),'AI 原生叙事需先启用已验证的 DeepSeek；本次未推进')
-    require(repeat==1 and goal_plan is None,'原生叙事实验暂不支持自动连续修习或重复次数，请切回经典模式执行；本次未推进')
     context=native_prepared['context'] if native_prepared is not None else native_context(w,id,root,q.get('display_words',q.get('intent',q.get('say',''))))
-    if native_prepared is not None:
-     batch=w.native_commit_prepared('a',native_prepared,rev,confirmed=q.get('confirmed') is True,cancel=events.cancelled)
-    else:batch=w.native_step('a',a,rev,context=context,provider=client,cancel=events.cancelled,
-                             local_step=(selected_choice or {}).get('local_step'))
-    own=[row for row in batch['results'] if row['actor']=='a']
-    r={**batch,'own_results':own,'committed':batch['through']>rev,'batches':1,
-       'minutes':max(0,batch['time']-context.get('start_time',batch['time'])),'completed_actions':int(bool(own and all(x['status']=='accepted' for x in own))),
-       'stop_reason':'completed','stop_label':'已完成当前剧情节点','model_batches':int(native_inferred or batch['provider_calls']>0)}
+    from native_sequence import supported,run as run_sequence
+    if supported(a,repeat,goal_plan is not None,selected_choice,plan,q.get('native_follow')):
+     require(native_prepared is None,'单次自由行动不能追加其他操作')
+     r=run_sequence(w,'a',a,rev,context=context,provider=client,repeat=repeat,goal=goal_plan is not None,
+                    plan=plan,cancel=events.cancelled,choices=scene)
+    else:
+     if native_prepared is not None:
+      batch=w.native_commit_prepared('a',native_prepared,rev,confirmed=q.get('confirmed') is True,cancel=events.cancelled)
+     else:batch=w.native_step('a',a,rev,context=context,provider=client,cancel=events.cancelled,
+                              local_step=(selected_choice or {}).get('local_step'))
+     own=[row for row in batch['results'] if row['actor']=='a']
+     r={**batch,'own_results':own,'committed':batch['through']>rev,'batches':1,
+        'minutes':max(0,batch['time']-context.get('start_time',batch['time'])),'completed_actions':int(bool(own and all(x['status']=='accepted' for x in own))),
+        'stop_reason':'completed','stop_label':'已完成当前剧情节点','model_batches':int(native_inferred or batch['provider_calls']>0)}
     on_commit(r)
    else:r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit,until_stage=goal_plan is not None)
    committed=revision(w.kernel);require(committed==r['through'],'连续推进的账本游标不一致')
@@ -945,7 +950,10 @@ def _handle(q,events=None):
    res['decision_notice']='；'.join(notices)
    res['outcome']='行动已结算' if statuses and all(x=='accepted' for x in statuses) else ('行动未完成：'+','.join(statuses) if statuses else r['stop_label'])
    if r['stop_reason'] not in ('completed','target_reached'):res['outcome']+='；'+r['stop_label']
-   if plan is not None:
+   if plan is not None and 'plan_done' in r:
+    res['plan_done']=r['plan_done'];res['plan_continue']=False
+    res['plan_stop']='' if r['plan_done']==len(plan['steps']) else r['stop_label']
+   elif plan is not None:
     next_index=plan['index']+1
     continuation=bool(committed>rev and all(x=='accepted' for x in statuses) and r['stop_reason'] in ('completed','target_reached') and next_index<len(plan['steps']) and not events.cancelled())
     if continuation:
@@ -971,7 +979,8 @@ def _handle(q,events=None):
      override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
      if override is not None:ep={**ep,**override}
      native=native_scene_at(w.kernel,seq)
-     if native is not None:text=native['prose']
+     if native is not None:
+      text=native['prose'];after=native.get('span',{}).get('after',seq-1)
      elif episodes.ok(ep):text=ep.get('text')
      elif ep.get('history_renderer')=='reader-v2':text=st.render(w.kernel,id,PLAYER,'a',after=after,through=seq).get('text') or brief_scene_fallback(w,seq)
      else:

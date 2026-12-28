@@ -86,6 +86,9 @@ def scene_memory(rows,player,query,visible_facts=()):
         prose=meta.get('prose')
         if isinstance(prose,str) and prose.strip():
             scenes.append((seq,prose));native_seqs.add(seq)
+            base=(meta.get('span') or {}).get('after')
+            if type(base)is int and 1<=base<seq and seq-base<=12:
+                native_seqs.update(range(base+1,seq))
     recent=scenes[-4:];seen={seq for seq,_ in recent}
     earlier=[(seq,text) for seq,text in scenes if seq not in seen and _score(text,tokens)>0]
     earlier=sorted(earlier,key=lambda x:(_score(x[1],tokens),x[0]),reverse=True)[:6]

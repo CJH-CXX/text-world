@@ -768,6 +768,7 @@ final class StoryFlow {
         // attached to a separate, transient request, never logged or retained.
         final JSONObject request;
         try{request=new JSONObject(args.toString());request.put("op","act").put("id",world).put("revision",revision).put("online",a.useApi).put("display_words",bubble);
+            if(NativeIntentProtocol.enabled(a.view)&&request.has("scene_choice_id")&&plan==null)request.put("native_follow",true);
             if(plan!=null)request.put("plan_token",plan.token).put("plan_index",ordinal-1).put("confirmed",true);
             if(a.useApi&&!a.online(request))return;}
         catch(JSONException e){a.problem("请检查行动内容。");return;}
@@ -783,7 +784,12 @@ final class StoryFlow {
             if(r.getInt("revision")<=revision)throw new IllegalStateException("本次未推进，请核对世界状态。");
             if(goal!=null)goal.verifyResponse(r);
             if(plan!=null&&plan.total>1){
-                r.put("plan_result","行动 "+ordinal+"/"+plan.total+" · "+words+(pending.stopped()?" · 已停止后续生成":""));
+                if(r.has("plan_done")){
+                    int completed=r.getInt("plan_done");
+                    if(completed<0||completed>plan.total||r.optBoolean("plan_continue"))
+                        throw new IllegalStateException("行动回执与计划不一致，请刷新世界。");
+                    r.put("plan_result","行动 "+completed+"/"+plan.total);
+                }else r.put("plan_result","行动 "+ordinal+"/"+plan.total+" · "+words+(pending.stopped()?" · 已停止后续生成":""));
             }
             try{log.record(save,turn(r,bubble));}catch(SQLiteException e){logFailed=true;}
             return r;
@@ -793,7 +799,9 @@ final class StoryFlow {
             jumpReader=true;boolean onReader="reader".equals(a.page);redrawGame();
             JSONObject advance=r.optJSONObject("advance");
             boolean ok=advance!=null?advance.optBoolean("committed"):r.optString("outcome").startsWith("行动已结算");
-            if(ok&&plan!=null&&!plan.queue.isEmpty()){
+            if(ok&&plan!=null&&r.has("plan_done")){
+                if(r.optInt("plan_done")<plan.total)a.toast(r.optString("plan_stop","已停在需要你决定的地方。"));
+            }else if(ok&&plan!=null&&!plan.queue.isEmpty()){
                 if(pending.stopped()||!onReader||!r.optBoolean("plan_continue",false)||!startingPlace.equals(a.panels.location()))
                     a.toast(r.optString("plan_stop").isEmpty()?"已暂停剩余行动；已完成的回合保留。":r.optString("plan_stop"));
                 else advance(plan);

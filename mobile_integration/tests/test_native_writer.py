@@ -331,5 +331,157 @@ class LocalContinuityTests(WorldCase):
         self.assertEqual(self.rows(),stable)
 
 
+
+class SequenceTests(WorldCase):
+    """Test the same confirmed requests sent by Android, including concurrency."""
+    def travel(self):
+        opts = self.q('read',id=self.wid)['actions']
+        return {'scene_choice_id':next(x['id'] for x in opts if x['action']=={'kind':'move','destination':'herb_field'}),
+                'native_follow':True}
+
+    def plan(self):
+        read = self.q('read',id=self.wid)
+        ids = [x['id'] for x in read['actions'] if x['action']['kind']=='civ_harvest'][:2]
+        self.assertEqual(len(ids),2)
+        plan = self.q('scene_plan_preview',id=self.wid,revision=read['revision'],choice_ids=ids)
+        self.assertTrue(plan['ok'])
+        return dict(plan_token=plan['plan_token'],plan_index=0,scene_choice_id=ids[0],confirmed=True)
+
+    def test_arrival_in_one_chapter_preserves_span_after_import(self):
+        before = self.rows()
+        story = '转过山腰，药田就在眼前。田边的竹棚塌了半扇。'
+        def reply(data):
+            self.assertEqual(before,self.rows())  # nothing committed during inference
+            self.assertEqual(data['眼前'],'药田')
+            self.assertIn('到达药田',data['本段经过'])
+            self.assertNotIn('玩家动作',data)
+            return {'prose':story,'voices':{},'patch':{'places':['竹棚']}}
+        result = self.act(reply,**self.travel())
+        self.assertEqual(result['text'],story)
+        self.assertEqual(result['advance']['stop_reason'],'arrived')
+        self.assertEqual(result['advance']['model_batches'],1)
+        rows = self.rows()
+        self.assertEqual(rows[:len(before)],before)
+        self.assertGreater(result['advance']['batches'],1)
+        self.assertEqual(rows[-1]['world']['positions']['a'],'herb_field')
+        self.assertNotIn('a',rows[-1]['world']['busy'])
+        self.assertEqual(rows[-1]['native_scene']['span']['after'],len(before))
+        self.assertEqual(result['chapter_after'],len(before))
+        self.assertTrue(any(x.get('local_step')==['visit','竹棚'] for x in result['actions']))
+        mobile.WORLD_POOL.close()
+        self.assertEqual(self.q('history',id=self.wid)['lines'],[story])
+        backup = self.q('backup_export',id=self.wid)['content']
+        self.wid = self.q('backup_import',content=backup)['id']
+        self.assertEqual(self.rows(),rows)
+        self.assertEqual(self.q('read',id=self.wid)['chapter_after'],len(before))
+        self.assertEqual(self.q('history',id=self.wid)['lines'],[story])
+        self.assertEqual(len(self.messages),1)
+
+    def test_approved_plan_settles_both_steps_without_extra_call(self):
+        before = self.rows()
+        args = self.plan()
+        self.assertEqual(self.rows(),before)
+        result = self.act({'prose':'药草还挂着水珠。你把水壶浸进泉眼，听它咕嘟咕嘟灌满。','voices':{}},**args)
+        self.assertEqual(result['plan_done'],2)
+        self.assertFalse(result['plan_continue'])
+        rows = self.rows()[len(before):]
+        self.assertEqual(len(rows),2)
+        self.assertEqual([next(x['action']['resource'] for x in row['results'] if x['actor']=='a')
+                          for row in rows],['herbs','water'])
+        self.assertEqual(result['advance']['completed_actions'],2)
+        self.assertEqual(self.messages[0][1]['应行动'],[])
+        self.assertEqual(len(self.q('history',id=self.wid)['lines']),1)
+        with self.assertRaises(ValueError):
+            self.q('act',id=self.wid,revision=result['revision'],**args)
+        self.assertEqual(len(self.messages),1)
+
+    def test_practice_goal_sees_actual_teaching_limits_and_completion(self):
+        read = self.q('read',id=self.wid)
+        before = self.rows()
+        topic = read['practice_goals'][0]['topic']
+        preview = self.q('practice_goal_preview',id=self.wid,revision=len(before),topic=topic)
+        args = dict(practice_goal_token=preview['token'],confirmed=True)
+        result = self.act({'prose':'许清翻过叶片，露出背面一道浅白的纹路。你又挑了几片，果然认出了差别。','voices':{}},**args)
+        progress = result['advance']
+        goal = progress['practice_goal']
+        self.assertEqual(progress['stop_reason'],'target_reached')
+        self.assertGreaterEqual(goal['current'],goal['target'])
+        self.assertFalse(goal['active'])
+        self.assertEqual(progress['practice_completed'],1)
+        self.assertEqual(goal['new_sessions'],1)
+        self.assertLessEqual(goal['new_sessions'],preview['goal']['max_new_sessions'])
+        self.assertGreater(progress['batches'],1)
+        self.assertEqual(progress['model_batches'],1)
+        rows = self.rows()
+        self.assertTrue(any(r['actor']=='b' and r['action']['kind']=='civ_teach' and r['status']=='accepted'
+                            for row in rows[len(before):] for r in row['results']))
+        self.assertIn('许清',str(self.messages[0][1]['本段经过']))
+        self.assertEqual(before[-1]['civilization']['inventories']['a']['herbs']-
+                         rows[-1]['civilization']['inventories']['a']['herbs'],1)
+        self.assertEqual(len(self.messages),1)
+
+    def test_rejected_prose_and_late_write_error_roll_back_every_batch(self):
+        from performance import FastKernel
+        old = self.rows()
+        args = self.travel()
+        for reply in ({'prose':'你收到一千灵石。','voices':{}},
+                      {'prose':'你发誓从此听命于他。','voices':{}},
+                      {'prose':'药田就在前方。','voices':{},'assertions':[{'key':'cash','value':777}]}):
+            with self.subTest(reply=reply), self.assertRaises(NativeValidationError):
+                self.act(reply,**args)
+            self.assertEqual(self.rows(),old)
+        original_append = FastKernel.append
+        appends = []
+        def broken_append(kernel,event):
+            path = kernel.db.execute('PRAGMA database_list').fetchone()[2]
+            original_append(kernel,event)
+            if path and Path(path).parent==self.root:
+                appends.append(event['kind'])
+                if len(appends)==2:
+                    raise RuntimeError('synthetic late write fault')
+        with patch.object(FastKernel,'append',broken_append), self.assertRaisesRegex(RuntimeError,'late write'):
+            self.act({'prose':'你到了药田。','voices':{}},**args)
+        self.assertEqual(appends,['batch','batch'])
+        mobile.WORLD_POOL.close()
+        self.assertEqual(self.rows(),old)
+        self.assertEqual(self.q('read',id=self.wid)['revision'],len(old))
+
+    def test_ledger_changed_while_waiting_for_model_never_appends_candidate(self):
+        before = self.rows()
+        def raced(data):
+            with closing(LiteWorld(self.root/(self.wid+'.sqlite'),offline=True)) as other:
+                other.kernel.schedule(1,'a','只用于本地并发测试的通知')
+            return {'prose':'你到了药田。','voices':{}}
+        with self.assertRaises(NativeValidationError) as err:
+            self.act(raced,**self.travel())
+        self.assertIn('stale_revision',err.exception.diagnostic['codes'])
+        self.assertEqual(self.rows()[:-1],before)
+        self.assertEqual(self.rows()[-1]['kind'],'schedule')
+
+    def test_cancel_after_inference_no_intermediate_events(self):
+        stop = []
+        before = self.rows()
+        def cancel(data):
+            stop.append(True)
+            return {'prose':'你到了药田。','voices':{}}
+        with patch.object(mobile.RequestEvents,'cancelled',lambda _:bool(stop)):
+            with self.assertRaises(NativeValidationError):
+                self.act(cancel,**self.travel())
+        self.assertEqual(self.rows(),before)
+
+    def test_backup_rejects_chapter_spliced_across_old_scene(self):
+        import world_backup
+        self.act({'prose':SCENE,'voices':{'b':2}},say=QUESTION,target='b')
+        previous = self.rows()
+        self.act({'prose':'你到了药田。','voices':{}},**self.travel())
+        stable = self.rows()
+        for base in (0,True,len(previous)-1,len(stable)):
+            rows = self.rows()
+            rows[-1]['native_scene']['span']['after'] = base
+            with self.assertRaises(world_backup.BackupError):
+                self.q('backup_import',content=json.dumps(world_backup._seal(rows,'ultra'),ensure_ascii=False))
+        self.assertEqual(self.rows(),stable)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -69,14 +69,18 @@ def _obs(p):
 def _events(p):
     return {x['seq'] for x in p.get('civilization',{}).get('recent_events',[]) if isinstance(x,dict) and type(x.get('seq')) is int}
 
-def _interrupted(before,after):
+def _interrupted(before,after,*,continue_teaching=False):
     # Do not inspect other residents' private data. A newly observed event,
     # direct speech, nearby newcomer or incoming ledger transfer is a real
     # decision point. Never reveal unseen activity to the player.
     if _obs(after)-_obs(before):return True
     if _near(after)-_near(before):return True
     seen=_events(before)
+    # A lesson already given to this player is an observation, not a new
+    # commitment. Native chapters can carry it across the next authorised
+    # step. A new face, directed stimulus, offer or other transfer still stops.
     return any(e.get('seq') not in seen and e.get('actor')!=after['actor']
+               and not (continue_teaching and e.get('kind')=='civ_teach' and e.get('target')==after['actor'])
                for e in after.get('civilization',{}).get('recent_events',[]))
 
 def _urgent(p):
@@ -117,7 +121,7 @@ def practice_preview(packet,topic):
             'can_reach_with_initial_budget':cap>=needed,
             'action':{'kind':'wait'} if active else {'kind':'civ_practice','topic':topic}}
 
-def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False):
+def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False,continue_teaching=False):
     """Execute an authorized immediate action and only its mechanically safe sequel.
 
     Caller binds actor to actual player session and verifies the revision.
@@ -201,7 +205,7 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             stop='arrived' if (current.get('world') or {}).get('place')==destination else 'action_conflict';break
         if resting and not current.get('cognition',{}).get('sleeping'):
             stop='rested';break
-        if _interrupted(before,current):stop='new_event';break
+        if _interrupted(before,current,continue_teaching=continue_teaching):stop='new_event';break
         if _urgent(current):stop='urgent_need';break
         if practicing:
             if current.get('civilization',{}).get('practice_session'):
