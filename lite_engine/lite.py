@@ -456,11 +456,37 @@ class LiteWorld:
         elif others:
             if self.client is None:raise ValueError('no API key; explicitly choose offline for rules only')
             if self.mode=='ultra':
-                envelopes={p['actor']:{'private_view':_model_packet(p),'action_fields':{k:sorted(v) for k,v in fields(p).items()}} for p in others}
-                output=self._invoke('ultra',RULE+' You are the single coordinator for all equally important residents. Role-play each separately: the private views are separate epistemic compartments. Never use one view as another actor knowledge, never privilege the player. Do not output narration or cross-actor messages unless expressed as a legal say action. Return {"actors":{"actor_id":{"action":{...},"beliefs":[]}}}, every supplied actor exactly once. ',envelopes, min(8192,512+512*len(others)))
-                if not isinstance(output,dict) or set(output)!={'actors'} or not isinstance(output['actors'],dict) or set(output['actors'])!=set(envelopes):raise ValueError('incomplete/extra actor responses; no commit')
-                for p in others:
-                    aid,reply,kind,stats=self._model_decision(p,output['actors'][p['actor']],'ultra');results[aid]=reply;self.routes[aid]=kind;self._record_issues(stats)
+                # A targeted question is decided in a private request per actual
+                # recipient. Other due residents still get a real decision, but
+                # no unrelated private profile or goal enters the reply request.
+                # Ordinary non-dialogue batches retain the one-call Ultra route.
+                addressed=[p for p in others if p.get('pending_speech')]
+                background=[p for p in others if not p.get('pending_speech')]
+                if addressed:
+                    def needs_model(p):
+                        c=p.get('cognition') or {};world=p.get('world') or {};v=p.get('civilization') or {}
+                        history=p.get('history') or []
+                        return not c.get('sleeping') and not world.get('busy') and (
+                            bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                            or max(v.get('drives',{}).values(),default=0)>=.8
+                            or (bool(history) and (len(history)%8==0 or p.get('time',0)//30%8==0)))
+                    active=[p for p in background if needs_model(p)]
+                    for p in background:
+                        if p not in active:
+                            results[p['actor']]=RuleAgent()(p);self.routes[p['actor']]='background-rule'
+                    # Quiet unrelated actors still act under their own local
+                    # rules. Stimulated/urgent/periodic actors get a separate
+                    # model batch instead of being silently dropped.
+                    background=active
+                groups=([('ultra' if len(addressed)==1 else 'ultra-dialogue:'+p['actor'],[p]) for p in addressed]
+                        +([('ultra-background',background)] if background else [])) if addressed else [('ultra',others)]
+                for route_label,group in groups:
+                    envelopes={p['actor']:{'private_view':_model_packet(p),'action_fields':{k:sorted(v) for k,v in fields(p).items()}} for p in group}
+                    direction=('你就是当前收到玩家原话的人。直接根据自己的认知和处境回答，保持独立意愿和自然口语；不知道就说不知道，不替对方作决定。' if group[0].get('pending_speech') else 'You are the single coordinator for all equally important residents. Role-play each separately; the private views are separate epistemic compartments. Never use one view as another actor knowledge; never privilege the player.')
+                    output=self._invoke(route_label,RULE+' '+direction+' Do not output narration. Return {"actors":{"actor_id":{"action":{...},"beliefs":[]}}}, every supplied actor exactly once.',envelopes,min(8192,512+512*len(group)))
+                    if not isinstance(output,dict) or set(output)!={'actors'} or not isinstance(output['actors'],dict) or set(output['actors'])!=set(envelopes):raise ValueError('incomplete/extra actor responses; no commit')
+                    for p in group:
+                        aid,reply,kind,stats=self._model_decision(p,output['actors'][p['actor']],'ultra');results[aid]=reply;self.routes[aid]=kind;self._record_issues(stats)
             else:
                 # Sleeping/busy are deterministic physiological/physical situations. Other due
                 # actors are routed on private stimulation or periodic own-goal reconsideration,
@@ -497,7 +523,7 @@ class LiteWorld:
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
-    def _native_memory_scope(self,player,before,context,packets):
+    def _native_memory_scope(self,player,before,context,packets,action=None):
         # Shared model request still carries strictly actor-owned decision
         # packets. The committed index is complete; prompt retrieval is bounded.
         from engine.acwk import native_scene_index
@@ -517,9 +543,13 @@ class LiteWorld:
             scoped=deepcopy(p)
             scoped['recall'],scoped['native_subjective_memory']=actor_recall(scoped,(state.get('memory') or {}).get(aid,{}) ,memory['subjective'].get(aid,[]))
             others[aid]=scoped
-        current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
-                 'inventory':v.get('inventory',{}),'cash':v.get('cash'),
-                 'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
+        current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[])}
+        # A fixed utterance has no resource mutation. Omitting the player's
+        # ledger from narrator context cannot alter settlement; assertions
+        # are still checked against the full actual post-action state.
+        if not isinstance(action,dict) or action.get('kind')!='say':
+            current.update({'inventory':v.get('inventory',{}),'cash':v.get('cash'),
+                            'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}})
         scoped={**context,'player':player,'public':{**public,'current_player_state':current},
                 'actors':{k:_model_packet(p) for k,p in others.items()},
                 'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
@@ -692,7 +722,7 @@ class LiteWorld:
         if stopped():raise ValueError('native scene cancelled')
         stored={}
         def decide(packets):
-            scoped,others,own=self._native_memory_scope(player,before,context,packets)
+            scoped,others,own=self._native_memory_scope(player,before,context,packets,action=action)
             fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
             _action_safe(own,fixed['action'])
             def valid(aid,a,b):

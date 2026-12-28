@@ -27,6 +27,7 @@ class NativeTxn(unittest.TestCase):
     calls=[]
     def provider(prompt,p,limit):
      calls.append(p)
+     self.assertEqual(set(p['public']['current_player_state']),{'time','place','nearby'})
      return {'prose':'「你叫什么名字？」\n\n对方回答：「我叫'+name+'。」',
              'actors':{aid:{'action':{'kind':'say','targets':['a'],'text':'我叫'+name+'。'} if aid=='b' else {'kind':'wait'},'beliefs':[]} for aid in p['actors']},
              'new_facts':[{'key':'scene.notice_board','category':'established','value':'院中有一块告示牌。'},{'key':'world.rumor','category':'unknown','value':None}],

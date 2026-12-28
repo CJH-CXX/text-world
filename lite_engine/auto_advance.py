@@ -69,15 +69,26 @@ def _obs(p):
 def _events(p):
     return {x['seq'] for x in p.get('civilization',{}).get('recent_events',[]) if isinstance(x,dict) and type(x.get('seq')) is int}
 
-def _interrupted(before,after):
+def _interrupted(before,after,*,practicing=False):
     # Do not inspect other residents' private data. A newly observed event,
     # direct speech, nearby newcomer or incoming ledger transfer is a real
     # decision point. Never reveal unseen activity to the player.
     if _obs(after)-_obs(before):return True
     if _near(after)-_near(before):return True
+    for box in ('gift_inbox','disciple_inbox'):
+        old={x.get('id') for x in before.get(box,[]) if isinstance(x,dict)}
+        if any(isinstance(x,dict) and x.get('id') not in old for x in after.get(box,[])):return True
     seen=_events(before)
-    return any(e.get('seq') not in seen and e.get('actor')!=after['actor']
-               for e in after.get('civilization',{}).get('recent_events',[]))
+    paid=(after.get('civilization',{}).get('practice_session') or before.get('civilization',{}).get('practice_session')) if practicing else None
+    for e in after.get('civilization',{}).get('recent_events',[]):
+        if e.get('seq') in seen or e.get('actor')==after['actor']:continue
+        action=e.get('action') or {}
+        # Knowledge already transmitted in the very course already paid for
+        # is a real result, not a new request. Keep it in the chapter; finish
+        # that session and let the existing stage/next-cost checks decide.
+        if paid and e.get('kind')=='civ_teach' and action=={'kind':'civ_teach','target':after['actor'],'topic':paid['topic']}:continue
+        return True
+    return False
 
 def _urgent(p):
     d=p.get('civilization',{}).get('drives',{})
@@ -201,7 +212,7 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             stop='arrived' if (current.get('world') or {}).get('place')==destination else 'action_conflict';break
         if resting and not current.get('cognition',{}).get('sleeping'):
             stop='rested';break
-        if _interrupted(before,current):stop='new_event';break
+        if _interrupted(before,current,practicing=practicing):stop='new_event';break
         if _urgent(current):stop='urgent_need';break
         if practicing:
             if current.get('civilization',{}).get('practice_session'):

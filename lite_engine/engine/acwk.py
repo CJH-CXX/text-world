@@ -319,6 +319,10 @@ class Kernel:
                     # settle the exact player action before any dependent NPC.
                     actors=[force_actor]+sorted((set(actors)|speech_targets)-{force_actor})
         packets=[self.packet(s,a) for a in actors]
+        if speech_targets:
+            # The denomination is trusted root metadata, not an actor's guess.
+            from presentation_units import currency_for_metadata
+            denomination=currency_for_metadata(json.loads(self.db.execute('SELECT body FROM log WHERE seq=1').fetchone()[0]))
         for p in packets:
             if p['actor'] not in speech_targets:continue
             # All extra context is from this recipient's own immediate place
@@ -327,7 +331,13 @@ class Kernel:
             p['pending_speech']={'speaker':force_actor,'text':words,'condition':'player_utterance_must_settle_first',
                 'place_label':str(loc.get('label',place))[:120],
                 'routes':[str(s['world']['places'].get(r['to'],{}).get('label',r['to']))[:120] for r in p['world'].get('routes',[])][:12],
-                'own_jobs':[{'label':str(j.get('label',''))[:120],'open':j.get('capacity',0)>(j.get('used',0) if j.get('period')==t//1440 else 0)} for j in (s.get('civilization',{}).get('jobs') or {}).values() if j.get('place')==place and j.get('employer')==p['actor']][:12]}
+                'currency_name':denomination,
+                'own_jobs':[{'label':str(j.get('label',''))[:120],
+                             'open':j.get('capacity',0)>(j.get('used',0) if j.get('period')==t//1440 else 0),
+                             'remaining':max(0,j.get('capacity',0)-(j.get('used',0) if j.get('period')==t//1440 else 0)),
+                             'wage':j.get('wage'),
+                             'funded':s.get('civilization',{}).get('cash',{}).get(p['actor'],0)>=j.get('wage',0)}
+                            for j in (s.get('civilization',{}).get('jobs') or {}).values() if j.get('place')==place and j.get('employer')==p['actor']][:12]}
 
         if batch_decide is not None:
             replies=batch_decide(deepcopy(packets))

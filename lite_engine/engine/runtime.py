@@ -35,6 +35,21 @@ def _dialogue_reply(p):
         routes=pending.get('routes') or []
         if routes:return '从这里能去'+ '、'.join(routes)+'。'
         return '我不知道从这里还有哪条路。'
+    if re.search(r'工作|帮工|活计|干活|谋生|挣钱|赚灵石|打工|招工|缺帮手|找帮手|招帮手|缺人(?:吗|么|不)|还(?:需|要)人',q):
+        own=[j for j in pending.get('own_jobs',[]) if j.get('label')]
+        jobs=[j for j in own if j.get('open') and j.get('funded',True)]
+        other=[j for j in v.get('jobs',{}).values() if j.get('remaining',0)>0 and j.get('label')]
+        currency=pending.get('currency_name')
+        def describe(j):
+            label=j['label'];pay=j.get('wage')
+            detail=('，一次'+str(pay)+currency) if type(pay) is int and isinstance(currency,str) and currency and currency!='通用货币' else ''
+            return label+detail
+        if jobs:
+            job=jobs[0];slots=job.get('remaining')
+            return '有，'+describe(job)+('，还有'+str(slots)+'个名额' if type(slots) is int and slots>0 else '')+'。你有空的话，我们再谈。'
+        if own and not other:return '我这儿现在没有能安排的活，先别白跑。'
+        if other:return '附近有'+describe(other[0])+'，你去问问那边的人吧。'
+        return '眼下没看到合适的活儿，有消息再说。'
     if re.search(r'宗门|门派|师门|组织',q):
         groups=v.get('groups',{});own=[(g,x) for g,x in groups.items() if p['actor'] in x.get('members',{})]
         if re.search(r'收徒|拜师|做(?:你|我)的弟子|加入|入门',q):
@@ -45,12 +60,6 @@ def _dialogue_reply(p):
                 return '我知道'+label+'现在有'+str(len(g['members']))+'名正式成员。弟子身份我不能乱说。'
             if label and ('你' in q or '哪个' in q):return '我属于'+label+'。'
         return '宗门的事我所知不多，不能随便告诉你一个答案。'
-    if re.search(r'工作|帮工|活计|干活|谋生|挣钱|赚灵石|打工|招工|任务',q):
-        jobs=[j['label'] for j in pending.get('own_jobs',[]) if j.get('open') and j.get('label')]
-        other=[j.get('label') for j in v.get('jobs',{}).values() if j.get('remaining',0)>0 and j.get('label')]
-        if jobs:return ('我这里有'+jobs[0]+'的活，愿意做的话可以再谈。')
-        if other:return '我知道附近有'+other[0]+'的活，你可以去问问。'
-        return '眼下我没看到合适的活计，别听我乱介绍。'
     if re.search(r'教我|擅长|会什么|什么功法|修习|功法|技能|懂什么|修为|境界',q):
         labels={'herbal_knowledge':'药草知识','repair_knowledge':'器械维护','service_knowledge':'服务技艺'}
         known=[labels.get(k,k) for k,b in v.get('knowledge',{}).items() if b.get('understanding',0)>=400 and isinstance(k,str) and (k in labels or re.fullmatch(r'[\u3400-\u9fff]{1,30}',k))]
