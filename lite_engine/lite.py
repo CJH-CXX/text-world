@@ -491,32 +491,49 @@ class LiteWorld:
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
+    def _native_memory_scope(self,player,before,context,packets):
+        # Shared model request still carries strictly actor-owned decision
+        # packets. The committed index is complete; prompt retrieval is bounded.
+        from engine.acwk import native_scene_index
+        from ane_engine.native_memory import typed_memory,actor_recall,scene_memory,select_status
+        by={p['actor']:p for p in packets}
+        if player not in by:raise ValueError('native player not due')
+        rows=self.kernel.records()[:before];state=self.kernel.state(through=before)
+        own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
+        public=deepcopy(context.get('public',{}));memory=typed_memory(rows,player)
+        query=str(public.get('player_input',''))[:1000]
+        if 'recent_scenes' not in public:
+            public.update(scene_memory(rows,player,query))
+        public['objective_uncertainty']=select_status(memory['status'],query)
+        others={}
+        for aid,p in by.items():
+            if aid==player:continue
+            scoped=deepcopy(p)
+            scoped['recall'],scoped['native_subjective_memory']=actor_recall(scoped,(state.get('memory') or {}).get(aid,{}) ,memory['subjective'].get(aid,[]))
+            others[aid]=scoped
+        current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
+                 'inventory':v.get('inventory',{}),'cash':v.get('cash'),
+                 'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
+        scoped={**context,'player':player,'public':{**public,'current_player_state':current},
+                'actors':{k:_model_packet(p) for k,p in others.items()},
+                'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
+        return scoped,others,own
     def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None):
         '''Experimental one-call scene proposal then transactional settlement.
         Unlike normal NPC routing, the narrative and all exact due intents
         are proposed together. The legacy engine still settles actual state.
         '''
-        from engine.acwk import native_scene_index
         from ane_engine.native_scene import create_proposal
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         if not isinstance(context,dict) or provider is None or not isinstance(action,dict):raise ValueError('native scene context unavailable')
         stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
         if stopped():raise ValueError('native scene cancelled')
-        past=native_scene_index(self.kernel.records());stored={}
+        stored={}
         def decide(packets):
-            by={p['actor']:p for p in packets}
-            if player not in by:raise ValueError('native player not due')
-            fixed=validate(by[player],{'action':deepcopy(action),'beliefs':[]})
-            _action_safe(by[player],fixed['action'])
-            others={k:v for k,v in by.items() if k!=player}
-            own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
-            current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
-                     'inventory':v.get('inventory',{}),'cash':v.get('cash'),
-                     'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
-            scoped={**context,'player':player,'public':{**context.get('public',{}),'current_player_state':current},
-                    'actors':{k:_model_packet(p) for k,p in others.items()},
-                    'established_facts':{**context.get('established_facts',{}),**past}}
+            scoped,others,own=self._native_memory_scope(player,before,context,packets)
+            fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
+            _action_safe(own,fixed['action'])
             def valid(aid,a,b):
                 if aid not in others:return False
                 try:

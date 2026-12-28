@@ -104,17 +104,17 @@ def brief_scene_fallback(w,seq):
  return ''
 
 def native_context(w,id,root,words):
- # Bounded public chapter memory. The model adapter adds only the due
- # actors' own private packets and actual current action/knowledge.
- end=revision(w.kernel);recent=[]
- for seq in range(max(2,end-12),end+1):
-  scene=native_scene_at(w.kernel,seq)
-  if scene is not None:recent.append(scene['prose'][-900:])
+ # Narrator-only history is selected by relevance across actual prior
+ # events; NPC-specific memory is provided separately by native_step.
+ from ane_engine.native_memory import scene_memory
+ end=revision(w.kernel);rows=w.kernel.records()[:end]
+ visible=collect(w.kernel,'actor','a',0,end)['facts']
+ history=scene_memory(rows,'a',str(words or '')[:500],visible)
  with closing(Studio(root/'reader.db')) as st:
   pref=episodes.prefs(st,PLAYER)
  m=metadata(w)
  return {'public':{'world':{'title':book(w,id,root)['title'],'genre':m['textworld']['family']},
-         'recent_scenes':recent[-4:],'narrative_preferences':{k:pref[k] for k in ('style','pace','dialogue','psychology','detail','perspective','custom_style') if k in pref},
+         **history,'narrative_preferences':{k:pref[k] for k in ('style','pace','dialogue','psychology','detail','perspective','custom_style') if k in pref},
          'player_input':str(words or '')[:500],'confirmed_author_notes':editor.author_context(root,id)},
          'start_time':w.view('a')['time']}
 

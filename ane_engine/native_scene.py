@@ -6,6 +6,7 @@ new facts. A candidate's prose is expressly NOT committed or publishable.
 from copy import deepcopy
 import json,re,math
 from .presentation import safe_error
+from .native_memory import select_established,privacy_terms
 
 CORE_PROMPT="""你是一个持续演化的开放文字世界的叙事者与模拟者。
 根据已有世界背景、人物经历、当前处境和玩家行动，自主推演接下来发生的事情，并以自然、成熟、流畅的中文小说形式呈现。
@@ -63,25 +64,35 @@ def _prepare(context,action):
     if any(not isinstance(k,str) or not _KEY.fullmatch(k) for k in established):raise ValueError('invalid_established_key')
     fixed=_atom(action)
     if not isinstance(fixed.get('kind'),str) or not _KEY.fullmatch(fixed['kind']):raise ValueError('invalid_player_action')
+    # Full source map remains local for the immutable validator. Prompt
+    # selection searches all prior facts, not the first/last N dictionary keys.
+    public_raw=public
     public=_compact(public);npc={k:_compact(v) for k,v in actors.items() if k!=player}
-    # Existing facts, including those outside the compact prompt, are validated
-    # against their complete caller-supplied mapping, not the truncated copy.
+    for aid,scoped in npc.items():
+        # "key" in a verified lore record is an identifier rather than an API
+        # credential. Keep these explicitly typed owner-local fields intact.
+        owned=actors[aid].get('native_subjective_memory')
+        if isinstance(owned,list):
+            scoped['native_subjective_memory']=[{k:deepcopy(f[k]) for k in ('key','category','value','actor','revision') if k in f}
+                                                for f in owned[:8] if isinstance(f,dict) and f.get('actor')==aid]
+    statuses=public_raw.get('objective_uncertainty')
+    if isinstance(statuses,list):
+        public['objective_uncertainty']=[{k:deepcopy(f[k]) for k in ('key','category','value','revision') if k in f}
+                                         for f in statuses[:16] if isinstance(f,dict) and f.get('category') in ('unknown','undefined') and f.get('value') is None]
+    query=' '.join((str(public_raw.get('player_input',''))[:800],_js(fixed),str(public_raw.get('current_player_state',{}).get('place',''))))
+    selected,index=select_established(established,query)
     payload={'schema':_VERSION,'player':player,'action':fixed,'public':public,'actors':npc,
-             'established_facts':_compact(established),'output_contract':_CONTRACT}
+             'established_facts':selected,'established_index':index,'output_contract':_CONTRACT}
+    # Keep due actor packets whole; trim only optional narrator context and
+    # reselect lore by relevance if request budget is tight.
+    for name in ('past_visible_events','recent_scenes','relevant_scenes'):
+        while len(_js(payload))>48000 and isinstance(public.get(name),list) and len(public[name])>1:public[name].pop(0)
+    if len(_js(payload))>48000:
+        payload['established_facts'],payload['established_index']=select_established(established,query,max_chars=5000,max_values=32)
     if len(_js(payload))>48000:raise ValueError('context_budget')
     protected=context.get('protected_texts',[])
     if not isinstance(protected,(tuple,list)) or len(protected)>128 or any(not isinstance(x,str) for x in protected):raise ValueError('invalid_protected_texts')
-    private=set(x for x in protected if len(x)>=4)
-    def scan(v,inside=False):
-        if isinstance(v,dict):
-            for k,x in v.items():scan(x,inside or k in _PRIVATE_FIELDS)
-        elif isinstance(v,list):
-            for x in v:scan(x,inside)
-        elif inside and isinstance(v,str) and len(v)>=8:private.add(v)
-    for packet in actors.values():scan(packet)
-    known=_js({'public':public,'action':fixed})
-    private={x for x in private if x not in known}
-    return payload,private
+    return payload,privacy_terms(actors,public_raw,fixed,protected)
 
 def _result(status,issues=(),*,prose='',actors=None,new_facts=None,assertions=None):
     return {'schema':_VERSION,'status':status,'draft_prose':prose,'actors':actors or {},
@@ -113,14 +124,13 @@ def validate_proposal(raw,context,*,action,validator=None):
     issues=[]
     def fail(code,path='root',level='P0'):
         issues.append(_issue(level,code,path))
-    try:packet,private=_prepare(context,action);raw=_object(raw)
+    try:packet,privacy=_prepare(context,action);raw=_object(raw)
     except (ValueError,TypeError,OverflowError,RecursionError):
         return _result('rejected',[_issue('P0','invalid_envelope','root')])
     if set(raw)-{'prose','actors','new_facts','assertions'}:
         return _result('rejected',[_issue('P0','unknown_top_level_fields','root')])
     prose=raw.get('prose')
     if not isinstance(prose,str) or not prose.strip() or len(prose)>12000:fail('invalid_prose','prose')
-    elif any(t in prose for t in private):fail('private_text_in_public_prose','prose')
     elif re.search(r'</?(?:think|analysis|reasoning)\b',prose,re.I):fail('reasoning_not_prose','prose')
     actors={};facts=[];assertions=[]
     proposed=raw.get('actors',{})
@@ -138,12 +148,25 @@ def validate_proposal(raw,context,*,action,validator=None):
             actor_action=entry['action'];kind=actor_action.get('kind')
             beliefs=entry.get('beliefs',[])
             if not isinstance(kind,str) or not _KEY.fullmatch(kind) or not isinstance(beliefs,list) or len(beliefs)>12 or any(not isinstance(x,dict) for x in beliefs):fail('invalid_actor_decision',path);continue
+            hidden=privacy['foreign'].get(aid,set())
+            if any(t in _js(entry) for t in hidden):fail('foreign_actor_private_memory',path);continue
             if 'beliefs' not in entry:issues.append(_issue('P1','missing_beliefs_defaulted',path,True))
             if validator is not None:
                 try:valid=validator(aid,deepcopy(actor_action),deepcopy(beliefs)) is True
                 except Exception:valid=False
                 if not valid:fail('actor_action_validator_rejected',path);continue
             actors[aid]={'action':deepcopy(actor_action),'beliefs':deepcopy(beliefs)}
+    # A character may disclose its OWN previously private knowledge via
+    # an exact current proposed utterance to the player. It remains testimony,
+    # not objective canon. Never allow a protected opaque canary or another
+    # actor's memory to reach the narrator through an unrelated action.
+    disclosed=set()
+    for aid,entry in actors.items():
+        a=entry['action']
+        if a.get('kind')=='say' and isinstance(a.get('targets'),list) and packet['player'] in a['targets'] and isinstance(a.get('text'),str):
+            disclosed.update(t for t in privacy['by_actor'].get(aid,()) if t in a['text'] and t not in privacy['absolute'])
+    if isinstance(prose,str) and any(t in prose for t in privacy['reader_hidden']-disclosed):
+        fail('private_text_in_public_prose','prose')
     rawfacts=raw.get('new_facts',[])
     if 'new_facts' not in raw:issues.append(_issue('P1','missing_new_facts_defaulted','new_facts',True))
     seen=set()
@@ -158,9 +181,13 @@ def validate_proposal(raw,context,*,action,validator=None):
                 if not isinstance(owner,str) or owner not in set(packet['actors'])|{packet['player']}:fail('unknown_subjective_actor',path);continue
                 if owner==packet['player']:fail('player_belief_invented',path);continue
             elif owner is not None:fail('objective_fact_has_owner',path);continue
-            if category=='established' and (not isinstance(value,str) or not value.strip() or len(value)>600 or any(t in value for t in private)):
+            if category=='subjective' and any(t in _js(value) for t in privacy['foreign'].get(owner,())):
+                fail('foreign_actor_private_memory',path);continue
+            if category=='established' and (not isinstance(value,str) or not value.strip() or len(value)>600 or any(t in value for t in privacy['reader_hidden'])):
                 fail('invalid_or_private_objective_detail',path);continue
             if category in {'undefined','unknown'} and value is not None:fail('unknown_fact_cannot_assert_value',path,'P1');continue
+            if category in {'unknown','undefined'} and key in context.get('established_facts',{}):
+                fail('established_fact_cannot_be_unknown',path);continue
             if category=='established' and key in context.get('established_facts',{}):
                 # Type-sensitive JSON equality: true cannot overwrite one.
                 if _js(value)!=_js(context['established_facts'][key]):fail('established_fact_conflict',path);continue
