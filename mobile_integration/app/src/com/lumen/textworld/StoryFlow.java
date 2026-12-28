@@ -23,7 +23,7 @@ final class StoryFlow {
     private final AdvisorRuleFlow advisorRules;
     private final AuthorDesk author;
     private int desk;
-    private String world="", draft="", question="";
+    private String world="", draft="", question="", nativeNotice="";
     private final ArrayList<JSONObject> turns=new ArrayList<>();
     private final LinkedHashMap<Integer,JSONObject> selected=new LinkedHashMap<>();
     private final ArrayList<TextView> prose=new ArrayList<>();
@@ -44,7 +44,7 @@ final class StoryFlow {
         final String words; final JSONObject args; final int revision;
         final int historySize; boolean active=true; String error="",phase="等待请求",reason="";
         String bubble; StringBuilder live=new StringBuilder();int nextParagraph=0,committedRevision=0;
-        PythonBridge.StreamSession session;
+        PythonBridge.StreamSession session; boolean nativeDraft;
         Pending(String w,JSONObject q,int r,int n){words=w;bubble=w;args=q;revision=r;historySize=n;}
         boolean stopped(){return session!=null&&session.cancelled();}
     }
@@ -67,6 +67,7 @@ final class StoryFlow {
     }
     private void onStream(Pending p,JSONObject e){
         if(!p.active||a.isDestroyed()||a.isFinishing())return;
+        if(p.nativeDraft&&p.committedRevision<=p.revision&&!"phase".equals(e.optString("type")))return;
         String type=e.optString("type");
         if("phase".equals(type)){
             switch(e.optString("stage")){
@@ -261,7 +262,7 @@ final class StoryFlow {
                 readerPositions.put(world,Math.max(0,offset));
                 while(readerPositions.size()>24)readerPositions.remove(readerPositions.keySet().iterator().next());
             }
-            draft="";question="";advisorOffset=0;offset=readerPositions.getOrDefault(id,0);advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
+            draft="";question="";nativeNotice="";advisorOffset=0;offset=readerPositions.getOrDefault(id,0);advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
             desk=0;
         }
         world=id;selected.clear();expanded=false;showChoices=true;multiMode=false;extraShown=0;planWarning="";input=null;
@@ -416,9 +417,11 @@ final class StoryFlow {
         }
         if(actionPending!=null){
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
-            pendingBubble(waiting,actionPending,true);
+            pendingBubble(waiting,actionPending,!actionPending.nativeDraft);
             if(!actionPending.active){
-                if(actionPending.args.has("practice_goal_token"))
+                if(actionPending.nativeDraft)
+                    a.margin(waiting,smallLink("核对世界，不重复发送",a.ACCENT,()->checkAction(false)),2,6);
+                else if(actionPending.args.has("practice_goal_token"))
                     a.margin(waiting,smallLink("刷新世界，重新预览阶段",a.ACCENT,()->checkAction(false)),2,6);
                 else{
                     a.margin(waiting,smallLink(a.useApi?"核对后重试（可能再次计费）":"核对后重试",a.ACCENT,()->checkAction(true)),2,1);
@@ -797,12 +800,70 @@ final class StoryFlow {
             }else if(logFailed)a.toast("行动已结算，但本机对话记录保存失败");
         },msg->{pending.active=false;pending.error=msg+(plan!=null&&!plan.queue.isEmpty()?"；后续行动已停止。":"");jumpReader=true;redrawGame();});
     }
+    private void submitNative(String words,NativeIntentProtocol.Result preview){
+        if(a.busy||a.view==null||actionPending!=null||!selected.isEmpty()||
+                !world.equals(a.current)||!"reader".equals(a.page)||!NativeIntentProtocol.enabled(a.view))return;
+        final int revision=a.view.optInt("revision");final String save=world;
+        final String bubble=preview==null?words:words+"\n→ "+preview.display;
+        final JSONObject request;
+        if(preview==null){
+            request=obj("op","act","id",save,"revision",revision,"intent",words,"display_words",bubble);
+            if(!a.online(request))return;
+        }else{
+            if(!preview.matches(a.view,world)){a.toast("场景已变化，请重新输入行动。");return;}
+            // No a.online() here. The exact token settles offline, once.
+            request=preview.confirmRequest(a.view,world,bubble);
+        }
+        nativeNotice="";draft=words;
+        final Pending p=streamPending(new Pending(words,obj("intent",words),revision,0));
+        p.nativeDraft=true;p.bubble=bubble;p.phase=preview==null?"正在理解行动…":"正在核对已确认的行动…";actionPending=p;
+        a.hideKeyboard();
+        // Until a revision actually commits, retain the draft and the
+        // unchanged chapter. Do not add a player bubble or reveal a turn.
+        a.runStreamJob(p.phase,p.session,()->{
+            JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,p.session);
+            NativeIntentProtocol.Result result=new NativeIntentProtocol.Result(r,save,revision);
+            if(preview!=null&&!result.committed)throw new IllegalStateException("确认结果未结算，请核对世界。");
+            if(result.committed)try{log.record(save,turn(r,bubble));}catch(SQLiteException e){logFailed=true;}
+            return r;
+        },r->{
+            NativeIntentProtocol.Result result=new NativeIntentProtocol.Result(r,save,revision);
+            actionPending=null;
+            if(!result.committed){
+                // These responses are proposals or clarification, not read
+                // updates. Never assign a.view, append prose, or clear input.
+                nativeNotice=p.stopped()?"已停止，世界未推进。":result.confirmation?"尚未执行。可确认，或修改输入后再发。":result.notice();
+                redrawGame();
+                if(result.confirmation&&!p.stopped()&&preview==null&&"reader".equals(a.page)&&result.matches(a.view,world)){
+                    ReadingActionSheet.confirm(a,"确认解析出的行动",Collections.singletonList(result.display),
+                        result.riskNotice()+"\n确认后只结算，不再请求模型；取消不会推进世界。","确认执行",()->submitNative(words,result));
+                }else if(!nativeNotice.isEmpty())a.toast(nativeNotice);
+                return;
+            }
+            nativeNotice="";
+            // The submitter may have edited a different draft while waiting;
+            // only clear the exact submitted text.
+            if(input!=null&&"reader".equals(inputChannel)&&input.getText().toString().trim().equals(words))input.setText("");
+            if(draft.trim().equals(words))draft="";
+            a.view=r;expanded=false;showChoices=true;selected.clear();multiMode=false;extraShown=0;planWarning="";
+            turns.add(turn(r,bubble));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
+            redrawGame();
+            if(logFailed)a.toast("行动已结算，但本机对话记录保存失败");
+        },msg->{
+            // Failure may be a dropped response after settlement; reconcile
+            // by reading the world. Never repeat paid inference or token.
+            p.active=false;p.error=msg;nativeNotice="行动结果未确认；请先核对世界。";redrawGame();
+        });
+    }
+
     private void checkAction(boolean retry){
         Pending p=actionPending;if(p==null||p.active||a.busy)return;
         a.runJob("核对真实存档版本…",()->PythonBridge.invoke(a.getApplicationContext(),obj("op","read","id",world)),r->{
             if(r.optInt("revision")!=p.revision){
+                if(p.nativeDraft){nativeNotice="";if(input!=null&&"reader".equals(inputChannel)&&input.getText().toString().trim().equals(p.words))input.setText("");if(draft.trim().equals(p.words))draft="";}
                 actionPending=null;a.open(world);a.toast("存档已经变化，未重复执行这次行动。");return;
             }
+            if(p.nativeDraft){actionPending=null;nativeNotice="世界未推进，可以修改原输入后重新发送。";redrawGame();return;}
             if(p.args.has("practice_goal_token")){
                 actionPending=null;a.view=r;jumpReader=true;redrawGame();a.toast("旧阶段授权不再发送。请按当前已付进度重新预览。");return;
             }
@@ -833,6 +894,7 @@ final class StoryFlow {
             if(advisor){if(advicePending!=null){a.toast("请先核对上一条问答状态。");return;}ask(words);}
             else if(actionPending!=null)a.toast("请先核对上一条行动状态。");
             else if(!selected.isEmpty())a.toast("已选择行动。请先确认或清空选项，再发送文字。");
+            else if(NativeIntentProtocol.enabled(a.view))submitNative(words,null);
             else{
                 JSONArray choices=a.view.optJSONArray("actions");boolean matched=false;
                 if(choices!=null)for(int i=0;i<choices.length();i++){
@@ -844,6 +906,7 @@ final class StoryFlow {
         });
         send.setBackground(a.ripple(a.ACCENT,24));row.addView(send,a.dp(48),a.dp(48));
         LinearLayout box=a.col();a.pad(box,12,4);
+        if(!advisor&&!nativeNotice.isEmpty()){TextView hint=a.text(nativeNotice,12,a.MUTED);hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);a.margin(box,hint,1,2);}
         box.addView(row);a.dock.addView(box);
         // Focusing the editor (including IME resize) does not move the reading position.
     }
@@ -866,8 +929,10 @@ final class StoryFlow {
         });
     }
     private void propose(){
+        if(a.busy||actionPending!=null||input==null||a.view==null)return;
         String t=input.getText().toString().trim();
         if(t.isEmpty()){input.setError("请先输入想做的事");return;}
+        if(NativeIntentProtocol.enabled(a.view)){if(t.codePointCount(0,t.length())>500){input.setError("最多 500 字");return;}submitNative(t,null);return;}
         JSONObject q=obj("op","propose_action","revision",a.view.optInt("revision"),"id",world,"intent",t);
         if(!a.online(q))return;
         a.req(q,r->{

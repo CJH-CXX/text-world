@@ -110,6 +110,9 @@ PYTHONPATH="assets:..:../lite_engine" python -B tests/make_goal_fixtures.py .. "
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/PracticeGoalProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.PracticeGoalProtocolTest "$DECODER/v032-goal.json"
 python -B tests/test_practice_goal_ui_contract.py
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/NativeIntentProtocolTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.NativeIntentProtocolTest
+python -B tests/test_native_intent_ui_contract.py
 PYTHONPATH="assets:..:../lite_engine" python -B tests/make_advisor_rule_fixtures.py .. "$DECODER/v033-advisor.json"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/AdvisorRuleProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.AdvisorRuleProtocolTest "$DECODER/v033-advisor.json"
