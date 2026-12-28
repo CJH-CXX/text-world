@@ -1,0 +1,206 @@
+package com.lumen.textworld;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import static com.lumen.textworld.MainActivity.obj;
+
+/** Test APK only. Install two host-produced 24-turn synthetic histories via
+ * the real mobile dispatcher, inspect actual views and leave the log intact. */
+public final class V2ChronicleInstrumentation extends Instrumentation {
+    private boolean allowed;
+    private String phase="boot";
+    private MainActivity activity;
+    private interface Check { boolean ok() throws Exception; }
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        allowed=args!=null && "true".equals(args.getString("disposable_emulator"))
+                && ("ranchu".equals(Build.HARDWARE)||"goldfish".equals(Build.HARDWARE));
+        start();
+    }
+
+    private static void need(boolean ok,String why) {
+        if(!ok)throw new IllegalStateException(why);
+    }
+
+    private boolean ui(Check check)throws Exception {
+        boolean[] result={false};Exception[] failure={null};
+        runOnMainSync(()->{try{result[0]=check.ok();}catch(Exception e){failure[0]=e;}});
+        if(failure[0]!=null)throw failure[0];
+        return result[0];
+    }
+
+    private void await(Check check,String why)throws Exception {
+        for(int attempt=0;attempt<300;attempt++){
+            if(ui(check))return;
+            SystemClock.sleep(100);
+        }
+        throw new IllegalStateException(why);
+    }
+
+    private JSONObject invoke(JSONObject request)throws Exception {
+        return PythonBridge.invoke(getTargetContext(),request);
+    }
+
+    private String asset(String name)throws Exception {
+        try(InputStream input=getContext().getAssets().open("qa-v2-"+name+".json");
+            ByteArrayOutputStream data=new ByteArrayOutputStream()){
+            byte[] buffer=new byte[16384];int count;
+            while((count=input.read(buffer))!=-1)data.write(buffer,0,count);
+            return new String(data.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
+
+    private static View find(View root,String label){
+        if(root==null||!root.isShown())return null;
+        if(root instanceof TextView&&((TextView)root).getText().toString().contains(label))return root;
+        if(root instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)root;
+            for(int i=0;i<group.getChildCount();i++){
+                View child=find(group.getChildAt(i),label);
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+
+    private boolean show(String label){
+        View item=find(activity.root,label);
+        if(item==null||item.getWidth()==0)return false;
+        item.requestRectangleOnScreen(new Rect(0,0,item.getWidth(),item.getHeight()),true);
+        Rect visible=new Rect();
+        return item.getGlobalVisibleRect(visible)&&visible.height()>0&&visible.width()>0;
+    }
+
+    private void click(String label)throws Exception {
+        await(()->show(label),"not visible: "+label);
+        need(ui(()->{
+            View item=find(activity.root,label);
+            while(item!=null&&!item.isClickable())
+                item=item.getParent() instanceof View?(View)item.getParent():null;
+            return item!=null&&item.isEnabled()&&item.performClick();
+        }),"not clickable: "+label);
+    }
+
+    private void tab(int index,String page)throws Exception {
+        need(ui(()->activity.nav.getChildAt(index).performClick()),"navigation click failed");
+        await(()->!activity.busy&&page.equals(activity.page)&&activity.nav.getChildAt(index).isSelected(),
+              "navigation did not activate "+page);
+    }
+
+    private void capture(String name,Bundle report) {
+        // Optional evidence from disposable worlds only; screenshots are
+        // separate from the mandatory view and transaction assertions.
+        try{
+            waitForIdleSync();
+            Bitmap image=getUiAutomation().takeScreenshot();
+            File dir=activity.getExternalFilesDir(null);
+            if(image==null||dir==null)return;
+            try(FileOutputStream stream=new FileOutputStream(new File(dir,"v2-"+name+".png"))){
+                if(image.compress(Bitmap.CompressFormat.PNG,100,stream))
+                    report.putString(name+"_screenshot","captured");
+            }finally{image.recycle();}
+        }catch(Exception e){report.putString(name+"_screenshot","unavailable");}
+    }
+
+    private void inspect(String name,boolean system,Bundle report)throws Exception {
+        phase=name+"_restore";
+        String archive=asset(name);
+        String id=invoke(obj("op","backup_import","content",archive)).getString("id");
+        JSONObject old=invoke(obj("op","read","id",id));
+        need("legacy".equals(old.getString("narrative_mode")),"restore enabled network mode");
+        int rev=old.getInt("revision");
+        need(rev==25&&old.getString("text").contains("痕迹到门口就断了"),"incorrect restored text");
+        JSONArray history=invoke(obj("op","history","id",id,"end",rev)).getJSONArray("lines");
+        need(history.length()==10&&old.getString("text").equals(history.getString(9)),"history mismatch");
+        need(old.getJSONObject("panel").getBoolean("system_enabled")==system,"system mismatch");
+        JSONObject nativeRead=invoke(obj("op","narrative_mode","id",id,"revision",rev,"mode","native"));
+        need(nativeRead.getInt("revision")==rev,"mode switch added an event");
+        boolean real=false;
+        JSONArray options=nativeRead.getJSONArray("actions");
+        for(int index=0;index<options.length();index++){
+            JSONObject item=options.getJSONObject(index);
+            if(!"查看地面划痕".equals(item.optString("label")))continue;
+            JSONArray step=item.getJSONArray("local_step");
+            real=step.length()==2&&"inspect".equals(step.getString(0))&&"地面划痕".equals(step.getString(1))
+                 &&item.getString("id").length()==20;
+        }
+        need(real,"missing bound local action");
+        phase=name+"_reader";
+        runOnMainSync(()->activity.open(id));
+        await(()->!activity.busy&&"reader".equals(activity.page)&&id.equals(activity.current)
+                &&activity.nav.isShown()&&activity.nav.getHeight()>0,"reader not ready");
+        String[] labels=system?new String[]{"剧情互动","系统","世界意识"}:new String[]{"剧情互动","世界意识"};
+        need(ui(()->{
+            if(activity.nav.getChildCount()!=labels.length)return false;
+            for(int i=0;i<labels.length;i++){
+                View item=activity.nav.getChildAt(i);
+                if(!(item instanceof ImageButton)||!labels[i].contentEquals(item.getContentDescription())
+                    ||item.getHeight()<activity.dp(48)||item.getWidth()<activity.dp(48)
+                    ||((ImageButton)item).getDrawable()==null||!item.isClickable())return false;
+            }
+            return true;
+        }),"icon count, label or tap area");
+        await(()->show("痕迹到门口就断了"),"prose did not render");
+        await(()->show("查看地面划痕"),"real scene option did not render");
+        capture(name,report);
+        phase=name+"_select";
+        click("多选");
+        click("查看地面划痕");
+        await(()->show("已选 1 项"),"local selection was lost");
+        click("清空");
+        await(()->find(activity.root,"已选 1 项")==null,"selection was not cleared");
+        phase=name+"_navigation";
+        if(system){tab(1,"system");tab(0,"reader");}
+        tab(labels.length-1,"advisor");
+        tab(0,"reader");
+        await(()->show("痕迹到门口就断了"),"lost prose after switching tabs");
+        JSONObject read=invoke(obj("op","read","id",id));
+        need(read.getInt("revision")==rev&&old.getString("text").equals(read.getString("text")),
+             "selection or navigation advanced world");
+        need(archive.equals(invoke(obj("op","backup_export","id",id)).getString("content")),
+             "archive changed on replay or navigation");
+        report.putString(name+"_replay_and_icons","true");
+    }
+
+    @Override public void onStart() {
+        Bundle report=new Bundle();int code=Activity.RESULT_CANCELED;
+        try{
+            need(allowed,"disposable emulator required");
+            Intent launch=new Intent(Intent.ACTION_MAIN)
+                .setClassName(getTargetContext().getPackageName(),MainActivity.class.getName())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            activity=(MainActivity)startActivitySync(launch);
+            await(()->!activity.busy&&!"boot".equals(activity.page),"application boot");
+            need(ui(()->!activity.useApi),"offline QA required");
+            long calls=invoke(obj("op","usage")).getLong("calls");
+            inspect("cultivation",true,report);
+            inspect("campus",false,report);
+            need(invoke(obj("op","usage")).getLong("calls")==calls,"unexpected provider request");
+            report.putString("no_online_or_state_change","true");
+            code=Activity.RESULT_OK;
+        }catch(Throwable failure){
+            report.putString("phase",phase);
+            report.putString("failure",failure.getClass().getSimpleName()+" "+failure.getMessage());
+        }
+        finish(code,report);
+    }
+}

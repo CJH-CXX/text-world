@@ -11,4 +11,5 @@
   <instrumentation android:name="com.lumen.textworld.V033AdvisorRuleInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
   <instrumentation android:name="com.lumen.textworld.V033DiscipleInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
   <instrumentation android:name="com.lumen.textworld.V034OrganizationInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
+  <instrumentation android:name="com.lumen.textworld.V2ChronicleInstrumentation" android:targetPackage="com.lumen.textworld.next" android:functionalTest="true"/>
 </manifest>

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/V034OrganizationInstrumentation.java" "tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V2ChronicleInstrumentation.java" "tests/keystore/V034OrganizationInstrumentation.java" "tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -24,6 +24,13 @@ x['history']=[
 Path(sys.argv[1]).write_text(json.dumps(x,ensure_ascii=False),'utf8')
 QAFIX
 mkdir -p "$D/instrument-assets"
+if [[ -z "${TW_CHRONICLE_QA:-}" ]];then
+ TW_CHRONICLE_QA="$D/chronicle"
+ mkdir -p "$TW_CHRONICLE_QA" "$D/native-game"
+ unzip -q built/assets/game.zip -d "$D/native-game"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_longplay.py --assets "$TW_CHRONICLE_QA"
+fi
+cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation}.json "$D/instrument-assets/"
 PYTHONPATH="tests:assets:..:../lite_engine" python -B - "$D/instrument-assets/qa-actor-spawn.json" <<'QASPAWN'
 import json,sys
 from pathlib import Path
@@ -111,6 +118,11 @@ v033_run(){
   if ! grep -q "$flag=true" "$D/$name.txt";then echo "Missing real device marker: $flag";V033_RC=1;fi
  done
 }
+v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons no_online_or_state_change
+for world in cultivation campus;do
+ file="/sdcard/Android/data/com.lumen.textworld.next/files/v2-$world.png"
+ if "${A[@]}" shell test -s "$file";then "${A[@]}" pull "$file" "evidence/v2-chronicle-$world.png";fi
+done
 v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
 v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
 v033_run V034OrganizationInstrumentation v034-organization-device administrative_preserved_pending historical_never_selectable explicit_preview_no_commit actual_named_mapping_no_reward owner_only_proposed uncertain_source_blocked
