@@ -29,6 +29,12 @@ public final class SceneMenuTest {
         check(menu.primary==2,"ordinary actions displaced meaningful choices");
         check(menu.order.equals(Arrays.asList(1,2,0)),"ranking or identity deduplication failed");
         check(new SceneMenu(new JSONArray()).primary==0,"fabricated choices");
-        System.out.println("PASS 5 SceneMenu assertions: ordinary fallback, true indices, diversity, duplicate identity, empty scene.");
+        JSONObject visit=row("p1","wait","去东渠","现场").put("local_step",new JSONArray().put("visit").put("东渠"));
+        JSONObject follow=row("q1","wait","查看石缝","现场").put("local_step",new JSONArray().put("inspect").put("石缝"));
+        mixed.put(visit).put(follow);
+        SceneMenu places=new SceneMenu(mixed);
+        check(places.primary==4&&places.order.subList(0,4).containsAll(Arrays.asList(4,5)),"local choices hidden behind routine wait");
+        check(places.order.get(4)==0,"routine choice index changed");
+        System.out.println("PASS 7 SceneMenu assertions including local routes, incident follow-up and stable indices.");
     }
 }

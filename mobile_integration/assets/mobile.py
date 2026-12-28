@@ -174,8 +174,13 @@ def scene(w,panel=None,cards=None):
  from scene_choices import build_choices
  raw=record(w.kernel,1)
  packet=w.view('a')
- return build_choices(packet,revision(w.kernel),people=actor_labels(w,packet,raw),
+ bundle=build_choices(packet,revision(w.kernel),people=actor_labels(w,packet,raw),
                       places={k:o.get('label',k) for k,o in raw['world']['places'].items()},panel=visible_panel(w) if panel is None else panel,system_cards=system_snapshot(w) if cards is None else cards,currency_name=currency(w))
+ if narrative_mode(w)=='native':
+  from ane_engine.native_continuity import reader_stage
+  from scene_choices import local_choices
+  bundle=local_choices(bundle,packet,reader_stage(w.kernel,'a',(packet.get('world') or {}).get('place')))
+ return bundle
 def card_catalogue(w,panel=None,cards=None):
  # All rows originate from the same current server-bound reader projection.
  from card_protocol import build_card_catalogue
@@ -942,7 +947,8 @@ def _handle(q,events=None):
      context=native_prepared['context'] if native_prepared is not None else native_context(w,id,root,q.get('display_words',q.get('intent',q.get('say',''))))
      if native_prepared is not None:
       batch=w.native_commit_prepared('a',native_prepared,rev,confirmed=q.get('confirmed') is True,cancel=events.cancelled)
-     else:batch=w.native_step('a',a,rev,context=context,provider=client,cancel=events.cancelled)
+     else:batch=w.native_step('a',a,rev,context=context,provider=client,cancel=events.cancelled,
+                              local_step=(selected_choice or {}).get('local_step'))
      own=[row for row in batch['results'] if row['actor']=='a']
      r={**batch,'own_results':own,'committed':batch['through']>rev,'batches':1,
         'minutes':max(0,batch['time']-context.get('start_time',batch['time'])),'completed_actions':int(bool(own and all(x['status']=='accepted' for x in own))),

@@ -8,27 +8,12 @@ import json,re,math
 from .presentation import safe_error
 from .native_memory import select_established,privacy_terms
 
-CORE_PROMPT="""你是一个持续演化的开放文字世界的叙事者与模拟者。
-根据已有世界背景、人物经历、当前处境和玩家行动，自主推演接下来发生的事情，并以自然、成熟、流畅的中文小说形式呈现。
-世界中的人物拥有独立的人格、目标、知识、情绪与利益。他们会自主思考、说话、行动，并对玩家产生符合自身性格的反应。
-允许合理创造尚未定义的世界细节，但不得破坏已经确立的事实。
-尊重玩家的行动意图，不替玩家作出重大决定。
-让每次行动产生真实的反馈或结果。重点描写有意义的人物互动、事件与变化，压缩无意义的重复和琐碎过程。
-你不是数据库的解说员，也不是任务流程的播报员。你正在呈现一个真实运转的小说世界。
-输出一个完整 JSON 对象，不输出解释或思考过程。正文放在 prose 中，actors 为实际收到的每个非玩家角色分别给出 action；可省略空的 beliefs、new_facts、assertions。玩家与可见人物本轮真实说的话请用「」原样放入正文，不凭空添加其他直接引语。"""
-
+from .native_writer import CORE_PROMPT, bind_voices
 _VERSION='tw.ane.native_scene/1'
 _KEY=re.compile(r'[\w.-]{1,100}\Z',re.UNICODE)
 _CATEGORIES={'established','subjective','unknown','undefined'}
 _SENSITIVE={'api_key','apikey','authorization','password','access_token','secret','credentials','key','token'}
 _PRIVATE_FIELDS={'private','private_memory','private_notes','hidden','secret','private_beliefs'}
-_CONTRACT={
-    'prose':'候选小说正文，只写玩家可感知的事；未结算前不宣称已入库。',
-    'actors':{'NPC_ID':{'action':{'kind':'已登记可执行动作及其参数'},'beliefs':[]}},
-    'new_facts':[{'key':'scene.标识 或 world.标识','category':'established|subjective|unknown|undefined','value':'现实新细节为候选；未知/未定义填null；主观判断标明actor','actor':'仅subjective必填'}],
-    'assertions':[{'key':'cash|place|time|inventory.<资源ID>|knowledge.<知识ID>','value':'期望值'}],
-    'boundary':'actors只列实际提供给你的非玩家角色；玩家行动原样交由规则。私有角色资料仅用于该角色决策，不能直接出现在公开正文。无需解释JSON或添加其他字段。'
-}
 def _js(v):
     return json.dumps(v,ensure_ascii=False,separators=(',',':'),sort_keys=True,allow_nan=False)
 def _atom(v,depth=0):
@@ -68,7 +53,23 @@ def _prepare(context,action):
     # Full source map remains local for the immutable validator. Prompt
     # selection searches all prior facts, not the first/last N dictionary keys.
     public_raw=public
-    public=_compact(public);npc={k:_compact(v) for k,v in actors.items() if k!=player}
+    public=_compact(public)
+    # The validator retains the original packet, including ownership of
+    # evidence. Skip unrelated biographies, system instructions, production
+    # rules and relationship graphs even in the local provider interchange.
+    npc={}
+    for k,v in actors.items():
+        if k==player:continue
+        scoped={name:v[name] for name in ('actor','time','pending_speech','if_selected_recipient','recall','evidence_aliases') if name in v}
+        for section,fields in (('profile',('name',)),('cognition',('sleeping',)),
+                               ('civilization',('drives','inventory','practice_session')),
+                               ('world',('nearby','routes','busy'))):
+            part=v.get(section)
+            if isinstance(part,dict):scoped[section]={f:part[f] for f in fields if f in part}
+        npc[k]=_compact(scoped)
+        if isinstance(scoped.get('world',{}).get('nearby'),list) and player in v['world']['nearby']:
+            # Do not lose a resident's sight of the player in a crowd.
+            npc[k]['world']['nearby']=[player]+[a for a in npc[k]['world']['nearby'] if a!=player][:11]
     for aid,scoped in npc.items():
         # "key" in a verified lore record is an identifier rather than an API
         # credential. Keep these explicitly typed owner-local fields intact.
@@ -83,7 +84,7 @@ def _prepare(context,action):
     query=' '.join((str(public_raw.get('player_input',''))[:800],_js(fixed),str(public_raw.get('current_player_state',{}).get('place',''))))
     selected,index=select_established(established,query)
     payload={'schema':_VERSION,'player':player,'action':fixed,'public':public,'actors':npc,
-             'established_facts':selected,'established_index':index,'output_contract':_CONTRACT}
+             'established_facts':selected,'established_index':index}
     # Keep due actor packets whole; trim only optional narrator context and
     # reselect lore by relevance if request budget is tight.
     for name in ('past_visible_events','recent_scenes','relevant_scenes'):
@@ -105,7 +106,7 @@ def _issue(level,code,path,repaired=False):
 # Public diagnostics are deliberately closed vocabulary, without raw field
 # names, actor IDs, content, exception strings, packets or provider headers.
 _DIAGNOSTIC_CODES=frozenset((
-    'invalid_token_budget','invalid_context','invalid_actor_packet','invalid_established_key','invalid_player_action','context_budget','invalid_protected_texts',
+    'invalid_continuity','invalid_token_budget','invalid_context','invalid_actor_packet','invalid_established_key','invalid_player_action','context_budget','invalid_protected_texts',
     'provider_unavailable','provider_incomplete','invalid_json','duplicate_json_key','output_budget','root_shape','depth_limit','nonfinite','string_limit','control_character','list_limit','map_limit','not_json',
     'invalid_envelope','unknown_top_level_fields','invalid_prose','reasoning_not_prose','invalid_actor_map','invalid_actor_action','invalid_actor_decision','unknown_actor','player_intent_modified','foreign_actor_private_memory','actor_action_validator_rejected','missing_actual_npc','private_text_in_public_prose','unverified_dialogue','dialogue_contradiction',
     'invalid_new_facts','invalid_fact_shape','invalid_fact_category_or_key','unknown_subjective_actor','player_belief_invented','objective_fact_has_owner','invalid_or_private_objective_detail','unknown_fact_cannot_assert_value','established_fact_cannot_be_unknown','established_fact_conflict','duplicate_fact_key','invalid_assertions','invalid_assertion','unsupported_assertion','duplicate_assertion',
@@ -143,6 +144,7 @@ def settlement_diagnostic(exc):
     # a model's assertion key) or arbitrary exception text.
     raw=str(exc)
     categories=(
+      ('invalid_continuity','invalid_continuity','native scene continuity rejected; world unchanged'),
       ('native state assertion mismatch','assertion_mismatch','native state assertion mismatch; world unchanged'),
       ('native scene receipt mismatch','receipt_mismatch','native scene receipt mismatch; world unchanged'),
       ('native prose invented dialogue','prose_invented_dialogue','native prose rejected; world unchanged'),
@@ -220,7 +222,7 @@ def normalize_scene_fields(raw,issues=None):
     return out
 
 _QUOTES=re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』|"([^"\n]*)"')
-def normalize_visible_dialogue(prose,action,actors,player,issues):
+def normalize_visible_dialogue(prose,action,actors,player,issues,extra=()):
     if not isinstance(prose,str):return prose
     # Use only exact declared actions; the kernel subsequently requires each
     # planned action to settle and reruns its immutable receipt/prose guard.
@@ -230,7 +232,7 @@ def normalize_visible_dialogue(prose,action,actors,player,issues):
         act=entry['action']
         if act.get('kind')=='say' and isinstance(act.get('targets'),list) and player in act['targets']:
             speeches.append((act.get('text'),'对方说：'))
-    true=[q for q,_ in speeches if isinstance(q,str) and q]
+    true=[q for q,_ in speeches if isinstance(q,str) and q]+list(extra)
     matches=list(_QUOTES.finditer(prose))
     quoted=[next(v for v in m.groups() if v is not None) for m in matches]
     if any(q not in true for q in quoted):
@@ -280,12 +282,12 @@ def validate_proposal(raw,context,*,action,validator=None):
     try:packet,privacy=_prepare(context,action)
     except (ValueError,TypeError,OverflowError,RecursionError):
         return _result('rejected',[_issue('P0','invalid_context','context')])
-    try:raw=normalize_scene_fields(_object(raw),issues)
-    except (ValueError,TypeError,OverflowError,RecursionError) as exc:
+    try:raw=normalize_scene_fields(bind_voices(_object(raw),context,action),issues)
+    except (ValueError,TypeError,OverflowError,RecursionError,KeyError,AttributeError) as exc:
         diagnostic=native_diagnostic('envelope',[str(exc)])
         code=diagnostic['codes'][0]
         return _result('rejected',[_issue('P0',code if code!='unknown_validation_failure' else 'invalid_envelope','root')])
-    if set(raw)-{'prose','actors','new_facts','assertions'}:
+    if set(raw)-{'prose','actors','new_facts','assertions','patch'}:
         return _result('rejected',[_issue('P0','unknown_top_level_fields','root')])
     prose=raw.get('prose')
     if not isinstance(prose,str) or not prose.strip() or len(prose)>12000:fail('invalid_prose','prose')
@@ -323,7 +325,20 @@ def validate_proposal(raw,context,*,action,validator=None):
         a=entry['action']
         if a.get('kind')=='say' and isinstance(a.get('targets'),list) and packet['player'] in a['targets'] and isinstance(a.get('text'),str):
             disclosed.update(t for t in privacy['by_actor'].get(aid,()) if t in a['text'] and t not in privacy['absolute'])
-    prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues)
+    patch,steps=raw.get('patch',{}),context.get('local_steps',[])
+    extra=[]
+    if 'patch' in raw and not isinstance(patch,dict):
+        fail('invalid_continuity','patch')
+    elif patch or steps:
+        from .native_continuity import envelope,verify
+        try:
+            stage=context.get('stage')
+            if not context.get('public',{}).get('can_visit') or any(t in _js(patch) for t in privacy['reader_hidden']):
+                raise ValueError('invalid_continuity')
+            extra=verify(stage,envelope(stage,steps,patch),prose,packet['action'])
+        except (ValueError,TypeError,KeyError,AttributeError):
+            fail('invalid_continuity','patch')
+    prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues,extra)
     if isinstance(prose,str) and len(prose)>12000:fail('invalid_prose','prose')
     if isinstance(prose,str) and any(t in prose for t in privacy['reader_hidden']-disclosed):
         fail('private_text_in_public_prose','prose')
@@ -371,7 +386,9 @@ def validate_proposal(raw,context,*,action,validator=None):
             if key in seen:fail('duplicate_assertion',path);continue
             seen.add(claim['key']);assertions.append(deepcopy(claim))
     if any(x['level']=='P0' or x['level']=='P1' and not x['repaired'] for x in issues):return _result('rejected',issues)
-    return _result('candidate',issues,prose=prose.strip(),actors=actors,new_facts=facts,assertions=assertions)
+    result=_result('candidate',issues,prose=prose.strip(),actors=actors,new_facts=facts,assertions=assertions)
+    if patch:result['patch']=deepcopy(patch)
+    return result
 
 def create_proposal(provider,context,*,action,validator=None,max_tokens=4200):
     """One provider call only. The caller owns the actual settlement transaction."""

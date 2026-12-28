@@ -230,13 +230,16 @@ class DeepSeek:
         # Presentation is not a decision API. Preserve the raw provider text and
         # finish reason for ANE's factual complete-paragraph checker; never use a
         # partial textual response as a kernel action or a WGS manifest.
-        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False)}],'max_tokens':max_tokens,'stream':False}
-        if isinstance(packet,dict) and packet.get('schema') in ('tw.ane.native_scene/1','tw.native-freeform/1'):
+        native=isinstance(packet,dict) and packet.get('schema') in ('tw.ane.native_scene/1','tw.native-freeform/1')
+        if native and 'public' in packet:
+            from ane_engine.native_writer import writing_view
+            packet=writing_view(packet)
+        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':') if native else None)}],'max_tokens':max_tokens,'stream':False}
+        if native:
             # This provider already uses JSON Object mode for decisions;
             # structured native scene output needs the same transport guard.
             # Classical ANE prose presentation remains unchanged.
             body['response_format']={'type':'json_object'}
-            body['messages'][0]['content']+='\n只返回一个完整 JSON 对象。'
         if self.model==MODEL: body['thinking']={'type':'disabled'}
         req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
         with open_model(req,self.timeout) as r:
@@ -550,7 +553,21 @@ class LiteWorld:
         if not isinstance(action,dict) or action.get('kind')!='say':
             current.update({'inventory':v.get('inventory',{}),'cash':v.get('cash'),
                             'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}})
-        scoped={**context,'player':player,'public':{**public,'current_player_state':current},
+        from ane_engine.native_continuity import project,visible
+        stage=project(rows,player,w.get('place'))
+        public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
+                                 and not (own.get('cognition') or {}).get('sleeping'))
+        public['local_scene']=visible(stage,query,context.get('local_steps',[]))
+        public['local_steps']=context.get('local_steps',[])
+        public['clock']=narrative._time(own['time'])
+        locations=(state.get('world') or {}).get('places',{})
+        public['location']=(locations.get(w.get('place')) or {}).get('label')
+        public['visible_routes']={r['to']:locations[r['to']]['label'] for r in w.get('routes',[])
+                                     if (locations.get(r['to']) or {}).get('label')}
+        public['action_labels']={k:x['label'] for kind in ('jobs','practice_courses','recipes')
+                                 for k,x in v.get(kind,{}).items() if x.get('label')}
+        scoped={**context,'stage':stage,'player':player,'public':{**public,'current_player_state':current},
+                'offstage':lambda aid:RuleAgent()(deepcopy(others[aid])),
                 'actors':{k:_model_packet(p) for k,p in others.items()},
                 'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
         return scoped,others,own
@@ -569,7 +586,7 @@ class LiteWorld:
         # One inference selects an actual catalogue action and a draft scene.
         # This method never commits a world event.
         from intent import action_catalogue,materialize,native_freeform_safety
-        from ane_engine.native_scene import CORE_PROMPT,_prepare,_object,validate_proposal,normalize_scene_fields,native_diagnostic,proposal_diagnostic,NativeValidationError,native_repairs
+        from ane_engine.native_scene import _prepare,_object,validate_proposal,normalize_scene_fields,native_diagnostic,proposal_diagnostic,NativeValidationError,native_repairs
         from ane_engine.presentation import safe_error
         before=self.kernel.records()
         if type(expected_revision)is not int or expected_revision!=len(before):raise ValueError('stale revision; refresh before retrying')
@@ -600,6 +617,23 @@ class LiteWorld:
                 packet['if_selected_recipient']={k:v for k,v in conditional.items() if k not in ('text','speaker','condition')}
             probe_by_actor[aid]=packet
         pre_scope,pre_actors,_=self._native_memory_scope(player,len(before),context,list(probe_by_actor.values()))
+        # The host can bind named local actions to one ordinary, advancing
+        # time event. No M9 holdings, permissions or route edges are created.
+        from ane_engine.native_continuity import player_steps
+        try:
+            steps=player_steps(pre_scope['stage'],words)
+            if steps:
+                if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
+                context={**context,'local_steps':steps}
+                pre_scope['local_steps']=steps
+                from ane_engine.native_continuity import visible
+                pre_scope['public']['local_steps']=steps
+                pre_scope['public']['local_scene']=visible(pre_scope['stage'],words,steps)
+                candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
+                by_id={c['id']:c for c in candidates}
+        except ValueError:
+            return {'status':'clarify','clarification':'地点、人物或事情已经变了，请确认你要去哪里、找谁。','provider_calls':0,
+                    'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
         # Reuse the native fixed-action request compactor for relevant lore,
         # typed uncertainty and owner-only memory. No model call here.
         prepared,_=_prepare(pre_scope,{'kind':'wait'})
@@ -608,16 +642,8 @@ class LiteWorld:
                  'candidates':candidates,'base_due_npcs':sorted(due),'eligible_speech_recipients':sorted(possible),
                  'public':prepared['public'],'actors':prepared['actors'],
                  'established_facts':prepared['established_facts'],'established_index':prepared['established_index']}
-        prompt=CORE_PROMPT+"""
-        玩家自由行动解析与本轮叙事必须在同一次返回中完成。先根据玩家真实意图，从 candidates 中选唯一一个当前动作，填其 id 和严格 args。
-        若玩家目标、对象或数量不明确，返回 clarify；无已登记可执行规则则 unsupported。
-        不要把请求改写成更高风险行动，不替玩家许诺、送礼或决定感情。说话尽量保留玩家原意和准确用词。
-        base_due_npcs 是正常本轮须独立决定的居民；若所选动作是 say，额外仅激活实际 targets 中属于 eligible_speech_recipients 的在场居民。
-        actors 只列上述实际本轮NPC，不列玩家或其他人物。只有所选 say 的实际 targets 能看到玩家说出的那句话，并作出真实回应；其他居民继续各自生活，不得将玩家请求当成他们知道的事实或本轮已观测证据。
-        小说正文可合理创造普通环境细节，但不得宣称未结算状态变化；本轮真实可见原话用「」逐字记录。
-        返回 JSON：{"status":"proposal","selection":{"id":"候选ID","args":{...}},"prose":"候选小说正文","actors":{"NPC_ID":{"action":{...},"beliefs":[]}},"new_facts":[],"assertions":[]}
-        空的 beliefs、new_facts、assertions 可省略。或仅 {"status":"clarify"} / {"status":"unsupported"}。不附解释、不生成后续行动。
-        """
+        from ane_engine.native_writer import FREE_PROMPT,bind_selection,bind_voices
+        prompt=FREE_PROMPT
         if not candidates:return {'status':'clarify','clarification':'当前暂时没有可执行的行动。','provider_calls':0}
         if len(json.dumps(payload,ensure_ascii=False,allow_nan=False))>48000:raise ValueError('native freeform context exceeds bounded input')
         channel=getattr(provider,'presentation',None)
@@ -634,6 +660,9 @@ class LiteWorld:
         if self.kernel.records()!=before:return response('clarify','世界已经变化，本次未执行。请按最新情况重新输入。')
         try:raw=_object(raw)
         except (ValueError,TypeError,RecursionError) as exc:return response('clarify','模型没有给出可核对的当前行动，本次未执行。',native_diagnostic('envelope',[str(exc)]))
+        try:raw=bind_selection(raw,candidates)
+        except (ValueError,TypeError,KeyError) as exc:
+            return response('clarify','未能核对你的原意，本次没有推进。',native_diagnostic('selection',[str(exc)]))
         status=raw.get('status')
         if status in ('clarify','unsupported') and set(raw)=={'status'}:
             return response(status,'请明确想做的一件事、对象或数量。' if status=='clarify' else '当前没有已登记可执行的对应行动，世界未改变。')
@@ -644,9 +673,9 @@ class LiteWorld:
         try:
             normalization=[]
             scene=normalize_scene_fields({k:v for k,v in raw.items() if k not in ('status','selection')},normalization)
-            if set(scene)-{'prose','actors','new_facts','assertions'} or 'prose' not in scene:
+            if set(scene)-{'prose','actors','new_facts','assertions','voices','patch'} or 'prose' not in scene:
                 raise ValueError('invalid scene envelope')
-            scene.setdefault('new_facts',[]);scene.setdefault('assertions',[]);scene.setdefault('actors',{})
+            scene.setdefault('new_facts',[]);scene.setdefault('assertions',[])
             if not isinstance(selected,dict) or set(selected)!={'id','args'} or selected['id'] not in by_id:raise ValueError('unknown candidate')
             candidate=by_id[selected['id']];action=materialize(own,candidate,selected['args'])
             if materialize(current,candidate,selected['args'])!=action:raise ValueError('changed actual action')
@@ -661,12 +690,16 @@ class LiteWorld:
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
             if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
+            scoped,actual,_=self._native_memory_scope(player,len(before),context,exact)
+            try:scene=bind_voices(scene,scoped,action)
+            except (ValueError,TypeError,KeyError) as exc:
+                return response('clarify','这段对话和在场的人对不上，本次没有推进。',native_diagnostic('actor_coverage',[str(exc)]))
+            scene.setdefault('actors',{})
             diagnostic=native_diagnostic('actor_coverage',['invalid_actor_map'])
             if not isinstance(scene['actors'],dict):raise ValueError('incorrect actual NPC map')
             if set(scene['actors'])!=set(actual):
                 diagnostic=native_diagnostic('actor_coverage',(['unknown_actor'] if set(scene['actors'])-set(actual) else [])+(['missing_actual_npc'] if set(actual)-set(scene['actors']) else []))
                 raise ValueError('incorrect actual NPC set')
-            scoped,actual,_=self._native_memory_scope(player,len(before),context,exact)
             def valid(aid,a,b):
                 if aid not in actual:return False
                 normalized,stats=_normalize_model(actual[aid],{'action':a,'beliefs':b})
@@ -691,12 +724,13 @@ class LiteWorld:
             if proposal.get('status')!='candidate':
                 diagnostic=proposal_diagnostic(proposal);raise ValueError('invalid scene')
             scene={'prose':proposal['draft_prose'],'actors':proposal['actors'],'new_facts':proposal['new_facts'],'assertions':proposal['assertions']}
+            if 'patch' in proposal:scene['patch']=proposal['patch']
         except (ValueError,TypeError,KeyError,StopIteration):
             return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
         return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
                 'source':narrative.digest(before),'selection':deepcopy(selected),'candidate_label':candidate['label'],'action':deepcopy(action),
                 'scene':deepcopy(scene),'context':deepcopy(context),'words':words,
-                **native_freeform_safety(action),'provider_calls':1,'provider_usage':usage,
+                **native_freeform_safety(action,words),'provider_calls':1,'provider_usage':usage,
                 'validation_repairs':native_repairs(normalization+pre['issues']+proposal['issues'])}
     def native_commit_prepared(self,player,prepared,expected_revision,*,confirmed=False,cancel=None):
         # Only retained server-side candidates are accepted. No second model
@@ -705,11 +739,11 @@ class LiteWorld:
         rows=self.kernel.records()
         if not isinstance(prepared,dict) or prepared.get('schema')!='tw.native-freeform/1' or prepared.get('player')!=player or prepared.get('revision')!=expected_revision or len(rows)!=expected_revision or prepared.get('source')!=narrative.digest(rows):
             raise ValueError('native candidate stale; world unchanged')
-        action=prepared.get('action');safety=native_freeform_safety(action)
+        action=prepared.get('action');safety=native_freeform_safety(action,prepared['words'])
         if any(prepared.get(k)!=v for k,v in safety.items()) or safety['requires_confirmation'] and confirmed is not True:
             raise ValueError('native candidate requires explicit confirmation')
         return self.native_step(player,action,expected_revision,context=prepared['context'],provider=None,cancel=cancel,_prepared=prepared)
-    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None,_prepared=None):
+    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None,_prepared=None,local_step=None):
         '''Experimental one-call scene proposal then transactional settlement.
         Unlike normal NPC routing, the narrative and all exact due intents
         are proposed together. The legacy engine still settles actual state.
@@ -720,9 +754,18 @@ class LiteWorld:
         if not isinstance(context,dict) or (provider is None and _prepared is None) or not isinstance(action,dict):raise ValueError('native scene context unavailable')
         stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
         if stopped():raise ValueError('native scene cancelled')
+        if _prepared is None and context.get('local_steps'):
+            raise ValueError('local actions require a player request')
+        if local_step is not None:
+            if _prepared is not None or action!={'kind':'wait'}:raise ValueError('invalid_continuity')
+            context={**context,'local_steps':[local_step]}
         stored={}
         def decide(packets):
             scoped,others,own=self._native_memory_scope(player,before,context,packets,action=action)
+            if local_step is not None:
+                from ane_engine.native_continuity import options
+                if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'])]:
+                    raise ValueError('invalid_continuity')
             fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
             _action_safe(own,fixed['action'])
             def valid(aid,a,b):
@@ -733,6 +776,9 @@ class LiteWorld:
                 except (ValueError,KeyError,TypeError):return False
             if _prepared is not None:
                 from intent import action_catalogue,materialize
+                from ane_engine.native_continuity import player_steps
+                if player_steps(scoped['stage'],_prepared['words'])!=context.get('local_steps',[]):
+                    raise ValueError('invalid_continuity')
                 selected=_prepared['selection']
                 candidate=next((c for c in action_catalogue(own) if c['id']==selected['id']),None)
                 if candidate is None or materialize(own,candidate,selected['args'])!=fixed['action']:
@@ -755,6 +801,9 @@ class LiteWorld:
             claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
             stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
                 'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            if proposal.get('patch') or scoped.get('local_steps'):
+                from ane_engine.native_continuity import envelope
+                stored['meta']['continuity']=envelope(scoped['stage'],scoped.get('local_steps',[]),proposal.get('patch',{}))
             return [results[p['actor']] for p in packets]
         def finalize(event):
             if stopped():raise ValueError('native scene cancelled')
