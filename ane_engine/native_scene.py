@@ -1,0 +1,208 @@
+"""Experimental model-first scene proposals. No world writes, no automatic retries.
+
+Only the caller's actual kernel callback may settle accepted actor actions and
+new facts. A candidate's prose is expressly NOT committed or publishable.
+"""
+from copy import deepcopy
+import json,re,math
+from .presentation import safe_error
+
+CORE_PROMPT="""你是一个持续演化的开放文字世界的叙事者与模拟者。
+根据已有世界背景、人物经历、当前处境和玩家行动，自主推演接下来发生的事情，并以自然、成熟、流畅的中文小说形式呈现。
+世界中的人物拥有独立的人格、目标、知识、情绪与利益。他们会自主思考、说话、行动，并对玩家产生符合自身性格的反应。
+允许合理创造尚未定义的世界细节，但不得破坏已经确立的事实。
+尊重玩家的行动意图，不替玩家作出重大决定。
+让每次行动产生真实的反馈或结果。重点描写有意义的人物互动、事件与变化，压缩无意义的重复和琐碎过程。
+你不是数据库的解说员，也不是任务流程的播报员。你正在呈现一个真实运转的小说世界。"""
+
+_VERSION='tw.ane.native_scene/1'
+_KEY=re.compile(r'[\w.-]{1,100}\Z',re.UNICODE)
+_CATEGORIES={'established','subjective','unknown','undefined'}
+_SENSITIVE={'api_key','apikey','authorization','password','access_token','secret','credentials','key','token'}
+_PRIVATE_FIELDS={'private','private_memory','private_notes','hidden','secret','private_beliefs'}
+_CONTRACT={
+    'prose':'候选小说正文，只写玩家可感知的事；未结算前不宣称已入库。',
+    'actors':{'NPC_ID':{'action':{'kind':'已登记可执行动作及其参数'},'beliefs':[]}},
+    'new_facts':[{'key':'scene.标识 或 world.标识','category':'established|subjective|unknown|undefined','value':'现实新细节为候选；未知/未定义填null；主观判断标明actor','actor':'仅subjective必填'}],
+    'assertions':[{'key':'cash|place|time|inventory.<资源ID>|knowledge.<知识ID>','value':'期望值'}],
+    'boundary':'actors只列实际提供给你的非玩家角色；玩家行动原样交由规则。私有角色资料仅用于该角色决策，不能直接出现在公开正文。无需解释JSON或添加其他字段。'
+}
+def _js(v):
+    return json.dumps(v,ensure_ascii=False,separators=(',',':'),sort_keys=True,allow_nan=False)
+def _atom(v,depth=0):
+    if depth>7:raise ValueError('depth_limit')
+    if type(v) is float and not math.isfinite(v):raise ValueError('nonfinite')
+    if v is None or type(v) in (bool,int,float):return v
+    if isinstance(v,str):
+        if len(v)>12000:raise ValueError('string_limit')
+        if any(ord(c)<32 and c not in '\n\r\t' for c in v):raise ValueError('control_character')
+        return v
+    if isinstance(v,list):
+        if len(v)>100:raise ValueError('list_limit')
+        return [_atom(x,depth+1) for x in v]
+    if isinstance(v,dict):
+        if len(v)>100 or any(not isinstance(k,str) or not k or len(k)>100 for k in v):raise ValueError('map_limit')
+        return {k:_atom(x,depth+1) for k,x in v.items()}
+    raise ValueError('not_json')
+def _compact(v,depth=0):
+    """Bound model packet, prioritizing recent list entries, never include credentials."""
+    if depth>6:return None
+    if v is None or type(v) in (bool,int,float):return v
+    if isinstance(v,str):return v[:1000]
+    if isinstance(v,list):return [_compact(x,depth+1) for x in v[-12:]]
+    if isinstance(v,dict):
+        return {k:_compact(x,depth+1) for k,x in list(v.items())[:36]
+                if isinstance(k,str) and k.lower() not in _SENSITIVE}
+    return None
+
+def _prepare(context,action):
+    if not isinstance(context,dict) or not isinstance(action,dict):raise ValueError('invalid_context')
+    player=context.get('player');actors=context.get('actors',{});public=context.get('public',{});established=context.get('established_facts',{})
+    if not isinstance(player,str) or not _KEY.fullmatch(player) or not isinstance(actors,dict) or len(actors)>12 or not isinstance(public,dict) or not isinstance(established,dict):raise ValueError('invalid_context')
+    if any(not isinstance(k,str) or not _KEY.fullmatch(k) or not isinstance(v,dict) for k,v in actors.items()):raise ValueError('invalid_actor_packet')
+    if any(not isinstance(k,str) or not _KEY.fullmatch(k) for k in established):raise ValueError('invalid_established_key')
+    fixed=_atom(action)
+    if not isinstance(fixed.get('kind'),str) or not _KEY.fullmatch(fixed['kind']):raise ValueError('invalid_player_action')
+    public=_compact(public);npc={k:_compact(v) for k,v in actors.items() if k!=player}
+    # Existing facts, including those outside the compact prompt, are validated
+    # against their complete caller-supplied mapping, not the truncated copy.
+    payload={'schema':_VERSION,'player':player,'action':fixed,'public':public,'actors':npc,
+             'established_facts':_compact(established),'output_contract':_CONTRACT}
+    if len(_js(payload))>48000:raise ValueError('context_budget')
+    protected=context.get('protected_texts',[])
+    if not isinstance(protected,(tuple,list)) or len(protected)>128 or any(not isinstance(x,str) for x in protected):raise ValueError('invalid_protected_texts')
+    private=set(x for x in protected if len(x)>=4)
+    def scan(v,inside=False):
+        if isinstance(v,dict):
+            for k,x in v.items():scan(x,inside or k in _PRIVATE_FIELDS)
+        elif isinstance(v,list):
+            for x in v:scan(x,inside)
+        elif inside and isinstance(v,str) and len(v)>=8:private.add(v)
+    for packet in actors.values():scan(packet)
+    known=_js({'public':public,'action':fixed})
+    private={x for x in private if x not in known}
+    return payload,private
+
+def _result(status,issues=(),*,prose='',actors=None,new_facts=None,assertions=None):
+    return {'schema':_VERSION,'status':status,'draft_prose':prose,'actors':actors or {},
+            'new_facts':new_facts or [],'assertions':assertions or [],
+            'issues':list(issues),'committed':False,'provider_calls':0,'provider_usage':{}}
+def _issue(level,code,path,repaired=False):
+    return {'level':level,'code':code,'path':path,'repaired':repaired}
+
+def _object(raw):
+    if isinstance(raw,str):
+        raw=raw.strip()
+        match=re.fullmatch(r'```(?:json)?\s*(.*?)\s*```',raw,re.S|re.I)
+        if match:raw=match.group(1)
+        if len(raw)>35000:raise ValueError('output_budget')
+        raw=json.loads(raw)
+    elif isinstance(raw,dict) and set(raw)<={'content','finish_reason'} and isinstance(raw.get('content'),str):
+        if raw.get('finish_reason') not in (None,'stop'):raise ValueError('provider_incomplete')
+        return _object(raw['content'])
+    if not isinstance(raw,dict):raise ValueError('root_shape')
+    return _atom(raw)
+
+def validate_proposal(raw,context,*,action,validator=None):
+    """Classify proposal only; no player/NPC actions or new facts are executed here.
+
+    P0 is a state/agency/privacy/schema violation. P1 optional omissions may
+    be repaired locally; unrepairable P1 and any P0 fail closed. P2 is a
+    permissible new detail or subjective/unknown distinction: proposal only.
+    """
+    issues=[]
+    def fail(code,path='root',level='P0'):
+        issues.append(_issue(level,code,path))
+    try:packet,private=_prepare(context,action);raw=_object(raw)
+    except (ValueError,TypeError,OverflowError,RecursionError):
+        return _result('rejected',[_issue('P0','invalid_envelope','root')])
+    if set(raw)-{'prose','actors','new_facts','assertions'}:
+        return _result('rejected',[_issue('P0','unknown_top_level_fields','root')])
+    prose=raw.get('prose')
+    if not isinstance(prose,str) or not prose.strip() or len(prose)>12000:fail('invalid_prose','prose')
+    elif any(t in prose for t in private):fail('private_text_in_public_prose','prose')
+    elif re.search(r'</?(?:think|analysis|reasoning)\b',prose,re.I):fail('reasoning_not_prose','prose')
+    actors={};facts=[];assertions=[]
+    proposed=raw.get('actors',{})
+    if 'actors' not in raw:issues.append(_issue('P1','missing_actor_map_defaulted','actors',True))
+    if not isinstance(proposed,dict) or len(proposed)>12:fail('invalid_actor_map','actors')
+    else:
+        for aid,entry in proposed.items():
+            path='actors.'+aid
+            if aid==packet['player']:
+                if not isinstance(entry,dict) or entry.get('action')!=packet['action'] or entry.get('beliefs',[]):fail('player_intent_modified',path)
+                else:issues.append(_issue('P1','redundant_player_ignored',path,True))
+                continue
+            if aid not in packet['actors']:fail('unknown_actor',path);continue
+            if not isinstance(entry,dict) or set(entry)-{'action','beliefs'} or not isinstance(entry.get('action'),dict):fail('invalid_actor_action',path);continue
+            actor_action=entry['action'];kind=actor_action.get('kind')
+            beliefs=entry.get('beliefs',[])
+            if not isinstance(kind,str) or not _KEY.fullmatch(kind) or not isinstance(beliefs,list) or len(beliefs)>12 or any(not isinstance(x,dict) for x in beliefs):fail('invalid_actor_decision',path);continue
+            if 'beliefs' not in entry:issues.append(_issue('P1','missing_beliefs_defaulted',path,True))
+            if validator is not None:
+                try:valid=validator(aid,deepcopy(actor_action),deepcopy(beliefs)) is True
+                except Exception:valid=False
+                if not valid:fail('actor_action_validator_rejected',path);continue
+            actors[aid]={'action':deepcopy(actor_action),'beliefs':deepcopy(beliefs)}
+    rawfacts=raw.get('new_facts',[])
+    if 'new_facts' not in raw:issues.append(_issue('P1','missing_new_facts_defaulted','new_facts',True))
+    seen=set()
+    if not isinstance(rawfacts,list) or len(rawfacts)>32:fail('invalid_new_facts','new_facts')
+    else:
+        for i,fact in enumerate(rawfacts):
+            path=f'new_facts.{i}'
+            if not isinstance(fact,dict) or set(fact)-{'key','category','value','actor'} or not {'key','category','value'}<=set(fact):fail('invalid_fact_shape',path);continue
+            key,category,value,owner=fact['key'],fact['category'],fact['value'],fact.get('actor')
+            if not isinstance(key,str) or not _KEY.fullmatch(key) or not key.startswith(('scene.','world.')) or not isinstance(category,str) or category not in _CATEGORIES:fail('invalid_fact_category_or_key',path);continue
+            if category=='subjective':
+                if not isinstance(owner,str) or owner not in set(packet['actors'])|{packet['player']}:fail('unknown_subjective_actor',path);continue
+                if owner==packet['player']:fail('player_belief_invented',path);continue
+            elif owner is not None:fail('objective_fact_has_owner',path);continue
+            if category=='established' and (not isinstance(value,str) or not value.strip() or len(value)>600 or any(t in value for t in private)):
+                fail('invalid_or_private_objective_detail',path);continue
+            if category in {'undefined','unknown'} and value is not None:fail('unknown_fact_cannot_assert_value',path,'P1');continue
+            if category=='established' and key in context.get('established_facts',{}):
+                # Type-sensitive JSON equality: true cannot overwrite one.
+                if _js(value)!=_js(context['established_facts'][key]):fail('established_fact_conflict',path);continue
+                issues.append(_issue('P2','already_established',path,True));continue
+            identity=(key,owner if category=='subjective' else None)
+            if identity in seen:fail('duplicate_fact_key',path);continue
+            seen.add(identity);facts.append(deepcopy(fact));issues.append(_issue('P2','proposed_'+category,path))
+    claims=raw.get('assertions',[])
+    if not isinstance(claims,list) or len(claims)>32:fail('invalid_assertions','assertions')
+    else:
+        seen=set()
+        for i,claim in enumerate(claims):
+            path=f'assertions.{i}'
+            if not isinstance(claim,dict) or set(claim)!={'key','value'} or not isinstance(claim['key'],str) or not _KEY.fullmatch(claim['key']):fail('invalid_assertion',path);continue
+            key=claim['key'];value=claim['value']
+            if key=='place':
+                valid=isinstance(value,str) and bool(_KEY.fullmatch(value))
+            else:
+                valid=(key in ('cash','time') or key.startswith(('inventory.','knowledge.'))) and type(value)is int and value>=0
+            if not valid:fail('unsupported_assertion',path);continue
+            if key in seen:fail('duplicate_assertion',path);continue
+            seen.add(claim['key']);assertions.append(deepcopy(claim))
+    if any(x['level']=='P0' or x['level']=='P1' and not x['repaired'] for x in issues):return _result('rejected',issues)
+    return _result('candidate',issues,prose=prose.strip(),actors=actors,new_facts=facts,assertions=assertions)
+
+def create_proposal(provider,context,*,action,validator=None,max_tokens=4200):
+    """One provider call only. The caller owns the actual settlement transaction."""
+    if type(max_tokens)is not int or not 256<=max_tokens<=6000:
+        return _result('rejected',[_issue('P0','invalid_token_budget','provider')])
+    try:payload,_=_prepare(context,action)
+    except (ValueError,TypeError,OverflowError,RecursionError):return _result('rejected',[_issue('P0','invalid_context','context')])
+    channel=getattr(provider,'presentation',None)
+    channel=channel if callable(channel) else provider
+    if not callable(channel):return _result('rejected',[_issue('P0','provider_unavailable','provider')])
+    usage={}
+    try:
+        raw,usage=channel(CORE_PROMPT,payload,max_tokens)
+        result=validate_proposal(raw,context,action=action,validator=validator)
+    except Exception as exc:
+        usage=getattr(exc,'usage',{})
+        result=_result('rejected',[_issue('P0',safe_error(exc),'provider')])
+    result['provider_calls']=1
+    result['provider_usage']={k:v for k,v in usage.items() if k in ('prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens') and type(v)is int and v>=0} if isinstance(usage,dict) else {}
+    return result
+
