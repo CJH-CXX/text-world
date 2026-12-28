@@ -59,8 +59,17 @@ final class SceneMenu {
                 categories.put(category,round);
             }
         }
-        // In transit, sometimes the only possible action is to let time pass.
-        if(order.isEmpty()&&all.size()==1)order.add(all.get(0));
+        // If the engine offers only ordinary actions, keep a usable menu
+        // rather than hiding every valid choice behind an expansion control.
+        if(order.isEmpty()){
+            for(int index:all){
+                JSONObject item=rows.optJSONObject(index);
+                String label=item.optString("label"),meaning=intent(item);
+                if(labels.contains(label)||intents.contains(meaning))continue;
+                order.add(index);labels.add(label);intents.add(meaning);
+                if(order.size()>=3)break;
+            }
+        }
         primary=order.size();
         for(int i:all)if(!order.contains(i))order.add(i);
     }

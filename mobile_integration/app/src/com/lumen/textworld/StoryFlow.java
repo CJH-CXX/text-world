@@ -338,6 +338,21 @@ final class StoryFlow {
         ScrollView parent=a.scroll;
         parent.post(()->{if(parent==a.scroll)parent.scrollTo(0,Math.max(0,y));});
     }
+    // Sending is an explicit navigation gesture: reveal the start of the
+    // newly submitted turn once, not its end. Streaming never moves the viewport.
+    private void revealSubmittedTurn(View anchor,String page){
+        if(anchor==null)return;
+        final ScrollView viewport=a.scroll;
+        final String scopedWorld=world;
+        viewport.post(()->{
+            if(viewport!=a.scroll||!page.equals(a.page)||!scopedWorld.equals(world)
+                    ||!anchor.isAttachedToWindow()||a.isFinishing()||a.isDestroyed())return;
+            int[] top=new int[2],window=new int[2];
+            anchor.getLocationInWindow(top);viewport.getLocationInWindow(window);
+            int y=viewport.getScrollY()+top[1]-window[1]-a.dp(8);
+            viewport.scrollTo(0,Math.max(0,y));
+        });
+    }
     private void drawTurns() {
         transcript.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
         ImportedSceneUi.header(a,transcript);
@@ -495,7 +510,7 @@ final class StoryFlow {
         LinearLayout end=a.row();end.setGravity(Gravity.END);
         end.setPadding(a.dp(38),0,0,0);
         TextView t=a.text(words,16,a.TEXT);t.setTextIsSelectable(true);
-        if(parent==a.body){
+        if("advisor".equals(a.page)){
             t.setBackground(a.bg(a.TINT,10));a.pad(t,13,9);
         }else{
             t.setTextColor(a.ACCENT);t.setGravity(Gravity.END);t.setTextSize(15);
@@ -768,6 +783,7 @@ final class StoryFlow {
         if(typed&&input!=null&&"reader".equals(inputChannel)){input.setText("");draft="";}
         int position=a.scroll==null?Math.max(0,offset):a.scroll.getScrollY();
         a.hideKeyboard();drawTurns();refreshOptions();restoreOffset(position);
+        revealSubmittedTurn(focus,"reader");
         final String save=world;
         a.runStreamJob("正在结算行动…",pending.session,()->{
             JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,pending.session);
@@ -956,7 +972,8 @@ final class StoryFlow {
             }
         }
         if(advicePending!=null){
-            pendingBubble(a.body,advicePending,true);
+            LinearLayout waiting=a.col();a.body.addView(waiting);
+            pendingBubble(waiting,advicePending,true);
             if(!advicePending.active){
                 a.add("核对问答记录",this::checkAdvice);
                 a.add("放弃这条待确认消息",()->{advicePending=null;redrawGame();});
@@ -992,7 +1009,10 @@ final class StoryFlow {
         if(!a.online(request))return;
         final Pending p=streamPending(new Pending(t,obj(),a.view.optInt("revision"),advisorData.optJSONArray("messages").length()));p.phase="世界意识 · 请求模型中";advicePending=p;
         a.hideKeyboard();if(input!=null){input.setText("");question="";}
-        try{advisorContent(advisorData);}catch(JSONException ignored){}
+        try{
+            advisorContent(advisorData);
+            revealSubmittedTurn(pendingLabel==null?null:(View)pendingLabel.getParent(),"advisor");
+        }catch(JSONException ignored){}
         a.runStreamJob("世界意识 · 正在请求模型…",p.session,()->PythonBridge.invoke(a.getApplicationContext(),request,p.session),r->{
             advisorData=r;advicePending=null;ready=true;jumpAdvisor=true;redrawGame();if("partial".equals(r.optString("status")))a.toast("回复未完整结束，已实际收到的文本被保留，未执行修改。");
         },msg->{p.active=false;p.error=msg;jumpAdvisor=true;redrawGame();});
