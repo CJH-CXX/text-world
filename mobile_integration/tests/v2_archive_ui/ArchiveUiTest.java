@@ -80,6 +80,31 @@ public class ArchiveUiTest {
         a.screen("reader");settle();
         System.out.println("PASS actual Activity start-of-turn anchor and preserved viewport during text growth");
     }
+    void readerNoSnapshots(String before)throws Exception{
+        assertEquals("reader",a.page);
+        List<WorldDetailCard> catalogue=WorldDetailCard.parseCatalogue(a.view.getJSONObject("display_cards"),"a",a.view.getInt("revision"));
+        assertTrue("screenshot-like state catalogue needs at least eight real cards",catalogue.size()>=8);
+        for(String forbidden:new String[]{"本回合详情","当前已知详情","小说化表达","已记录属性","模型解说 · 未核验","稀有度未评定"})
+            assertNull(forbidden,find(a.body,forbidden));
+        // Exercise the exact old '详情' position. It now enters the separate archive.
+        click(a.body,"世界档案");
+        assertEquals("panel",a.page);
+        assertNotNull(find(a.body,"顾南"));
+        click(a.root,"返回剧情");
+        assertEquals("reader",a.page);
+        assertNull(find(a.body,"本回合详情"));
+        assertNull(find(a.body,"当前已知详情"));
+        assertEquals(before,a.view.toString());
+        Map<String,String> names=new HashMap<>();names.put("coded_item","Moonstone");
+        String delta=ReaderLine.delta(new JSONObject().put("下品灵石",4).put("白银（两）",-2)
+                .put("herbs",1).put("tw_merit",-1).put("unknown_sku",3).put("private_灵石",5).put("coded_item",6),"",names);
+        assertTrue(delta.contains("下品灵石 +4"));assertTrue(delta.contains("白银（两） -2"));
+        assertTrue(delta.contains("药草 +1"));assertTrue(delta.contains("贡献点 -1"));
+        assertTrue(delta.contains("Moonstone +6"));assertTrue(delta.contains("物品 +3"));assertTrue(delta.contains("物品 +5"));
+        assertFalse(delta.contains("unknown_sku"));assertFalse(delta.contains("private_灵石"));
+        assertTrue(ReaderLine.shopNames(a.view,"not-current-world").isEmpty());
+        System.out.println("PASS actual reader keeps eight-card catalogue out of prose, separate archive shortcut, masked internal receipt labels");
+    }
     @Test public void realArchive()throws Exception{
         PanelTransport.start();
         ActivityController<MainActivity> host=null;
@@ -89,6 +114,7 @@ public class ArchiveUiTest {
             host.setup();settle();
             assertEquals("松风门",a.view.optString("title"));String first=a.current;
             String before=a.view.toString();int rev=a.view.getInt("revision");
+            readerNoSnapshots(before);
             systemShortcuts();
             click(a.root,"人物与世界档案");
             assertEquals("人物",selected());
