@@ -914,8 +914,14 @@ def _handle(q,events=None):
      native=native_scene_at(w.kernel,seq)
      if native is not None:text=native['prose']
      elif episodes.ok(ep):text=ep.get('text')
-     else:text=st.render(w.kernel,id,PLAYER,'a',after=after,through=seq).get('text') or brief_scene_fallback(w,seq)
-     if native is None:
+     elif ep.get('history_renderer')=='reader-v2':text=st.render(w.kernel,id,PLAYER,'a',after=after,through=seq).get('text') or brief_scene_fallback(w,seq)
+     else:
+      # Older factual history was a bounded ledger rendition, not an ANE
+      # passage. Preserve that exact reader output across a runtime upgrade.
+      # Do not change old text, event IDs, timestamps, paragraph boundaries,
+      # or apply the new renderer retroactively to pre-upgrade spans.
+      text=narrative.render(collect(w.kernel,'actor','a',after=after,through=seq),title=metadata(w)['title']).get('text')
+     if native is None and ep.get('history_renderer')=='reader-v2':
       from engine.acwk import dialogue_outcomes
       for note in dialogue_outcomes(w.kernel,'a',after,seq)[-2:]:
        if note.get('status')!='responded' and note.get('text') and note['text'] not in text:text=(text+'\n\n'+note['text']).strip()

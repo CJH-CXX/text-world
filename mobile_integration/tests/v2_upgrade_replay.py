@@ -71,6 +71,7 @@ def phase(name, root, runtime):
             q('act', id=wid, revision=q('read', id=wid)['revision'], intent='等待')
             assert q('history', id=wid)['lines']
         has_one_receipt(a)
+        assert q('episode_settings')['perspective'] == '第三人称限知'
         q('world_rename', id=b, title='更名后归档')
         q('set_episode_settings', settings={'length': '长', 'pace': '慢节奏'})
         expected = dict(a=a, b=b, original=[summary(a), summary(b)], initial=initial)
@@ -82,7 +83,7 @@ def phase(name, root, runtime):
         old_a, old_b = data['original']
         shelf = q('shelf')
         episode = q('episode_settings')
-        assert (episode['length'], episode['pace']) == ('长', '慢节奏')
+        assert (episode['length'], episode['pace'], episode['perspective']) == ('长', '慢节奏', '第三人称限知')
         has_one_receipt(a)
         if name == 'upgrade':
             assert [w['id'] for w in shelf['archived_worlds']] == [b]
@@ -115,6 +116,7 @@ def phase(name, root, runtime):
             assert continued['revision'] > old_a['revision']
             data['continued'] = summary(a)
             assert data['continued']['rows'][:len(old_a['rows'])] == old_a['rows']
+            assert digest(q('history', id=a, end=old_a['revision'])['lines']) == old_a['history']
             record.write_text(json.dumps(data))
         else:
             assert name == 'restart'
