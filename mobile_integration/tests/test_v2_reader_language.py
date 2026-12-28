@@ -20,13 +20,15 @@ class ReaderLanguage(unittest.TestCase):
     preview=q('preview',source='合成测试世界',config={'family':family,'subgenre':sub,'seed':23,'character':{'name':'陆原','identity':role}})
     i=q('create',token=preview['token'],mode='ultra')['id']
     opening=q('read',id=i)
-    self.assertIn('陆原',opening['text'])
+    self.assertEqual(opening['episode_options']['perspective'],'第二人称')
+    self.assertIn('你',opening['text'])
     self.assertIn(role,opening['text'])
     self.assertNotIn('单位',opening['text'])
     self.assertNotIn('随身',opening['text'])
     self.assertEqual(opening['currency_name'],unit)
     with closing(LiteWorld(Path(d)/(i+'.sqlite'),offline=True)) as w:
      first=w.kernel.records()
+     self.assertEqual(first[0]['actors']['a']['name'],'陆原')
     r=opening
     for res in ('water','food'):
      action=next(x for x in r['actions'] if x['action']['kind']=='civ_harvest' and x['action']['resource']==res)

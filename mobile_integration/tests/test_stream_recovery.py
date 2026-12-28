@@ -45,9 +45,11 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self.send_response(200);self.send_header('Content-Type','text/event-stream')
                 self.send_header('Connection','close');self.end_headers()
                 facts=[f for f in packet['facts'] if f['id'] in packet['current_ref_ids']]
-                extras=[f for f in packet['facts'] if f.get('kind')=='location'][:1]
+                # A valid rewrite fixture must contain current facts, not
+                # an unrelated standalone location snapshot. The latter is
+                # intentionally screened by the reader's new recap policy.
                 paragraphs=[];seen=set()
-                for f in facts+extras:
+                for f in facts:
                     if f['id'] in seen:continue
                     seen.add(f['id']);text=f.get('text','')+('{{Q:'+f['id']+'}}' if 'quote' in f else '')
                     if text.strip():paragraphs.append({'refs':[f['id']],'text':text})
