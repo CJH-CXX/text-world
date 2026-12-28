@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,33 +29,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python - <<'PY2'
-          import hashlib, json, re
-          from pathlib import Path
-          m=json.loads(Path('releases-next/latest.json').read_text())
-          assert m['schema']=='TW-release-1' and m['package']=='com.lumen.textworld.next'
-          assert re.fullmatch(r'releases-next/[A-Za-z0-9_.-]+\.apk',m['apk']) and '..' not in m['apk']
-          assert re.fullmatch(r'[a-zA-Z0-9._-]+',m['versionName'])
-          assert 0 < m['size'] <= 100*1024*1024
-          def verify(data,item):
-              assert len(data)==item['size']
-              assert hashlib.sha256(data).hexdigest()==item['sha256']
-          if 'chunks' in m:
-              chunks=m['chunks']
-              assert 0 < len(chunks) <= 128
-              data=bytearray()
-              for i,item in enumerate(chunks,1):
-                  assert item['path']==m['apk']+f'.part{i:03d}'
-                  b=Path(item['path']).read_bytes(); verify(b,item); data.extend(b)
-          else:
-              data=Path(m['apk']).read_bytes()
-          verify(data,m)
-          Path('verified').mkdir(exist_ok=True)
-          out=Path('verified')/Path(m['apk']).name
-          out.write_bytes(data)
-          (Path('verified')/'tag.txt').write_text('v'+m['versionName'])
-          print(f'AR: {out.name} {len(data)} bytes {m["sha256"]}')
-          PY2
+          : "${ANDROID_HOME:?Android SDK is required}"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+          export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          python -B mobile_integration/scripts/release_recovery.py verify-channel releases-next/latest.json --output verified
       - name: Publish immutable versioned asset
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,7 +41,12 @@ jobs:
           set -euo pipefail
           tag="$(cat verified/tag.txt)"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Version already exists; refusing to overwrite published assets."
+            # A retry may observe an existing release; verify actual immutable asset,
+            # not merely the tag. A different asset is never overwritten.
+            mkdir verified-existing
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$(basename verified/*.apk)" --dir verified-existing
+            cmp verified/*.apk verified-existing/*.apk
+            echo "Existing immutable release matches the verified signed APK."
             exit 0
           fi
           gh release create "$tag" verified/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TextWorld $tag NEW" --notes "Verified from the NEW independent release manifest; install alongside legacy TextWorld. Future updates inside the new app."

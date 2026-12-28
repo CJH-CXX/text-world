@@ -11,3 +11,14 @@ __pycache__/
 **/dist/
 **/evidence/
 !mobile_integration/evidence/runtime-sha256.txt
+
+# Owner-local credentials and restoration proofs are never repository artifacts.
+*.[Pp][Ff][Xx]
+*.[Pp][Kk][Cc][Ss]12
+*.[Pp][Ee][Mm]
+*.[Kk][Ee][Yy]
+key.properties
+keystore.properties
+secrets.json
+tw_provider_v1.enc*
+*key-copy-proof*.json

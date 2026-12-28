@@ -1,18 +1,12 @@
 """Local, read-only checks for the Android update channel. Never opens a private key."""
 from hashlib import sha256
 from pathlib import Path
-import os
 import re
-import shutil
 import subprocess
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = 'com.lumen.textworld.next'
-STABLE_CODE = 17
-# Public certificate of TextWorld_M9_0.3.4_arm64.apk at 00bb6c9b. Matches the
-# exact-signer check in the Android updater, including its single-signer policy.
-PRODUCTION_CERT = '98cad21e14a6a56027fed9f2cc9456b24edceac7b0445e243c7159ad14bfced4'
+from release_recovery import PACKAGE, STABLE_CODE, PRODUCTION_CERT, tool, check_signer
 NS = '{http://schemas.android.com/apk/res/android}'
 
 
@@ -31,25 +25,6 @@ def identity():
 
 VERSION, VERSION_NAME = identity()
 BASE = 'TextWorld_M9_' + VERSION_NAME.removesuffix('-m9')
-
-
-def tool(name):
-    location = Path(os.environ.get('BUILD_TOOLS', ROOT.parent / 'toolchain/sdk/android-15')) / name
-    if location.is_file():
-        return str(location)
-    available = shutil.which(name)
-    if not available:
-        raise ValueError(f'Please set BUILD_TOOLS to the Android directory containing {name}.')
-    return available
-
-
-def check_signer(apk):
-    output = subprocess.run([tool('apksigner'), 'verify', '--print-certs', str(apk)],
-                            check=True, text=True, capture_output=True).stdout
-    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$', output, re.M)
-    if len(certs) != 1:
-        raise ValueError('Expected exactly one verified APK signer.')
-    return certs[0].lower()
 
 
 def verify(apk, *, qa=False, arm=True):
