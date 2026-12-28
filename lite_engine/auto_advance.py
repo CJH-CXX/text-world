@@ -128,12 +128,14 @@ def practice_preview(packet,topic):
             'can_reach_with_initial_budget':cap>=needed,
             'action':{'kind':'wait'} if active else {'kind':'civ_practice','topic':topic}}
 
-def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False):
+def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minutes=720,cancel=None,on_commit=None,max_model_batches=4,until_stage=False,step_batch=None,failed_calls=None):
     """Execute an authorized immediate action and only its mechanically safe sequel.
 
     Caller binds actor to actual player session and verifies the revision.
     Explicit repeat count is a ceiling (not a guarantee); no new goal, buy,
     harvest, social act, money spend or resource acquisition is invented.
+    The internal step_batch hook may propose a native scene for the same
+    exact action, without changing stop guards or the finite allowance.
     """
     if type(expected_revision)is not int or revision(w.kernel)!=expected_revision:raise ValueError('stale revision; refresh before retrying')
     if not isinstance(action,dict) or not isinstance(action.get('kind'),str):raise ValueError('invalid action')
@@ -156,7 +158,7 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
     resting=kind=='rest' or (kind=='wait' and bool(first.get('cognition',{}).get('sleeping')))
     destination=action.get('destination') if kind=='move' else ((first.get('world') or {}).get('busy') or {}).get('destination')
     base=expected_revision;through=base;initial_time=first['time'];current=first
-    batches=0;model_batches=0;done=0;calls=0;issues={};route_counts={};own=[];stop='completed'
+    batches=0;model_batches=0;done=0;calls=0;issues={};route_counts={};own=[];repairs=set();stop='completed'
     next_action=deepcopy(action)
     while True:
         if _cancelled(cancel):stop='cancelled';break
@@ -175,21 +177,24 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
         try:
             # Ordinary continuation may use a clearly labelled local-rule batch
             # only if the trusted scheduler sees no important active resident.
-            report=w.step(actor,action_now,expected_revision=through,routine=bool(batches))
+            report=(step_batch(actor,action_now,through,bool(batches)) if step_batch is not None else
+                    w.step(actor,action_now,expected_revision=through,routine=bool(batches)))
         except Exception as exc:
             # Meter and transport own cost reservation/settlement; never invent
             # successful actions, usage or retry after provider failure.
             if revision(w.kernel)!=through:raise
-            # Failed requests can be billed; use the actual recorded call count,
-            # not just successful commits. No fabricated token numbers.
-            n=len(getattr(w,'calls',[]));calls+=n;model_batches+=bool(n)
+            # Failed requests can be billed; count actual local provider
+            # invocations (not claimed HTTP responses or tokens), including
+            # failed attempts. Meter remains responsible for billed usage.
+            n=failed_calls() if callable(failed_calls) else len(getattr(w,'calls',[]));calls+=n;model_batches+=bool(n)
             if w.offline and not _cancelled(cancel):raise
             if _cancelled(cancel) or getattr(exc,'reason_code',None)=='provider_cancelled':stop='cancelled'
-            elif type(exc).__name__=='BudgetError':stop='budget'
+            elif type(exc).__name__=='BudgetError' or 'provider_budget' in (getattr(exc,'diagnostic',{}) or {}).get('codes',[]):stop='budget'
             else:stop='provider_failure'
             break
         through=report['through'];batches+=1;current=w.view(actor)
         n=len(report.get('calls',[]));calls+=n;model_batches+=bool(n)
+        repairs.update(report.get('validation_repairs',[]))
         for route in report.get('routes',{}).values():route_counts[route]=route_counts.get(route,0)+1
         for key,value in report.get('decision_issues',{}).items():
             if type(value)is int and value>=0:issues[key]=issues.get(key,0)+value
@@ -251,4 +256,5 @@ def advance(w,actor,action,expected_revision,*,repeat=1,max_batches=12,max_minut
             'completed_actions':done,'practice_completed':practice_completed,'stop_reason':stop,'stop_label':STOPS[stop],
             'mode':w.mode,'offline':w.offline,'calls':calls,'model_batches':model_batches,
             'routes':route_counts,'decision_issues':issues,'own_results':own,
+            **({'validation_repairs':sorted(repairs)} if step_batch is not None else {}),
             **({'practice_goal':{'topic':stage['topic'],'label':stage['label'],'target':stage['target'],'initial':stage['current'],'current':current.get('civilization',{}).get('knowledge',{}).get(topic,{}).get('understanding'),'new_sessions':new_starts,'authorized_new_sessions':stage['max_new_sessions'],'already_paid_session':stage['already_paid_session'],'active':bool(current.get('civilization',{}).get('practice_session'))}} if stage else {})}
