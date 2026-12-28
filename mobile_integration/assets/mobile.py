@@ -836,6 +836,7 @@ def _handle(q,events=None):
     actual=practice_preview(w.view('a'),goal_plan['goal']['topic']);require(actual==goal_plan['goal'],'阶段条件已变化，请重新确认')
     a=actual['action']
    elif 'proposal_token' in q:
+    require(narrative_mode(w)!='native','旧解析候选不能用于原生模式，请直接输入。')
     from intent import validate_selected
     ref=q['proposal_token'];selected=INTENTS.get(ref)
     require(selected and selected[0]==id,'候选已失效或属于另一个存档')

@@ -77,6 +77,17 @@ class Freeform(unittest.TestCase):
   with patch.object(mobile.DeepSeek,'__call__',side_effect=AssertionError('old parser must not run')):
    with self.assertRaises(ValueError):self.q('propose_action',id=i,revision=r['revision'],**self.live(intent='等待'))
   self.assertEqual(self.rows(i),before)
+ def test_legacy_parsed_token_cannot_trigger_native_second_call(self):
+  i,r=self.new();self.q('narrative_mode',id=i,revision=r['revision'],mode='legacy');before=self.rows(i)
+  def choose(inst,p,limit):
+   c=next(c for c in p['candidates'] if c['action']['kind']=='wait')
+   return {'status':'proposal','options':[{'id':c['id'],'args':{}}]},{}
+  with patch.object(mobile.DeepSeek,'__call__',side_effect=choose):
+   p=self.q('propose_action',id=i,revision=r['revision'],**self.live(intent='等待'))
+  self.assertTrue(p['token']);self.q('narrative_mode',id=i,revision=r['revision'],mode='native')
+  with patch.object(mobile.DeepSeek,'presentation',side_effect=AssertionError('no second request')):
+   with self.assertRaises(ValueError):self.q('act',id=i,revision=r['revision'],proposal_token=p['token'],index=0,confirmed=True)
+  self.assertEqual(self.rows(i),before)
  def test_consequential_confirmation_zero_api_and_stale(self):
   i,r=self.new();before=self.rows(i)
   with patch.object(mobile.DeepSeek,'presentation',side_effect=self.provider):
