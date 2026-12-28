@@ -7,6 +7,9 @@ validates proposed additions, including facts not selected for the prompt.
 """
 import json,re
 from copy import deepcopy
+from .native_continuity import _QUOTE, addressed
+
+RECENT_SCENES=2
 
 _HAN=re.compile(r'[\u3400-\u9fff]+')
 _WORD=re.compile(r'[A-Za-z0-9_]+')
@@ -76,21 +79,39 @@ def select_status(status,query,limit=16):
     tokens=terms(query)
     return sorted((deepcopy(x) for x in status),key=lambda x:(_score(x['key'],tokens),x['revision']),reverse=True)[:limit]
 
-def _dialogue_parties(meta,player):
-    """Speech in a witnessed scene is not automatically every NPC's memory."""
+def _shared_lines(meta,player,audience):
+    """Only replay words every current listener said or heard. A chapter can
+    also contain another conversation, the reader's thoughts or a scene away.
+    Use the same quotation numbering as the verified local scene.
+    """
     local=meta.get('continuity') or {}
-    people=set((local.get('patch') or {}).get('lines',{}))
+    lines=[]
     for step in local.get('actions',[]):
-        if step[0] in ('ask','meet'):
-            people.add(step[1])
+        if step[0] in ('ask','meet') and audience=={step[1]}:
+            lines.append(step[2])
+    indices={i for name,i in (local.get('patch') or {}).get('lines',{}).items() if audience=={name}}
+    if indices:
+        for i,match in enumerate(_QUOTE.finditer(meta['prose']),1):
+            if i in indices:
+                lines.append(next(x for x in match.groups() if x is not None))
     for receipt in meta.get('claims',[]):
         act=receipt.get('action',{})
-        if act.get('kind')!='say':continue
-        if receipt.get('actor')==player:
-            people.update(act.get('targets',[]))
-        elif player in act.get('targets',[]):
-            people.add(receipt.get('actor'))
-    return people
+        if act.get('kind')!='say' or receipt.get('status')!='accepted':continue
+        parties=set(act['targets'])|{receipt['actor']}
+        if player in parties and audience<=parties:
+            lines.append(act['text'])
+    return ''.join('「'+line+'」' for line in lines)
+
+
+def recall_topic(public,query):
+    """The addressee and route select a scope, not a topic."""
+    steps=public.get('local_steps') or []
+    if steps and steps[-1][0] in ('ask','meet'):
+        return steps[-1][2]
+    if public.get('focus_targets'):
+        speech=addressed(query)
+        if speech:return speech[1]
+    return query
 
 
 def focus_history(public,rows,player):
@@ -101,7 +122,8 @@ def focus_history(public,rows,player):
     if steps and steps[-1][0] in ('ask','meet'):
         audience={steps[-1][1]}
     if not audience:return
-    selected=scene_memory(rows,player,public.get('player_input',''),audience=audience)
+    query=recall_topic(public,public.get('player_input',''))
+    selected=scene_memory(rows,player,query,audience=audience)
     for k in ('recent_scenes','relevant_scenes'):
         public[k]=selected[k]
 
@@ -117,12 +139,15 @@ def scene_memory(rows,player,query,visible_facts=(),*,audience=None):
         if isinstance(prose,str) and prose.strip():
             native_seqs.add(seq)
             if audience:
-                participants=_dialogue_parties(meta,player)
-                if participants and not participants <= audience:continue
+                prose=_shared_lines(meta,player,audience)
+                if not prose:continue
             scenes.append((seq,prose))
-    recent=scenes[-4:];seen={seq for seq,_ in recent}
-    earlier=[(seq,text) for seq,text in scenes if seq not in seen and _score(text,tokens)>0]
-    earlier=sorted(earlier,key=lambda x:(_score(x[1],tokens),x[0]),reverse=True)[:6]
+    # Use the same window as the writer. Filtering by listener must not turn
+    # a months-old conversation into the preceding paragraph.
+    cutoff=len(rows)-RECENT_SCENES
+    recent=[(seq,text) for seq,text in scenes if seq>cutoff]
+    ranked=sorted(((_score(text,tokens),seq,text) for seq,text in scenes if seq<=cutoff),reverse=True)
+    earlier=[(seq,text) for score,seq,text in ranked[:6] if score]
     # Legacy material comes exclusively from trusted actor-visible collector.
     past=[]
     for f in visible_facts:

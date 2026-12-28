@@ -8,7 +8,7 @@ Nothing here executes actions, invents a reply or extracts claims by guesswork.
 import re
 from copy import deepcopy
 
-from .native_memory import terms
+from .native_memory import RECENT_SCENES, recall_topic, terms
 
 CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
 返回 JSON。先写完整 prose，原话用「」逐句写一次，玩家发言排第一。再给 voices 对象，给每个应行动的人填动作代号或对玩家说的引语序号（从1起，含玩家的话），现场相识的人说话用姓名标序号，无人就填空对象。
@@ -71,7 +71,7 @@ def _bindings(candidates, public):
 
 
 def _stories(public, known, query):
-    words = terms(query)
+    words = terms(recall_topic(public, query))
     seen = set()
 
     def relevant(items, limit):
@@ -87,14 +87,15 @@ def _stories(public, known, query):
                 break
         return output
 
-    recent = public.get('recent_scenes', [])[-2:]
+    recent = public.get('recent_scenes', [])[-RECENT_SCENES:]
     seen.update(recent)
     prior = [x.get('excerpt') for x in public.get('relevant_scenes', [])]
-    # Older M9 narration has no stable audience tag here. Never retell
-    # legacy private quotations as shared knowledge to a different listener.
-    focused = bool(public.get('focus_targets') or public.get('local_steps'))
-    prior.extend(x.get('text') for x in public.get('past_visible_events', [])
-                 if not focused or not _QUOTES.search(str(x.get('text',''))))
+    # Legacy narrator entries lack audience tags, even without quotes.
+    # A resident's own verified speech recall still travels via _resident.
+    steps = public.get('local_steps') or []
+    if not public.get('focus_targets') and not (steps and steps[-1][0] in ('ask','meet')):
+        prior.extend(x.get('text') for x in public.get('past_visible_events', [])
+                     if not steps or not _QUOTES.search(str(x.get('text',''))))
     notes = public.get('confirmed_author_notes') or {}
     return {'上文': recent, '读者见过': relevant(prior, 3),
             '已知': relevant(known.values(), 8),

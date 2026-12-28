@@ -32,6 +32,53 @@ class NativeMemory(unittest.TestCase):
   ctx['established_facts']={'scene.known':'真实房间。'}
   unknown=out('b','不谈这件事。');unknown['new_facts']=[{'key':'scene.known','category':'undefined','value':None}]
   self.assertEqual(validate_proposal(unknown,ctx,action=action)['status'],'rejected')
+ def test_wire_has_no_gap_or_false_shared_recollection(self):
+  from ane_engine.native_memory import focus_history
+  from ane_engine.native_writer import writing_view
+  def row(text,**kwargs):
+   return {'native_scene':dict(schema='tw.native-scene/1',player='a',prose=text,**kwargs)}
+  def ask(q,r):
+   return row('我暗暗记下红签。「'+q+'」岑舟答道：「'+r+'」',
+        continuity={'actions':[['ask','岑舟',q]],'patch':{'lines':{'岑舟':2}}})
+  def wire(rows,q):
+   pub={'player_input':'问岑舟，'+q,'local_steps':[['ask','岑舟',q]],
+        'past_visible_events':[{'text':'另一处的信箱里藏着底片。'}]}
+   focus_history(pub,rows,'a')
+   return writing_view({'player':'a','public':pub,'actors':{},'request':pub['player_input']})
+  rows=[ask('蓝绳的暗号呢？','两短一长。')]
+  for i in range(12):
+   rows.append(ask('第%d排呢？'%i,'空的。'))
+   view=wire(rows,'蓝绳的暗号呢？')
+   self.assertIn('两短一长',str(view),i)
+   self.assertNotIn('红签',str(view),i)
+   self.assertNotIn('底片',str(view),i)
+   self.assertLessEqual(len(view.get('上文',[])),2)
+   self.assertLessEqual(len(view.get('读者见过',[])),3)
+  rows.extend([row('我独自拆开琥珀色的信封。'),row('天台空无一人。')])
+  unrelated=wire(rows,'晚饭吃什么？')
+  self.assertNotIn('琥珀',str(unrelated))
+  self.assertNotIn('两短一长',str(unrelated))
+  self.assertNotIn('上文',unrelated)
+  self.assertNotIn('读者见过',unrelated)
+  self.assertIn('两短一长',str(wire(rows,'蓝绳的暗号呢？')))
+  self.assertIn('琥珀',str(scene_memory(rows,'a','信封')))
+ def test_fixed_speech_requires_actual_listeners(self):
+  from ane_engine.native_memory import focus_history
+  def say(actor,targets,text):
+   return {'actor':actor,'action':{'kind':'say','targets':targets,'text':text},'status':'accepted'}
+  def recall(*audience):
+   pub={'focus_targets':list(audience),'player_input':'底片的去向？'}
+   focus_history(pub,[{'native_scene':{'schema':'tw.native-scene/1','player':'a',
+       'prose':'我把纸条悄悄藏好。「底片的去向？」「在暗房。」「我去找蓝帽子。」',
+       'claims':[say('a',['b'],'底片的去向？'),say('b',['a'],'在暗房。'),say('c',['a'],'我去找蓝帽子。')]}}],'a')
+   return str(pub['recent_scenes'])
+  self.assertIn('在暗房',recall('b'))
+  self.assertNotIn('蓝帽子',recall('b'))
+  self.assertNotIn('纸条',recall('b'))
+  self.assertIn('蓝帽子',recall('c'))
+  self.assertNotIn('暗房',recall('c'))
+  self.assertNotIn('底片',recall('b','c'))
+  self.assertNotIn('蓝帽子',recall('b','c'))
  def test_native_history_scope_and_relevant_index(self):
   # Actual ledger validation tested below; here isolate selector semantics
   # including another player's native prose and raw unrelated event bodies.
