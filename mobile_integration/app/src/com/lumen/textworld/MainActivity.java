@@ -340,6 +340,7 @@ public final class MainActivity extends Activity {
     void screen(String next){
         if(busy&&!(story.chatPending()&&(game(next)||"panel".equals(next))&&(game(page)||"panel".equals(page))))return;
         story.remember();
+        panels.rememberSystemPosition();
         hideKeyboard();
         if("system".equals(next)&&!systemEnabled())next="reader";
         if(game(next)&&view==null)next="empty";

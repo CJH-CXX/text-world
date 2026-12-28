@@ -4,6 +4,7 @@ import json,os,tempfile,time,re,xml.etree.ElementTree as ET
 from pathlib import Path
 from device_flow import sh,state,snap,query,cmd,art
 from v027_device_flow import locate,find,tap,menu
+from v028_device_flow import reader_end,archive,nav_contract
 from v022_device_flow import picked,saf,coords,same_picker_doc
 from v028_creation_transfer_device_flow import qa_only,select_exact_file
 NAME='textworld-v029-synthetic-domain.json';TITLE='V029合成导入验收'
@@ -39,10 +40,10 @@ def run():
  find('核对即将导入的世界',26);find(TITLE,18);find('未导入',18,True);snap('29-external-verified-preview')
  tap('确认导入并继续');find('剧情互动',32);find('接续档案',20,True,True)
  snap('29-imported-continuation-no-new-opening')
- tap('回到阅读末尾');tap('历史档案',True,True)
+ reader_end();tap('历史档案',True,True)
  find('导入历史档案',20);find(ORIGINAL,20,True);find(SUMMARY,20,True)
  find('该档案条目没有原文',20,True);snap('29-archive-exact-original-summary-missing')
- tap('返回场景');tap('回到阅读末尾')
+ tap('返回场景');reader_end()
  # Exact new folded picker label: avoid clicking the noninteractive prose
  # '原档待选择尚未执行' which happens to share its prefix.
  choice_link=locate(lambda t:next((n for n in t.iter('node') if n.get('text')=='原档待选 1 项' and n.get('enabled')=='true'),None),'exact pending option link',20,True)
@@ -56,9 +57,9 @@ def run():
  find('兑换一份示例手册',20,True);confirm_button('确认兑换');find('实际消耗',18,True)
  confirm_button('确认兑换')
  find('已结算领域记录',20,True);snap('29-actual-domain-exchange')
- tap('状态、关系与背包');find('原档随身物品',20,True);find('示例手册',20,True)
+ tap('剧情互动');archive('背包');find('原档随身物品',20,True);find('示例手册',20,True)
  find('未知（不按零计算）',20,True);snap('29-domain-owned-and-unknown')
- tap('返回剧情');tap('回到阅读末尾');tap('历史档案',True);find(ORIGINAL,20,True)
+ tap('返回剧情');reader_end();tap('历史档案',True);find(ORIGINAL,20,True)
  tap('返回场景')
  if provider_control=='internal_storage_control':
   print('PASS CONTROL ONLY: external Internal Storage/Download exact file, real preview/confirm, archive and domain exchange.',flush=True)

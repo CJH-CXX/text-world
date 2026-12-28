@@ -41,7 +41,31 @@ final class WorldPanels {
 
     private String archiveWorld="";
     private ArchiveSections.Category archivePage;
-    void resetArchive(){ archiveWorld=""; archivePage=null; }
+    private String systemWorld="";
+    private int systemOffset;
+    void resetArchive(){ archiveWorld=""; archivePage=null; systemWorld=""; systemOffset=0; }
+
+    void rememberSystemPosition(){
+        if("system".equals(a.page)&&a.scroll!=null&&systemWorld.equals(a.current))
+            systemOffset=Math.max(0,a.scroll.getScrollY());
+    }
+    private void jumpSystem(ViewAnchor anchor){
+        if(anchor.view==null||!anchor.world.equals(a.current)||!"system".equals(a.page))return;
+        android.widget.ScrollView scroll=a.scroll;
+        if(!anchor.view.isAttachedToWindow()||scroll==null)return;
+        int[] top=new int[2],base=new int[2];
+        anchor.view.getLocationInWindow(top);scroll.getLocationInWindow(base);
+        scroll.scrollTo(0,Math.max(0,scroll.getScrollY()+top[1]-base[1]-a.dp(8)));
+    }
+    private static final class ViewAnchor {
+        final String world;android.view.View view;
+        ViewAnchor(String world){this.world=world;}
+    }
+    private TextView shortcut(String label,ViewAnchor anchor){
+        TextView t=a.label(label,14,a.ACCENT);t.setGravity(Gravity.CENTER);
+        t.setMinHeight(a.dp(44));t.setBackground(a.ripple(android.graphics.Color.TRANSPARENT,8));
+        a.click(t,()->jumpSystem(anchor));return t;
+    }
 
     void render(boolean system) throws Exception {
         if (a.view == null || (system && !a.systemEnabled())) return;
@@ -51,6 +75,23 @@ final class WorldPanels {
         java.util.List<WorldDetailCard> cards=java.util.Collections.emptyList();
         boolean organizationMigration=false;
         boolean badCards=false;
+        ViewAnchor taskAnchor=new ViewAnchor(a.current),shopAnchor=new ViewAnchor(a.current);
+        if(system){
+            if(!systemWorld.equals(a.current)){systemWorld=a.current;systemOffset=0;}
+            boolean tasks=false,shop=false;
+            for(int i=0;i<groups.length();i++){
+                JSONObject group=groups.optJSONObject(i);
+                if(group==null||!"system".equals(group.optString("scope")))continue;
+                if("system.tasks".equals(group.optString("id")))tasks=true;
+                if("system.shop".equals(group.optString("id")))shop=true;
+            }
+            if(tasks&&shop){
+                LinearLayout shortcuts=a.row();
+                a.flex(shortcuts,shortcut("任务",taskAnchor));
+                a.flex(shortcuts,shortcut("商城",shopAnchor));
+                a.margin(a.body,shortcuts,1,3);a.line(a.body);
+            }
+        }
         if (!system) {
             try {
                 cards=CardGallery.parsed(a.view.optJSONObject("display_cards"),a.view.optLong("revision"));
@@ -82,6 +123,8 @@ final class WorldPanels {
             if ("relations".equals(id)) title = "来往记录";
             if ("system.shop".equals(id)) title = "系统商城";
             a.section(title);
+            if(system&&"system.tasks".equals(id))taskAnchor.view=a.body.getChildAt(a.body.getChildCount()-1);
+            if(system&&"system.shop".equals(id))shopAnchor.view=a.body.getChildAt(a.body.getChildCount()-1);
             JSONArray rows = group.getJSONArray("rows");
             if (rows.length() == 0) {
                 a.caption("暂无记录");
@@ -126,7 +169,13 @@ final class WorldPanels {
                 tools();
             }else if(count==0&&!hasDomain&&scoped.isEmpty()&&!(category==ArchiveSections.Category.MANAGEMENT&&organizationMigration))
                 a.caption("暂时没有可显示的记录。");
-        }else if(count==0&&!hasDomain)a.caption("暂时没有可显示的记录。");
+        }else {
+            if(count==0&&!hasDomain)a.caption("暂时没有可显示的记录。");
+            final android.widget.ScrollView viewport=a.scroll;final String shownWorld=a.current;
+            final int position=systemOffset;
+            viewport.post(()->{if(viewport==a.scroll&&"system".equals(a.page)&&shownWorld.equals(a.current))
+                viewport.scrollTo(0,position);});
+        }
     }
 
     private void archiveLink(String name,Runnable run){

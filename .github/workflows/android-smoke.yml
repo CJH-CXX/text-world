@@ -1,6 +1,9 @@
-# Optional: copy to .github/workflows/android-smoke.yml. Disabled until manually installed/triggered.
+# V2 feature-only KVM verification. Main publishes only its existing verified release.
 name: Offline Android device smoke
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/v2-reader-polish]
 permissions: { contents: read }
 jobs:
   android:
@@ -39,6 +42,8 @@ jobs:
             **/mobile_integration/evidence/29-*.xml
             **/mobile_integration/evidence/28-*.png
             **/mobile_integration/evidence/28-*.xml
+            **/mobile_integration/evidence/v2-*.png
+            **/mobile_integration/evidence/v2-*.xml
             **/mobile_integration/evidence/v028-*.png
             **/mobile_integration/evidence/v028-*.xml
             **/mobile_integration/evidence/shelf-*.png

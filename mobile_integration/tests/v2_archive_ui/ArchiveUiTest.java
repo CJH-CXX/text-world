@@ -48,6 +48,17 @@ public class ArchiveUiTest {
         if(!selected().equals(c.title))click(a.sections,c.title);
         assertEquals("panel",a.page);assertEquals(c.title,selected());
     }
+    void systemShortcuts()throws Exception{
+        click(a.root,"系统");
+        assertNotNull(find(a.body,"任务"));assertNotNull(find(a.body,"商城"));
+        click(a.body,"商城");
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700));
+        int pos=a.scroll.getScrollY();assertTrue("商城 shortcut should scroll to the real section",pos>0);
+        click(a.root,"剧情互动");click(a.root,"系统");
+        assertEquals("system scroll restored in same world",pos,a.scroll.getScrollY());
+        click(a.root,"剧情互动");
+        System.out.println("PASS real system shortcuts and position retention");
+    }
     void readerAnchor()throws Exception{
         click(a.root,"返回剧情");
         a.body.removeAllViews();
@@ -78,6 +89,7 @@ public class ArchiveUiTest {
             host.setup();settle();
             assertEquals("松风门",a.view.optString("title"));String first=a.current;
             String before=a.view.toString();int rev=a.view.getInt("revision");
+            systemShortcuts();
             click(a.root,"人物与世界档案");
             assertEquals("人物",selected());
             assertNotNull(find(a.body,"顾南"));

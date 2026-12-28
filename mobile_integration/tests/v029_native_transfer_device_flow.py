@@ -4,6 +4,7 @@ from v026_device_flow import find,tap,menu
 from v022_device_flow import picked,saf,coords,same_picker_doc
 from v027_shelf_device_flow import create,manage,menu_action,exact,tapx,shelf,button
 from v028_creation_transfer_device_flow import qa_only,select_exact_file
+from v028_device_flow import nav_contract
 import re,time,xml.etree.ElementTree as ET
 TITLE='NativeTransfer029'
 def run():
@@ -28,7 +29,7 @@ def run():
  assert node is not None and node.get('text')==name
  provider_control=select_exact_file(name,allow_internal_storage_control=True)
  exact('核对即将导入的世界',steps=30);find(TITLE,18);find('未导入',18,True);snap('29-native-verified-preview')
- tap('确认导入并继续');find('剧情互动',32)
+ tap('确认导入并继续');find('剧情互动',32);nav_contract(False);snap('v2-nav-no-system')
  shelf();find('本机世界 · 2',26);tree=state()
  assert len([n for n in tree.iter('node') if n.get('content-desc')=='管理 '+TITLE])==2
  snap('29-native-independent-restore')

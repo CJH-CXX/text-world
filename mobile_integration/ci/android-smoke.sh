@@ -77,6 +77,13 @@ java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_J
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.WorldDetailCardTest tests/actual_m9_cards.json
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.CardHistoryTest tests/actual_m9_cards.json
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ReadingPolicyTest tests/actual_m9_cards.json
+# New V2 Java presentation guards are independently exercised against real M9 fixtures.
+java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/SceneMenuTest.java tests/ArchiveSectionsTest.java
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.SceneMenuTest
+java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ArchiveSectionsTest tests/actual_m9_cards.json
+python -B tests/test_reading_ui_contract.py
+python -B tests/test_v2_device_contract.py
+
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.RewriteReceiptTest
 python -B tests/make_bridge_fixtures.py "$PWD/.." "$DECODER/import-fixture.json"
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.ImportProtocolTest "$DECODER/import-fixture.json"
