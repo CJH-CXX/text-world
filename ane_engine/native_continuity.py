@@ -142,23 +142,29 @@ def _apply(stage, envelope, prose, revision):
     for i, step in enumerate(actions):
         _require(isinstance(step,list) and len(step) in (2,3) and all(isinstance(x,str) for x in step))
         kind, name = step[:2]
-        _require((kind,name) not in used and len(step)==(3 if kind=='ask' else 2))
+        _require((kind,name) not in used and len(step)==(3 if kind in ('ask','meet') else 2))
         used.add((kind,name))
         _excerpt(prose, name)
         if kind=='visit':
             dest = _destination(stage,name)
             _require(dest != stage['site'])
             stage['site'] = dest
+        elif kind=='discover':
+            _require(envelope['schema']==_SCHEMA and i==0 and _fresh(stage,name)
+                     and isinstance(patch.get('places'),list) and name in patch['places'])
+            stage['site'] = name
         elif kind=='inspect':
             _require(name in events and not events[name]['closed'] and _visible(events[name], stage))
-        elif kind=='ask':
-            _require(i==len(actions)-1 and name in people and _visible(people[name],stage))
+        elif kind in ('ask','meet'):
+            _require(i==len(actions)-1)
+            if kind=='meet':
+                _require(envelope['schema']==_SCHEMA and _fresh(stage,name)
+                         and isinstance(patch.get('people'),list) and name in patch['people'])
+            else:
+                _require(name in people and _visible(people[name],stage))
             player_line = step[2]
             _require(0<len(player_line.strip())<=500 and all(ord(c)>=32 or c in '\n\t\r' for c in player_line))
             listener = name
-            # Do not pair a fresh question with an earlier reply after silence.
-            people[name].update(heard=player_line,revision=revision)
-            people[name].pop('said',None)
         else:
             raise ValueError('invalid_continuity')
 
@@ -195,6 +201,11 @@ def _apply(stage, envelope, prose, revision):
     _require(isinstance(lines,dict) and len(lines)<=4 and isinstance(leave,dict) and len(leave)<=4)
     spoken, indices = [], set()
     if player_line is not None:
+        # A first acquaintance exists only if both the story and the
+        # validated patch actually introduced the addressed person.
+        _require(listener in people and _visible(people[listener],stage))
+        people[listener].update(heard=player_line,revision=revision)
+        people[listener].pop('said',None)
         _require(quotes and quotes[0]==player_line)
         indices.add(1)
         spoken.append(player_line)
@@ -260,7 +271,7 @@ def visible(stage, query='', actions=()):
     # Include the actual listener at the final destination, even if the
     # player last visited many chapters ago.
     for step in actions:
-        if step[0]=='visit':
+        if step[0] in ('visit','discover'):
             stage={**stage,'site':'' if step[1]==stage['root'] else step[1]}
     def pick(rows, pred):
         candidates = [(n,r) for n,r in rows.items() if pred(r)]
@@ -276,13 +287,41 @@ def visible(stage, query='', actions=()):
     working = {n:stage['pending'][n]['target'] for n,r in residents
                if n in stage['pending'] and stage['pending'][n]['kind']=='inspect'}
     absent = [n for n,r in stage['people'].items() if n in query and not here(r)][:4]
+    target = actions[-1][1] if actions and actions[-1][0] in ('ask','meet') else None
+    def shared(n,r):
+        # Do not put other people's private exchanges in a focused reply.
+        if n!=target and (target or n not in query):
+            return [r['first']]
+        return [r['first']]+[r[k] for k in ('heard','said') if k in r]
     view = {'脚下':stage['site'], '眼前未见':absent, '本地去处':{n:r['first'] for n,r in sites},
-            '相识':{n:[r['first'], *([r['heard']] if 'heard' in r else []),
-                      *([r['said']] if 'said' in r else [])] for n,r in residents},
+            '相识':{n:shared(n,r) for n,r in residents},
             '去过已回':returns, '正在查看':working, '此前查过':checked,
             '未完':{n:r['latest'] for n,r in incidents if not r['closed']},
             '已结束':{n:r['latest'] for n,r in incidents if r['closed']}}
     return {k:v for k,v in view.items() if v}
+
+
+_TURN_TO = re.compile(r'^(?:我)?(?:(?:请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?:说|问))[，,：:]\s*(.+)$',re.S)
+_NEAR = re.compile(r'^(?:我)?(?:去|到|走到|前往)附近的?([^，,；;。！？\n]{2,32})(?=[，,；;。！]|$)')
+
+
+def addressed(words):
+    """Explicitly addressed words, without inventing a recipient or a reply."""
+    match = _TURN_TO.fullmatch(words.strip())
+    if not match:
+        return None
+    name = (match[1] or match[2]).strip()
+    words = match[3].strip()
+    if _QUOTE.fullmatch(words):
+        words = words[1:-1]
+    if not _NAME.fullmatch(name) or not words or name in ('各位','大家','所有人','两位','三位'):
+        return None
+    return name,words
+
+
+def _fresh(stage, name):
+    protected = set(stage['reserved']) | set(stage['events']) | set(stage['places']) | set(stage['people'])
+    return not any(label and (label==name or len(label)>1 and label in name) for label in protected)
 
 
 def player_steps(stage, words):
@@ -294,6 +333,32 @@ def player_steps(stage, words):
     remaining, actions, site = words.strip(), [], stage['site']
     targets = {'visit':set(stage['places'])|{stage['root']},'inspect':stage['events'],'ask':stage['people']}
     while remaining:
+        if remaining.startswith('我'):
+            remaining=remaining[1:].lstrip()
+        speech=addressed(remaining)
+        if speech:
+            name,text=speech
+            _require(len(actions)<4)
+            if name in stage['people']:
+                person=stage['people'][name]
+                _require(person['at']==stage['at'] and person['site']==site)
+                return actions+[['ask',name,text]]
+            if _fresh(stage,name):
+                return actions+[['meet',name,text]]
+            _require(not actions)
+            return []
+        nearby = _NEAR.match(remaining)
+        if not actions and nearby:
+            name=nearby[1].strip()
+            if name in stage['places']:
+                remaining='去'+name+remaining[nearby.end():]
+            elif _NAME.fullmatch(name) and _fresh(stage,name):
+                actions.append(['discover',name])
+                site=name
+                remaining=remaining[nearby.end():]
+                sep=_SPLIT.match(remaining)
+                remaining=remaining[sep.end():].strip() if sep else remaining.rstrip('！').strip()
+                continue
         match = next(((kind,prefix,name) for kind,verbs in _COMMANDS.items()
                       for prefix in verbs for name in sorted(filter(None,targets[kind]),key=len,reverse=True)
                       if remaining.startswith(prefix+name)), None)

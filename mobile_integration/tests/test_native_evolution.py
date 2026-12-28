@@ -145,6 +145,69 @@ class EvolutionTests(WorldCase):
             self.assertEqual(set(self.root.glob('*.sqlite')),files)
             self.assertEqual(stable,self.rows())
 
+    def test_walk_to_unmapped_nearby_place_and_ask_at_first_contact(self):
+        prose='巷口的修车铺刚拉起卷帘门。修车师傅放下扳手。「今天能补胎吗？」「能，得排到下午。」'
+        packet=self.local('我去附近的修车铺，再问修车师傅，今天能补胎吗？',prose,
+                          {'places':['修车铺'],'people':['修车师傅']},{'修车师傅':2})
+        steps=[['discover','修车铺'],['meet','修车师傅','今天能补胎吗？']]
+        self.assertEqual(packet['依次进行'],steps)
+        self.assertNotIn('在场',packet)
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['actions'],steps)
+        self.assertEqual(self.scene()['site'],'修车铺')
+        self.assertEqual(self.scene()['people']['修车师傅']['heard'],'今天能补胎吗？')
+        self.restore()
+        next_packet=self.local('向修车师傅问：能先看看吗？',
+                               '「能先看看吗？」修车师傅摇头。「手上这辆还没完呢。」',voices={'修车师傅':2})
+        self.assertIn('能，得排到下午。',next_packet['此处见闻']['相识']['修车师傅'])
+        self.assertEqual(len(self.messages),2)
+
+    def test_discovery_cannot_be_assumed_from_request(self):
+        for patch in ({},{'places':['门房']},{'places':['门房'],'people':['保安']},
+                      {'places':['别处'],'people':['值班员']}):
+            self.local('去附近的门房，再问值班员，几点关门？',
+                       '门房的值班员抬起头。保安指指别处。「几点关门？」',patch,rejected=True)
+        self.local('问值班员，几点关门？','「几点关门？」「十点。」',{'people':['值班员']},{'值班员':2},rejected=True)
+        self.local('问值班员，几点关门？','值班员挥了挥手。「我保证买下这里。」',
+                   {'people':['值班员']},rejected=True)
+        before=self.rows()
+        count=len(self.messages)
+        r=self.q('act',id=self.wid,revision=len(before),intent='去附近的门房，再支付一百元',
+                 online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(r['native_intent']['provider_calls'],0)
+        self.assertEqual(before,self.rows())
+        self.assertEqual(len(self.messages),count)
+
+    def test_unseen_registered_person_is_not_cloned_by_name(self):
+        before=self.rows()
+        r=self.q('act',id=self.wid,revision=len(before),intent='问周掌柜，开门吗？',
+                 online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(r['native_intent']['provider_calls'],0)
+        self.assertEqual(before,self.rows())
+        self.assertEqual(len(self.messages),0)
+
+    def test_scoped_writer_cannot_supply_legacy_private_action_map(self):
+        before=self.rows()
+        def hostile(data):
+            return {'prose':'门口有人路过。','status':'proposal',
+                    'selection':self.choose(data,'停留或在此地行动'),
+                    'actors':{who:{'action':{'kind':'wait'}} for who in ('b','c')}}
+        out=self.act(hostile,intent='往外看')
+        self.assertEqual(out['native_intent']['diagnostic']['codes'],['invalid_actor_map'])
+        self.assertEqual(before,self.rows())
+
+    def test_addressed_question_excludes_unrelated_private_dialogue(self):
+        self.local('问纪禾，天黑前能回来吗？','纪禾点头。「天黑前能回来吗？」「来得及。」',
+                   {'people':['纪禾']},{'纪禾':2})
+        self.local('问商乔，这是给谁的？','商乔把手缩了回去。「这是给谁的？」「留给我妹妹的。」',
+                   {'people':['商乔']},{'商乔':2})
+        p=self.local('问纪禾，你拿什么去？','「你拿什么去？」纪禾给我看手里的篮子。「就这个。」',
+                     voices={'纪禾':2})
+        local=p['此处见闻']['相识']
+        self.assertIn('来得及。',local['纪禾'])
+        self.assertNotIn('留给我妹妹的。',str(p))
+        self.assertNotIn('这是给谁的？',str(p))
+        self.assertNotIn('在场',p)
+
     def test_preexisting_local_v1_is_read_without_history_rewrites(self):
         self.local('看看路边','纪禾朝东渠走。',{'people':['纪禾'],'places':['东渠'],'leave':{'纪禾':'东渠'}})
         old=self.rows()

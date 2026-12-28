@@ -76,7 +76,37 @@ def select_status(status,query,limit=16):
     tokens=terms(query)
     return sorted((deepcopy(x) for x in status),key=lambda x:(_score(x['key'],tokens),x['revision']),reverse=True)[:limit]
 
-def scene_memory(rows,player,query,visible_facts=()):
+def _dialogue_parties(meta,player):
+    """Speech in a witnessed scene is not automatically every NPC's memory."""
+    local=meta.get('continuity') or {}
+    people=set((local.get('patch') or {}).get('lines',{}))
+    for step in local.get('actions',[]):
+        if step[0] in ('ask','meet'):
+            people.add(step[1])
+    for receipt in meta.get('claims',[]):
+        act=receipt.get('action',{})
+        if act.get('kind')!='say':continue
+        if receipt.get('actor')==player:
+            people.update(act.get('targets',[]))
+        elif player in act.get('targets',[]):
+            people.add(receipt.get('actor'))
+    return people
+
+
+def focus_history(public,rows,player):
+    """Rerank from the whole log. Dropping a recent private exchange must not
+    crowd out an older, relevant exchange with the current addressee."""
+    steps=public.get('local_steps') or []
+    audience=set(public.get('focus_targets') or [])
+    if steps and steps[-1][0] in ('ask','meet'):
+        audience={steps[-1][1]}
+    if not audience:return
+    selected=scene_memory(rows,player,public.get('player_input',''),audience=audience)
+    for k in ('recent_scenes','relevant_scenes'):
+        public[k]=selected[k]
+
+
+def scene_memory(rows,player,query,visible_facts=(),*,audience=None):
     """Select narrator-only scene excerpts and actual legacy actor facts across
     the full verified chronicle. No event bodies, hidden queues or profiles."""
     tokens=terms(query);scenes=[];native_seqs=set()
@@ -85,7 +115,11 @@ def scene_memory(rows,player,query,visible_facts=()):
         if not isinstance(meta,dict) or meta.get('schema')!='tw.native-scene/1' or meta.get('player')!=player:continue
         prose=meta.get('prose')
         if isinstance(prose,str) and prose.strip():
-            scenes.append((seq,prose));native_seqs.add(seq)
+            native_seqs.add(seq)
+            if audience:
+                participants=_dialogue_parties(meta,player)
+                if participants and not participants <= audience:continue
+            scenes.append((seq,prose))
     recent=scenes[-4:];seen={seq for seq,_ in recent}
     earlier=[(seq,text) for seq,text in scenes if seq not in seen and _score(text,tokens)>0]
     earlier=sorted(earlier,key=lambda x:(_score(x[1],tokens),x[0]),reverse=True)[:6]

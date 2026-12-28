@@ -8,7 +8,7 @@ import json,re,math
 from .presentation import safe_error
 from .native_memory import select_established,privacy_terms
 
-from .native_writer import CORE_PROMPT, bind_voices
+from .native_writer import CORE_PROMPT, WritingReply, bind_voices
 _VERSION='tw.ane.native_scene/1'
 _KEY=re.compile(r'[\w.-]{1,100}\Z',re.UNICODE)
 _CATEGORIES={'established','subjective','unknown','undefined'}
@@ -182,7 +182,13 @@ def _object(raw):
         except json.JSONDecodeError:raise ValueError('invalid_json') from None
     elif isinstance(raw,dict) and set(raw)<={'content','finish_reason'} and isinstance(raw.get('content'),str):
         if raw.get('finish_reason') not in (None,'stop'):raise ValueError('provider_incomplete')
-        return _object(raw['content'])
+        body=_object(raw['content'])
+        # A compact HTTP response never gets the legacy full packet's
+        # authority to choose off-site actions or inject a speaker map.
+        if isinstance(raw,WritingReply) and body.get('status') not in ('clarify','unsupported'):
+            if 'voices' not in body or 'actors' in body or 'npc_actions' in body:
+                raise ValueError('invalid_actor_map')
+        return body
     if not isinstance(raw,dict):raise ValueError('root_shape')
     return _atom(raw)
 

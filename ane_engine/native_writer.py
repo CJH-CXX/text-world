@@ -10,11 +10,11 @@ from copy import deepcopy
 
 from .native_memory import terms
 
-CORE_PROMPT = """接着上文写一段自然的现代白话小说，依照指定文风和视角。先让读者看到这次行动带来的具体变化。对话简短，有问就由当事人按所知和意愿回答，可以回绝、反问或离开。只写眼前能感知的事。沿着玩家已表达的意思写完连贯过程，遇到需要玩家取舍的事才停。尊重既有事实，不代作承诺或发放财物。
-返回 JSON，先完整写 prose，再标注本场 voices。原话用「」逐句写一次，有玩家发言就将其原话放在第一句。voices 的键是本场人物代号，值是该人物对玩家说的第几句引语（从 1 起，连玩家的话一起数），或该人物可选的动作代号。只列应行动的人。无人在场也写空对象。
-需要延续的现场变化，才在正文后给 patch。people、places、open 分别是新遇见的人、附近新地点、新事件的名称数组。advance、close 填推进或结束的已有事件名数组。名称需在引语外原样出现。相识的人说话在 voices 用姓名标引语序号。离开用 patch.leave 记姓名对应的本地去处。若某人自行往返或留下查事，改用 patch.follow 记姓名对应的 [地点或现场事件名,所需分钟]，不预写结果。"""
+CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
+返回 JSON。先写完整 prose，原话用「」逐句写一次，玩家发言排第一。再给 voices 对象，给每个应行动的人填动作代号或对玩家说的引语序号（从1起，含玩家的话），现场相识的人说话用姓名标序号，无人就填空对象。
+有变化才给 patch，名称须在引语外原样出现。people、places、open 是新遇见的人、附近地点、事件名数组，advance、close 为推进、结束的事件名数组。leave 按人名记本地去处。自行往返或留下查事用 follow 按人名记 [地点或事件名,所需分钟]，不预写结果。"""
 FREE_PROMPT = CORE_PROMPT + """
-最后给 selection，id 为玩家动作序号，args 只填列明的参数。说话填 targets 数组和玩家原话的引语序号 line。受话人中能应答者也要列入 voices，旁人不知道这次私谈。意图不明只回 {"status":"clarify"}，观察、探访或本地交谈选停留，按已指明的次序写完。无法做到只回 {"status":"unsupported"}。"""
+最后给 selection，id 为动作序号，args 只填列明的参数。说话用 targets 数组和玩家引语序号 line，受话人中能应答者也要列入 voices。探访、观察和本地交谈选停留。依次进行中的 discover 和 meet 需在 places 和 people 分别核实，见不到就停。意图不明只回 {"status":"clarify"}，做不到只回 {"status":"unsupported"}。"""
 
 _QUOTES = re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』')
 _RESOURCES = {'food':'食物','water':'水','herbs':'药草','wood':'木材','materials':'材料',
@@ -24,6 +24,10 @@ _VERBS = {'wait':'等一会儿','rest':'休息','wake':'起身','say':'说话','
           'civ_produce':'制作','civ_practice':'修习','civ_practice_cancel':'停止修习',
           'civ_teach':'传授','civ_experiment':'尝试','civ_loan_offer':'提出借出钱款',
           'civ_offer':'提出出售','civ_buy':'买入','civ_borrow':'借入','civ_repay':'还钱'}
+
+
+class WritingReply(dict):
+    """Local marker for the reduced HTTP view. Never supplied by JSON."""
 
 
 def _label(a, public, fallback):
@@ -61,7 +65,7 @@ def _bindings(candidates, public):
             label = '停留或在此地行动'
         args = {k: _slot(v) for k, v in c['slots'].items()}
         if c['action']['kind'] == 'say':
-            args = {'targets': args['targets'], 'line': '引语序号'}
+            args = {'targets': public.get('focus_targets') or args['targets'], 'line': '引语序号'}
         rows.append([n, label, args] if args else [n, label])
     return rows
 
@@ -86,14 +90,22 @@ def _stories(public, known, query):
     recent = public.get('recent_scenes', [])[-2:]
     seen.update(recent)
     prior = [x.get('excerpt') for x in public.get('relevant_scenes', [])]
-    prior.extend(x.get('text') for x in public.get('past_visible_events', []))
+    # Older M9 narration has no stable audience tag here. Never retell
+    # legacy private quotations as shared knowledge to a different listener.
+    focused = bool(public.get('focus_targets') or public.get('local_steps'))
+    prior.extend(x.get('text') for x in public.get('past_visible_events', [])
+                 if not focused or not _QUOTES.search(str(x.get('text',''))))
     notes = public.get('confirmed_author_notes') or {}
     return {'上文': recent, '读者见过': relevant(prior, 3),
             '已知': relevant(known.values(), 8),
             '已确认设定': notes.get('setting', []), '叙事约定': notes.get('direction', [])}
 
 
-def _onsite(packet, player):
+def _onsite(packet, player, public):
+    if public.get('local_steps'):
+        return False
+    if public.get('focus_targets') and packet.get('actor') not in public['focus_targets']:
+        return False
     return player in (packet.get('world') or {}).get('nearby', []) or bool(packet.get('pending_speech'))
 
 
@@ -117,7 +129,11 @@ def _resident(packet, public, player):
     own = packet.get('pending_speech') or packet.get('if_selected_recipient') or {}
     # Only publicly posted work and the parties' shared conversation. No
     # private observations, remote residents, trait scales, assets or motives.
-    role['招工'] = [j['label'] for j in own.get('own_jobs', []) if j.get('open')]
+    jobs = [j for j in own.get('own_jobs', []) if j.get('open') and j.get('funded',True)]
+    role['招工'] = [j['label'] for j in jobs]
+    if packet.get('pending_speech') or public.get('focus_targets'):
+        role['公开报酬'] = {j['label']:str(j['wage'])+own['currency_name'] for j in jobs
+                        if type(j.get('wage')) is int and isinstance(own.get('currency_name'),str)}
     role['听你说过'] = [x['text'][:300] for x in packet.get('recall', [])
                        if x.get('speaker') == player and isinstance(x.get('text'), str)][-3:]
     role['可选'] = {k: v[0] for k,v in _options(packet, public).items()}
@@ -137,7 +153,7 @@ def writing_view(packet):
     story.update(_stories(public, packet.get('established_facts', {}), request or action.get('text', '')))
     story['此处见闻'] = public.get('local_scene')
     story['依次进行'] = public.get('local_steps')
-    actors = {a: p for a,p in packet['actors'].items() if _onsite(p, player)}
+    actors = {a: p for a,p in packet['actors'].items() if _onsite(p, player, public)}
     story['在场'] = {a: _resident(p, public, player) for a,p in actors.items()}
     if 'candidates' in packet:
         story['玩家原意'] = request
@@ -197,7 +213,7 @@ def bind_voices(raw, scope, action):
     if not isinstance(voices, dict) or 'actors' in raw or 'npc_actions' in raw:
         raise ValueError('invalid_actor_map')
     player, packets = scope['player'], scope['actors']
-    local = {k for k,p in packets.items() if _onsite(p, player)}
+    local = {k for k,p in packets.items() if _onsite(p, player, scope.get('public',{}))}
     patch = deepcopy(raw.get('patch', {}))
     if not isinstance(patch,dict) or 'lines' in patch:
         raise ValueError('invalid_continuity')
@@ -207,7 +223,7 @@ def bind_voices(raw, scope, action):
     if not isinstance(added,list) or any(name not in known and name not in added for name in named):
         raise ValueError('unknown_actor')
     steps = scope.get('local_steps') or []
-    line = steps[-1][2] if steps and steps[-1][0]=='ask' else None
+    line = steps[-1][2] if steps and steps[-1][0] in ('ask','meet') else None
     if action.get('kind') == 'say':
         line = action['text']
     if local - set(voices):
@@ -234,7 +250,7 @@ def bind_voices(raw, scope, action):
             if action.get('kind') == 'say' and aid not in action.get('targets', []):
                 raise ValueError('unverified_dialogue')
             text = _quote(raw.get('prose'), value)
-            if value in used or steps and steps[-1][0]=='ask':
+            if value in used or steps and steps[-1][0] in ('ask','meet'):
                 raise ValueError('unverified_dialogue')
             used.add(value)
             if (p.get('cognition') or {}).get('sleeping') or (p.get('civilization') or {}).get('practice_session'):

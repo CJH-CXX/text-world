@@ -231,9 +231,11 @@ class DeepSeek:
         # finish reason for ANE's factual complete-paragraph checker; never use a
         # partial textual response as a kernel action or a WGS manifest.
         native=isinstance(packet,dict) and packet.get('schema') in ('tw.ane.native_scene/1','tw.native-freeform/1')
+        reply_class=dict
         if native and 'public' in packet:
-            from ane_engine.native_writer import writing_view
+            from ane_engine.native_writer import writing_view,WritingReply
             packet=writing_view(packet)
+            reply_class=WritingReply
         body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':') if native else None)}],'max_tokens':max_tokens,'stream':False}
         if native:
             # This provider already uses JSON Object mode for decisions;
@@ -254,7 +256,7 @@ class DeepSeek:
         if reason not in ('stop','length'):raise ResponseUsageError(usage,'provider_invalid_finish')
         if not isinstance(content,str):raise ResponseUsageError(usage,'provider_format')
         if not content.strip():raise ResponseUsageError(usage,'provider_truncated' if reason=='length' else 'provider_empty')
-        return {'content':content,'finish_reason':reason},usage if isinstance(usage,dict) else {}
+        return reply_class(content=content,finish_reason=reason),usage if isinstance(usage,dict) else {}
     def presentation_stream(self,instruction,packet,max_tokens,on_delta=None,cancel=None,*,is_cancelled=None):
         # Use explicit streaming only on presentation/advisor path. The
         # non-streaming strict JSON decision path and presentation() remain.
@@ -559,6 +561,10 @@ class LiteWorld:
                                  and not (own.get('cognition') or {}).get('sleeping'))
         public['local_scene']=visible(stage,query,context.get('local_steps',[]))
         public['local_steps']=context.get('local_steps',[])
+        if isinstance(action,dict) and action.get('kind')=='say':
+            public['focus_targets']=action.get('targets',[])
+        from ane_engine.native_memory import focus_history
+        focus_history(public,rows,player)
         public['clock']=narrative._time(own['time'])
         locations=(state.get('world') or {}).get('places',{})
         public['location']=(locations.get(w.get('place')) or {}).get('label')
@@ -619,9 +625,20 @@ class LiteWorld:
         pre_scope,pre_actors,_=self._native_memory_scope(player,len(before),context,list(probe_by_actor.values()))
         # The host can bind named local actions to one ordinary, advancing
         # time event. No M9 holdings, permissions or route edges are created.
-        from ane_engine.native_continuity import player_steps
+        from ane_engine.native_continuity import player_steps,addressed
         try:
             steps=player_steps(pre_scope['stage'],words)
+            request=addressed(words)
+            if request and not steps:
+                named=[a for a,n in pre_scope['public'].get('visible_people',{}).items() if n==request[0]]
+                if len(named)!=1 or not direct or named[0] not in direct['slots']['targets']['values']:
+                    raise ValueError('invalid_continuity')
+                # Never send a shopping list or unrelated residents to
+                # answer one literal question to a named person.
+                context={**context,'public':{**context['public'],'focus_targets':named}}
+                pre_scope['public']['focus_targets']=named
+                candidates=[direct]
+                by_id={direct['id']:direct}
             if steps:
                 if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
                 context={**context,'local_steps':steps}
@@ -636,6 +653,8 @@ class LiteWorld:
                     'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
         # Reuse the native fixed-action request compactor for relevant lore,
         # typed uncertainty and owner-only memory. No model call here.
+        from ane_engine.native_memory import focus_history
+        focus_history(pre_scope['public'],before,player)
         prepared,_=_prepare(pre_scope,{'kind':'wait'})
         public=pre_scope['public']
         payload={'schema':'tw.native-freeform/1','revision':expected_revision,'player':player,'request':words,
@@ -679,6 +698,8 @@ class LiteWorld:
             if not isinstance(selected,dict) or set(selected)!={'id','args'} or selected['id'] not in by_id:raise ValueError('unknown candidate')
             candidate=by_id[selected['id']];action=materialize(own,candidate,selected['args'])
             if materialize(current,candidate,selected['args'])!=action:raise ValueError('changed actual action')
+            if public.get('focus_targets') and action.get('targets')!=public['focus_targets']:
+                raise ValueError('wrong speech recipient')
             # Do not guess an unnamed recipient when several are present.
             if action['kind']=='say' and direct and len(direct['slots']['targets']['values'])>1:
                 names=public.get('visible_people',{});names=names if isinstance(names,dict) else {}
