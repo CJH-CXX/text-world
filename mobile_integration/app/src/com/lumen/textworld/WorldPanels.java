@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.UUID;
+import java.util.Collections;
 
 import static com.lumen.textworld.MainActivity.obj;
 
@@ -502,6 +503,18 @@ final class WorldPanels {
                     apply(r, "reader");
                     a.toast(standard ? "已切换到真实世界" : "已切换到标准世界");
                 })).show());
+        boolean nativeMode="native".equals(a.view.optString("narrative_mode","legacy"));
+        a.caption(nativeMode?"AI 原生叙事 · 实验模式":"经典叙事 · 对照模式");
+        archiveLink(nativeMode?"切回经典叙事":"启用 AI 原生叙事（实验）",()->{
+            if(!nativeMode&&!a.useApi){a.problem("请先在设置中启用并验证 DeepSeek。实验模式不会用离线模板冒充 AI。");return;}
+            final String id=a.current;final int rev=a.view.optInt("revision");
+            ReadingActionSheet.confirm(a,nativeMode?"切回经典叙事":"启用 AI 原生叙事",
+                Collections.singletonList(nativeMode?"已写入的剧情和世界状态不会被删除。":"先生成剧情与角色反应，再校验并一同保存。当前实验版支持单次合法行动；连续修习、重复执行请切回经典模式。"),
+                "可随时切换，不会重建世界。","确认切换",()->{
+                    if(!id.equals(a.current)||a.view.optInt("revision")!=rev){a.toast("场景已变化，请刷新。");return;}
+                    a.req(obj("op","narrative_mode","id",id,"revision",rev,"mode",nativeMode?"legacy":"native"),r->{apply(r,"reader");a.toast(nativeMode?"已切回经典叙事":"已开启 AI 原生叙事实验");});
+                });
+        });
         archiveLink("导出本世界备份",a::startExport);
         a.section("当前段落");
         archiveLink("重新整理本段正文", this::literary);

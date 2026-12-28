@@ -66,6 +66,34 @@ def _read_submission(root,world,rev):
 def book(w,id,root,listing=None):
  m=metadata(w);local=listing if listing is not None else shelf.status(root,id)
  return dict(id=id,title=editor.title(root,id,local.get('title_override') or m['title']),original_title=m['title'],genre=m['textworld']['family'],mode=w.mode,archived=bool(local.get('archived')))
+def narrative_mode(w):
+ # Experimental and reversible; never infer online authorization from a save.
+ row=w.kernel.db.execute("SELECT value FROM lite_settings WHERE key='narrative_mode'").fetchone()
+ return 'native' if row and row[0]=='native' else 'legacy'
+
+def native_scene_at(kernel,seq):
+ e=record(kernel,seq)
+ scene=e.get('native_scene')
+ if not isinstance(scene,dict) or scene.get('schema')!='tw.native-scene/1':return None
+ prose=scene.get('prose')
+ if not isinstance(prose,str) or not prose.strip() or len(prose)>24000:return None
+ return scene
+
+def native_context(w,id,root,words):
+ # Bounded public chapter memory. The model adapter adds only the due
+ # actors' own private packets and actual current action/knowledge.
+ end=revision(w.kernel);recent=[]
+ for seq in range(max(2,end-12),end+1):
+  scene=native_scene_at(w.kernel,seq)
+  if scene is not None:recent.append(scene['prose'][-900:])
+ with closing(Studio(root/'reader.db')) as st:
+  pref=episodes.prefs(st,PLAYER)
+ m=metadata(w)
+ return {'public':{'world':{'title':book(w,id,root)['title'],'genre':m['textworld']['family']},
+         'recent_scenes':recent[-4:],'narrative_preferences':{k:pref[k] for k in ('style','pace','dialogue','psychology','detail','perspective','custom_style') if k in pref},
+         'player_input':str(words or '')[:500],'confirmed_author_notes':editor.author_context(root,id)},
+         'start_time':w.view('a')['time']}
+
 def currency(w):
  from presentation_units import currency_for_metadata
  return currency_for_metadata(metadata(w))
@@ -265,9 +293,12 @@ def read(w,id,root,client=None,events=None):
  base_cards=card_catalogue(w,panel,cards)
  with closing(Studio(root/'reader.db')) as st:
   options=episodes.prefs(st,PLAYER)
+  native=native_scene_at(w.kernel,seq)
   ep=episodes.load(st,id,w.kernel,seq)
+  if native is not None:
+   ep={**ep,'text':native['prose'],'literary_status':'native_committed','literary_reason':'native_atomic_scene','provider_calls':0,'length_chars':len(native['prose']),'span_after':seq-1,'span_through':seq}
   span=episodes.range_start(w.kernel,seq,ep)
-  if is_batch:
+  if is_batch and native is None:
    # The provider is available only for the just committed explicit action.
    # A normal read or current-system receipt cannot start another request.
    ep=episodes.episode(st,w,id,PLAYER,seq,client,events=events,card_catalogue=base_cards)
@@ -285,7 +316,7 @@ def read(w,id,root,client=None,events=None):
    if seq==total:episodes.remember_chapter_refs(st,id,w.kernel,seq,chapter_refs)
   override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
   progress=ep.get('advance',{})
-  if override is not None:ep={**ep,**override}
+  if override is not None and native is None:ep={**ep,**override}
   if episodes.ok(ep):
    output={'text':ep['text'],'passage_id':ep.get('passage_id','')}
   elif seq==episodes.initial_revision(w.kernel) and not imported.get('portable_continuation'):
@@ -322,7 +353,7 @@ def read(w,id,root,client=None,events=None):
  if continuity and seq<=imported.get('portable_anchor',0):
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'survival':m.get('daily_life')=='survival-v1','revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'survival':m.get('daily_life')=='survival-v1','narrative_mode':narrative_mode(w),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""
@@ -674,6 +705,7 @@ def _handle(q,events=None):
   if op=='literary':
    current=revision(w.kernel); require(q.get('revision')==current,'世界已变化，请刷新')
    target=episodes.last_batch(w.kernel) or episodes.initial_revision(w.kernel)
+   require(native_scene_at(w.kernel,target) is None,'AI 原生剧情已与世界事件一起保存；当前实验版不改写其原文。')
    imported=portable_scope(w,False)
    require(not imported['portable_world'] or target>imported['portable_anchor'],'原导入历史档案保留原文，开始真实后续行动后才能重写新正文。')
    require(not offline and client is not None,'此操作需先验证 DeepSeek，不会改写世界事实')
@@ -706,6 +738,10 @@ def _handle(q,events=None):
     result={**result,'plan_token':token}
    return result
   if op=='mode':w.set_mode(q['mode'])
+  elif op=='narrative_mode':
+   require(type(q.get('revision'))is int and q['revision']==revision(w.kernel),'场景已变化，请刷新后切换')
+   require(q.get('mode') in ('legacy','native'),'叙事模式无效')
+   with w.kernel.db:w.kernel.db.execute("INSERT OR REPLACE INTO lite_settings VALUES('narrative_mode',?)",(q['mode'],))
   elif op=='act':
    rev=q['revision'];require(type(rev) is int and rev==revision(w.kernel),'世界已变化，请刷新后再行动')
    aa,people=offer_actions(w);selected_choice=None;intent_ref=None;goal_plan=None
@@ -746,8 +782,11 @@ def _handle(q,events=None):
       a=next((z['action'] for z in aa if z['action']['kind']=='civ_harvest' and z['action'].get('resource')==amt),None)
      if a is None:
       for n in people:
-       for pref in ('对'+n['name']+'说：','跟'+n['name']+'说：'):
-        if t.startswith(pref) and t[len(pref):].strip():a={'kind':'say','targets':[n['id']],'text':t[len(pref):].strip()}
+       for pref in ('对'+n['name']+'说：','跟'+n['name']+'说：','询问'+n['name'],'问'+n['name'],'向'+n['name']+'询问'):
+        if t.startswith(pref) and t[len(pref):].strip(' ：:，,'):
+         question=t[len(pref):].strip(' ：:，,')
+         if pref.startswith(('询问','问','向')) and not question.endswith(('？','?')):question+='？'
+         a={'kind':'say','targets':[n['id']],'text':question}
      require(a is not None,'这句话还不能转为合法行动，世界没有推进。可写“去地点”“取水”“休息”，或对身边人物说话。')
    else:
     text=q.get('say','').strip();target=q.get('target');require(isinstance(text,str) and 0<len(text)<=500 and target in {p['id'] for p in people},'请选择身边的人，并写下想说的话（1–500 字）');a={'kind':'say','targets':[target],'text':text}
@@ -782,7 +821,17 @@ def _handle(q,events=None):
     _log_submission(root,id,committed,q.get('display_words'))
     episodes.mark_span(root,id,w.kernel,rev,committed)
     events.phase('committed',revision=committed,worldtime=report['time'],world=id)
-   r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit,until_stage=goal_plan is not None)
+   if narrative_mode(w)=='native':
+    require(client is not None and not offline,'AI 原生叙事需先启用已验证的 DeepSeek；本次未推进')
+    require(repeat==1 and goal_plan is None,'原生叙事实验暂不支持自动连续修习或重复次数，请切回经典模式执行；本次未推进')
+    context=native_context(w,id,root,q.get('display_words',q.get('intent',q.get('say',''))))
+    batch=w.native_step('a',a,rev,context=context,provider=client,cancel=events.cancelled)
+    own=[row for row in batch['results'] if row['actor']=='a']
+    r={**batch,'own_results':own,'committed':batch['through']>rev,'batches':1,
+       'minutes':max(0,batch['time']-context.get('start_time',batch['time'])),'completed_actions':int(bool(own and all(x['status']=='accepted' for x in own))),
+       'stop_reason':'completed','stop_label':'已完成当前剧情节点','model_batches':1}
+    on_commit(r)
+   else:r=advance(w,'a',a,rev,repeat=repeat,cancel=events.cancelled,on_commit=on_commit,until_stage=goal_plan is not None)
    committed=revision(w.kernel);require(committed==r['through'],'连续推进的账本游标不一致')
    if committed==rev:
     if r['stop_reason']=='cancelled':raise ResponseUsageError({},'provider_cancelled')
@@ -828,7 +877,8 @@ def _handle(q,events=None):
      ep=episodes.load(st,id,w.kernel,seq);after=episodes.range_start(w.kernel,seq,ep)
      override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
      if override is not None:ep={**ep,**override}
-     text=ep.get('text') if episodes.ok(ep) else narrative.render(collect(w.kernel,'actor','a',after=after,through=seq),title=metadata(w)['title']).get('text')
+     native=native_scene_at(w.kernel,seq)
+     text=native['prose'] if native is not None else ep.get('text') if episodes.ok(ep) else narrative.render(collect(w.kernel,'actor','a',after=after,through=seq),title=metadata(w)['title']).get('text')
      if text:out.append(text)
      seq=after
     start=min(start,seq)

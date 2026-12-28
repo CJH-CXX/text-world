@@ -121,7 +121,7 @@ def remember_chapter_refs(s,world,k,seq,refs):
    body['chapter_card_refs']=refs
    with s.db:s.db.execute("UPDATE mobile_episode_cache SET body=? WHERE world=? AND seq=? AND source=?",(dumps(body),world,seq,fp))
 
-def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial') and bool(r.get('text'))
+def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial','native_committed') and bool(r.get('text'))
 def episode(s,w,world,owner,seq,client,*,force=False,events=None,card_catalogue=None,after=None):
  """One bounded presentation attempt after all actual settled batches.
  Pure reads never request or silently retry; a completed range is reusable.
