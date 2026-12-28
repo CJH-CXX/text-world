@@ -77,6 +77,24 @@ class Freeform(unittest.TestCase):
   with patch.object(mobile.DeepSeek,'__call__',side_effect=AssertionError('old parser must not run')):
    with self.assertRaises(ValueError):self.q('propose_action',id=i,revision=r['revision'],**self.live(intent='等待'))
   self.assertEqual(self.rows(i),before)
+ def test_minimal_freeform_proposal_and_categorized_invalid_output(self):
+  i,r=self.new();before=self.rows(i);name=r['people'][0]['name']
+  def minimal(inst,p,limit):
+   original,usage=self.provider(inst,p,limit)
+   return {'status':'proposal','selection':original['selection'],'narrative':'你询问了对方的名字。',
+           'npc_actions':[{'actor_id':aid,**v['action']} for aid,v in original['actors'].items()]},usage
+  with patch.object(mobile.DeepSeek,'presentation',side_effect=minimal):
+   reply=self.q('act',id=i,revision=r['revision'],**self.live(intent='请问'+name+'叫什么名字？'))
+  self.assertEqual(len(self.calls),1);self.assertIn(name,reply['text'])
+  self.assertEqual(self.rows(i)[:len(before)],before)
+  self.assertIn('exact_dialogue_restored',reply['native_validation']['repairs'])
+  before=self.rows(i)
+  def bad(inst,p,limit):
+   return {'content':'{"prose":"重复","prose":"不可接受"}','finish_reason':'stop'},{}
+  with patch.object(mobile.DeepSeek,'presentation',side_effect=bad):
+   out=self.q('act',id=i,revision=reply['revision'],**self.live(intent='等待'))
+  self.assertEqual(out['native_intent']['diagnostic'],{'stage':'envelope','codes':['duplicate_json_key']})
+  self.assertEqual(self.rows(i),before)
  def test_legacy_parsed_token_cannot_trigger_native_second_call(self):
   i,r=self.new();self.q('narrative_mode',id=i,revision=r['revision'],mode='legacy');before=self.rows(i)
   def choose(inst,p,limit):

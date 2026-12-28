@@ -70,6 +70,54 @@ class NativeSceneTests(unittest.TestCase):
   self.assertEqual(r['status'],'candidate');self.assertEqual(r['new_facts'],[])
   r=validate_proposal(dict(self.valid,assertions=[{'key':'cash','value':True}]),self.context,action=self.action)
   self.assertEqual(r['status'],'rejected')
+ def test_minimal_model_json_and_known_fact(self):
+  value={'narrative':'请问现在方便吗？\n\n许清回答，今天方便，你说吧。',
+         'npc_actions':[{'actor_id':'b','kind':'say','targets':['a'],'text':'今天方便，你说吧。'}],
+         'new_facts':[{'key':'world.place','category':'established','value':'山门'}],
+         'assertions':None}
+  wrapped={'content':'```json\n'+json.dumps(value,ensure_ascii=False)+'\n```','finish_reason':'stop'}
+  r=validate_proposal(wrapped,self.context,action=self.action,validator=lambda a,x,b:a=='b' and x['kind']=='say')
+  self.assertEqual(r['status'],'candidate',r);self.assertEqual(r['new_facts'],[])
+  self.assertEqual(r['actors']['b']['action']['text'],'今天方便，你说吧。')
+  self.assertEqual(r['draft_prose'].count('「请问现在方便吗？」'),1)
+  self.assertEqual(r['draft_prose'].count('「今天方便，你说吧。」'),1)
+  self.assertIn('exact_dialogue_restored',[x['code'] for x in r['issues']])
+  self.assertIn('alias_normalized',[x['code'] for x in r['issues']])
+ def test_omitted_speech_substring_does_not_nest_quote(self):
+  value={'prose':'对方答：「你好，欢迎。」','actors':{'b':{'kind':'say','targets':['a'],'text':'你好，欢迎。'}}}
+  r=validate_proposal(value,self.context,action={'kind':'say','targets':['b'],'text':'你好'})
+  self.assertEqual(r['status'],'candidate',r)
+  self.assertIn('「你好，欢迎。」',r['draft_prose'])
+  self.assertIn('「你好」',r['draft_prose'])
+  self.assertNotIn('「「',r['draft_prose'])
+  self.assertLess(r['draft_prose'].index('「你好」'),r['draft_prose'].index('「你好，欢迎。」'))
+ def test_missing_fields_and_bad_envelopes(self):
+  value={'prose':'你在山门停了一会儿。','actors':{'b':{'action':'wait','beliefs':None}}}
+  r=validate_proposal(value,self.context,action={'kind':'wait'},validator=lambda a,x,b:x=={'kind':'wait'})
+  self.assertEqual(r['status'],'candidate',r);self.assertEqual(r['actors']['b']['action'],{'kind':'wait'})
+  from ane_engine.native_scene import proposal_diagnostic
+  for bad,code in (({'content':'{"prose":"x","prose":"y"}','finish_reason':'stop'},'duplicate_json_key'),
+                   ({'content':'{"prose":"x"}','finish_reason':'length'},'provider_incomplete'),
+                   ({'prose':'x','narrative':'y'},'unknown_top_level_fields'),
+                   ({'prose':'「伪造的原话。」','actors':{'b':{'kind':'wait'}}},'unverified_dialogue')):
+   r=validate_proposal(bad,self.context,action={'kind':'wait'})
+   self.assertEqual(r['status'],'rejected');self.assertIn(code,proposal_diagnostic(r)['codes'])
+ def test_native_transport_json_mode_only(self):
+  from lite import DeepSeek
+  from unittest.mock import patch
+  from io import BytesIO
+  reqs=[]
+  def wire(req,timeout):
+   reqs.append(json.loads(req.data))
+   return BytesIO(json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'{}'}}],'usage':{}}).encode())
+  with patch('lite.open_model',side_effect=wire):
+   client=DeepSeek('SYNTHETIC_NOT_REAL')
+   client.presentation('prompt',{'schema':'tw.ane.native_scene/1'},1000)
+   client.presentation('prompt',{'schema':'tw.native-freeform/1'},1000)
+   client.presentation('prompt',{'facts':[]},1000)
+  self.assertEqual(reqs[0]['response_format'],{'type':'json_object'})
+  self.assertEqual(reqs[1]['response_format'],{'type':'json_object'})
+  self.assertNotIn('response_format',reqs[2]);self.assertEqual(reqs[2]['messages'][0]['content'],'prompt')
  def test_invalid_shapes_do_not_raise(self):
   for raw in ({'prose':'x','new_facts':[{'key':'scene.x','category':[],'value':1}]},
               {'prose':float('nan')},{'prose':'x','actors':{'b':{'action':{'kind':[]}}}}):

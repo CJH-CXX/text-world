@@ -79,6 +79,27 @@ class NativeTxn(unittest.TestCase):
     with self.assertRaisesRegex(ValueError,'native prose'):w.native_step('a',a,len(before),context={},provider=provider)
     self.assertEqual(w.kernel.records(),before)
    w.close()
+ def test_minimal_actual_reply_and_closed_diagnostics(self):
+  with tempfile.TemporaryDirectory() as d:
+   i,w=self.make(d)
+   before=w.kernel.records();a={'kind':'say','targets':['b'],'text':'你叫什么名字？'}
+   def model(prompt,p,limit):
+    actors={aid:{'kind':'say','targets':['a'],'text':'我叫许清。'} if aid=='b' else {'kind':'wait'} for aid in p['actors']}
+    return {'narrative':'你问起他的名字。对方抬头。','npc_actions':actors},{}
+   r=w.native_step('a',a,len(before),context={},provider=model)
+   self.assertIn('「你叫什么名字？」',r['native_scene']['prose']);self.assertIn('「我叫许清。」',r['native_scene']['prose'])
+   self.assertIn('exact_dialogue_restored',r['validation_repairs'])
+   self.assertEqual(w.kernel.records()[:len(before)],before)
+   before=w.kernel.records();action={'kind':'wait'}
+   from ane_engine.native_scene import safe_native_exception
+   def bad(prompt,p,limit):
+    return {'prose':'你等待。','actors':{'PRIVATE_UNVERIFIED_ACTOR':{'kind':'wait'}}},{}
+   try:w.native_step('a',action,len(before),context={},provider=bad)
+   except ValueError as exc:
+    self.assertEqual(safe_native_exception(exc),{'stage':'proposal','codes':['unknown_actor']})
+    self.assertNotIn('PRIVATE_UNVERIFIED_ACTOR',str(exc))
+   else:self.fail('unknown actor accepted')
+   self.assertEqual(w.kernel.records(),before);w.close()
  def test_legacy_addressed_reply_roundtrip(self):
   with tempfile.TemporaryDirectory() as d:
    i,w=self.make(d);w.kernel.schedule(1,'a','合成提醒')

@@ -231,6 +231,12 @@ class DeepSeek:
         # finish reason for ANE's factual complete-paragraph checker; never use a
         # partial textual response as a kernel action or a WGS manifest.
         body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False)}],'max_tokens':max_tokens,'stream':False}
+        if isinstance(packet,dict) and packet.get('schema') in ('tw.ane.native_scene/1','tw.native-freeform/1'):
+            # This provider already uses JSON Object mode for decisions;
+            # structured native scene output needs the same transport guard.
+            # Classical ANE prose presentation remains unchanged.
+            body['response_format']={'type':'json_object'}
+            body['messages'][0]['content']+='\n只返回一个完整 JSON 对象。'
         if self.model==MODEL: body['thinking']={'type':'disabled'}
         req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
         with open_model(req,self.timeout) as r:
@@ -533,7 +539,8 @@ class LiteWorld:
         # One inference selects an actual catalogue action and a draft scene.
         # This method never commits a world event.
         from intent import action_catalogue,materialize,native_freeform_safety
-        from ane_engine.native_scene import CORE_PROMPT,_prepare,_object,validate_proposal
+        from ane_engine.native_scene import CORE_PROMPT,_prepare,_object,validate_proposal,normalize_scene_fields,native_diagnostic,proposal_diagnostic,NativeValidationError,native_repairs
+        from ane_engine.presentation import safe_error
         before=self.kernel.records()
         if type(expected_revision)is not int or expected_revision!=len(before):raise ValueError('stale revision; refresh before retrying')
         if not isinstance(words,str) or not 0<len(words.strip())<=500 or not isinstance(context,dict) or provider is None:raise ValueError('invalid freeform request')
@@ -579,27 +586,37 @@ class LiteWorld:
         actors 只列上述实际本轮NPC，不列玩家或其他人物。只有所选 say 的实际 targets 能看到玩家说出的那句话，并作出真实回应；其他居民继续各自生活，不得将玩家请求当成他们知道的事实或本轮已观测证据。
         小说正文可合理创造普通环境细节，但不得宣称未结算状态变化；本轮真实可见原话用「」逐字记录。
         返回 JSON：{"status":"proposal","selection":{"id":"候选ID","args":{...}},"prose":"候选小说正文","actors":{"NPC_ID":{"action":{...},"beliefs":[]}},"new_facts":[],"assertions":[]}
-        或仅 {"status":"clarify"} / {"status":"unsupported"}。不附解释、不生成后续行动。
+        空的 beliefs、new_facts、assertions 可省略。或仅 {"status":"clarify"} / {"status":"unsupported"}。不附解释、不生成后续行动。
         """
         if not candidates:return {'status':'clarify','clarification':'当前暂时没有可执行的行动。','provider_calls':0}
         if len(json.dumps(payload,ensure_ascii=False,allow_nan=False))>48000:raise ValueError('native freeform context exceeds bounded input')
         channel=getattr(provider,'presentation',None)
         if not callable(channel):channel=provider
-        raw,usage=channel(prompt,payload,4200)
+        try:raw,usage=channel(prompt,payload,4200)
+        except Exception as exc:
+            raise NativeValidationError('provider',[safe_error(exc)]) from None
         if stopped():raise ValueError('native scene cancelled')
         usage=self._usage(usage)
-        def response(status,message):
-            return {'status':status,'clarification':message,'provider_calls':1,'provider_usage':usage}
+        def response(status,message,diagnostic=None):
+            result={'status':status,'clarification':message,'provider_calls':1,'provider_usage':usage}
+            if diagnostic:result['diagnostic']=diagnostic
+            return result
         if self.kernel.records()!=before:return response('clarify','世界已经变化，本次未执行。请按最新情况重新输入。')
         try:raw=_object(raw)
-        except (ValueError,TypeError,RecursionError):return response('clarify','模型没有给出可核对的当前行动，本次未执行。')
+        except (ValueError,TypeError,RecursionError) as exc:return response('clarify','模型没有给出可核对的当前行动，本次未执行。',native_diagnostic('envelope',[str(exc)]))
         status=raw.get('status')
         if status in ('clarify','unsupported') and set(raw)=={'status'}:
             return response(status,'请明确想做的一件事、对象或数量。' if status=='clarify' else '当前没有已登记可执行的对应行动，世界未改变。')
-        if status!='proposal' or set(raw)!={'status','selection','prose','actors','new_facts','assertions'}:
-            return response('clarify','模型没有给出完整的行动和剧情候选，本次未执行。')
+        if status!='proposal' or 'selection' not in raw:
+            return response('clarify','模型没有给出完整的行动和剧情候选，本次未执行。',native_diagnostic('envelope',['invalid_freeform_envelope']))
         selected=raw['selection']
+        diagnostic=native_diagnostic('selection',['invalid_selection'])
         try:
+            normalization=[]
+            scene=normalize_scene_fields({k:v for k,v in raw.items() if k not in ('status','selection')},normalization)
+            if set(scene)-{'prose','actors','new_facts','assertions'} or 'prose' not in scene:
+                raise ValueError('invalid scene envelope')
+            scene.setdefault('new_facts',[]);scene.setdefault('assertions',[]);scene.setdefault('actors',{})
             if not isinstance(selected,dict) or set(selected)!={'id','args'} or selected['id'] not in by_id:raise ValueError('unknown candidate')
             candidate=by_id[selected['id']];action=materialize(own,candidate,selected['args'])
             if materialize(current,candidate,selected['args'])!=action:raise ValueError('changed actual action')
@@ -614,17 +631,23 @@ class LiteWorld:
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
             if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
-            if not isinstance(raw['actors'],dict) or set(raw['actors'])!=set(actual):raise ValueError('incorrect actual NPC set')
+            diagnostic=native_diagnostic('actor_coverage',['invalid_actor_map'])
+            if not isinstance(scene['actors'],dict):raise ValueError('incorrect actual NPC map')
+            if set(scene['actors'])!=set(actual):
+                diagnostic=native_diagnostic('actor_coverage',(['unknown_actor'] if set(scene['actors'])-set(actual) else [])+(['missing_actual_npc'] if set(actual)-set(scene['actors']) else []))
+                raise ValueError('incorrect actual NPC set')
             scoped,actual,_=self._native_memory_scope(player,len(before),context,exact)
             def valid(aid,a,b):
                 if aid not in actual:return False
                 normalized,stats=_normalize_model(actual[aid],{'action':a,'beliefs':b})
                 return normalized['action']==a and not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes'))
-            scene=deepcopy({k:raw[k] for k in ('prose','actors','new_facts','assertions')})
             # Check privacy for every packet the model actually saw, even a
             # possible recipient who was not selected in the final action.
-            if validate_proposal(scene,pre_scope,action=action).get('status')!='candidate':
+            pre=validate_proposal(scene,pre_scope,action=action)
+            if pre.get('status')!='candidate':
+                diagnostic=proposal_diagnostic(pre)
                 raise ValueError('invalid preselection scope')
+            diagnostic=native_diagnostic('evidence',['invalid_evidence'])
             # Aliases are positional within each recalled packet. Resolve
             # using the ORIGINAL model packet, not freshly ranked recall.
             # Exact actor validation below rejects missing/foreign IDs.
@@ -635,13 +658,16 @@ class LiteWorld:
                         raise ValueError('invalid proposed evidence')
                     belief['evidence']=[aliases.get(e,e) for e in belief['evidence']]
             proposal=validate_proposal(scene,scoped,action=action,validator=valid)
-            if proposal.get('status')!='candidate':raise ValueError('invalid scene')
+            if proposal.get('status')!='candidate':
+                diagnostic=proposal_diagnostic(proposal);raise ValueError('invalid scene')
+            scene={'prose':proposal['draft_prose'],'actors':proposal['actors'],'new_facts':proposal['new_facts'],'assertions':proposal['assertions']}
         except (ValueError,TypeError,KeyError,StopIteration):
-            return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。')
+            return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
         return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
                 'source':narrative.digest(before),'selection':deepcopy(selected),'candidate_label':candidate['label'],'action':deepcopy(action),
                 'scene':deepcopy(scene),'context':deepcopy(context),'words':words,
-                **native_freeform_safety(action),'provider_calls':1,'provider_usage':usage}
+                **native_freeform_safety(action),'provider_calls':1,'provider_usage':usage,
+                'validation_repairs':native_repairs(normalization+pre['issues']+proposal['issues'])}
     def native_commit_prepared(self,player,prepared,expected_revision,*,confirmed=False,cancel=None):
         # Only retained server-side candidates are accepted. No second model
         # call: actual catalogue and proposal are both validated at commit.
@@ -658,7 +684,7 @@ class LiteWorld:
         Unlike normal NPC routing, the narrative and all exact due intents
         are proposed together. The legacy engine still settles actual state.
         '''
-        from ane_engine.native_scene import create_proposal,validate_proposal
+        from ane_engine.native_scene import create_proposal,validate_proposal,NativeValidationError,proposal_diagnostic,settlement_diagnostic,native_repairs
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         if not isinstance(context,dict) or (provider is None and _prepared is None) or not isinstance(action,dict):raise ValueError('native scene context unavailable')
@@ -685,9 +711,12 @@ class LiteWorld:
                 proposal.update(provider_calls=0,provider_usage={})
             else:
                 proposal=create_proposal(provider,scoped,action=fixed['action'],validator=valid)
-            if proposal.get('status')!='candidate':raise ValueError('native scene rejected; world unchanged')
+            if proposal.get('status')!='candidate':
+                d=proposal_diagnostic(proposal)
+                message='native prose rejected; world unchanged' if any(c in ('unverified_dialogue','dialogue_contradiction') for c in d['codes']) else 'native scene rejected; world unchanged'
+                raise NativeValidationError(d['stage'],d['codes'],message)
             if stopped():raise ValueError('native scene cancelled')
-            if set(proposal['actors'])!=set(others):raise ValueError('native scene missing actual NPC decisions; world unchanged')
+            if set(proposal['actors'])!=set(others):raise NativeValidationError('actor_coverage',['missing_actual_npc'],'native scene missing actual NPC decisions; world unchanged')
             results={player:fixed}
             for aid,reply in proposal['actors'].items():
                 normalized,stats=_normalize_model(others[aid],reply)
@@ -700,14 +729,19 @@ class LiteWorld:
         def finalize(event):
             if stopped():raise ValueError('native scene cancelled')
             return stored['meta']
-        results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,interactive_action=action,native_scene=finalize)
+        try:results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,interactive_action=action,native_scene=finalize)
+        except NativeValidationError:raise
+        except (ValueError,TypeError,KeyError) as exc:
+            raise settlement_diagnostic(exc) from None
         state=self.kernel.verify();rows=self.kernel.records()
         meta=rows[-1]['native_scene'];proposal=stored['proposal']
+        repairs=native_repairs(proposal['issues'])
+        if _prepared is not None:repairs=sorted(set(repairs+native_repairs([{'code':c,'repaired':True} for c in _prepared.get('validation_repairs',[])])))
         return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(rows),
                 'results':results,'native_scene':deepcopy(meta),'provider_calls':proposal['provider_calls'],'provider_usage':proposal['provider_usage'],
                 'routes':{r['actor']:('player' if r['actor']==player else 'native-model') for r in results},
                 'calls':[{'route':'native-scene','status':'received','usage':proposal['provider_usage']}] if proposal['provider_calls'] else [],
-                'decision_issues':{}}
+                'decision_issues':{},'validation_repairs':repairs}
     def player_turn(self,actor,action,expected_revision):
         report=self.step(actor,action,expected_revision=expected_revision)
         return {'revision':report['through'],'mode':report['mode'],'offline':report['offline'],'time':report['time'],'decision_issues':report.get('decision_issues',dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)),'own_results':[r for r in report['results'] if r['actor']==actor],'packet':self.view(actor),'chapter':self.story(actor,after=report['before'])}

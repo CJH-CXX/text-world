@@ -812,7 +812,7 @@ def _handle(q,events=None):
     prepared=w.native_freeform_proposal('a',words.strip(),rev,context=context,provider=client,cancel=events.cancelled)
     native_inferred=True
     if prepared.get('status')!='proposal':
-     outcome={k:prepared[k] for k in ('status','clarification','provider_calls','provider_usage') if k in prepared}
+     outcome={k:prepared[k] for k in ('status','clarification','provider_calls','provider_usage','diagnostic') if k in prepared}
      return {**read(w,id,root),'native_intent':outcome,'outcome':prepared.get('clarification','本次未执行。')}
     native_prepared=prepared;a=prepared['action']
     if prepared.get('requires_confirmation'):
@@ -932,6 +932,7 @@ def _handle(q,events=None):
    statuses=[i['status'] for i in r['own_results']]
    issues=r.get('decision_issues',{});issues={k:v for k,v in issues.items() if k in ('discarded_beliefs','normalized_aliases','fallback_actions','invalid_belief_envelopes') and type(v) is int and v>=0}
    res['decision_issues']=issues;res['advance']=episodes.advance_summary(r)
+   if narrative_mode(w)=='native':res['native_validation']={'repairs':r.get('validation_repairs',[])}
    notices=[]
    if issues.get('discarded_beliefs') or issues.get('invalid_belief_envelopes'):notices.append('部分 NPC 的无效记忆依据未被采纳')
    if issues.get('fallback_actions'):notices.append(str(issues['fallback_actions'])+' 个 NPC 的无效行为由规则接管')

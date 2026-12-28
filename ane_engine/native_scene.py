@@ -14,7 +14,8 @@ CORE_PROMPT="""你是一个持续演化的开放文字世界的叙事者与模�
 允许合理创造尚未定义的世界细节，但不得破坏已经确立的事实。
 尊重玩家的行动意图，不替玩家作出重大决定。
 让每次行动产生真实的反馈或结果。重点描写有意义的人物互动、事件与变化，压缩无意义的重复和琐碎过程。
-你不是数据库的解说员，也不是任务流程的播报员。你正在呈现一个真实运转的小说世界。"""
+你不是数据库的解说员，也不是任务流程的播报员。你正在呈现一个真实运转的小说世界。
+输出一个完整 JSON 对象，不输出解释或思考过程。正文放在 prose 中，actors 为实际收到的每个非玩家角色分别给出 action；可省略空的 beliefs、new_facts、assertions。玩家与可见人物本轮真实说的话请用「」原样放入正文，不凭空添加其他直接引语。"""
 
 _VERSION='tw.ane.native_scene/1'
 _KEY=re.compile(r'[\w.-]{1,100}\Z',re.UNICODE)
@@ -101,18 +102,170 @@ def _result(status,issues=(),*,prose='',actors=None,new_facts=None,assertions=No
 def _issue(level,code,path,repaired=False):
     return {'level':level,'code':code,'path':path,'repaired':repaired}
 
+# Public diagnostics are deliberately closed vocabulary, without raw field
+# names, actor IDs, content, exception strings, packets or provider headers.
+_DIAGNOSTIC_CODES=frozenset((
+    'invalid_token_budget','invalid_context','invalid_actor_packet','invalid_established_key','invalid_player_action','context_budget','invalid_protected_texts',
+    'provider_unavailable','provider_incomplete','invalid_json','duplicate_json_key','output_budget','root_shape','depth_limit','nonfinite','string_limit','control_character','list_limit','map_limit','not_json',
+    'invalid_envelope','unknown_top_level_fields','invalid_prose','reasoning_not_prose','invalid_actor_map','invalid_actor_action','invalid_actor_decision','unknown_actor','player_intent_modified','foreign_actor_private_memory','actor_action_validator_rejected','missing_actual_npc','private_text_in_public_prose','unverified_dialogue','dialogue_contradiction',
+    'invalid_new_facts','invalid_fact_shape','invalid_fact_category_or_key','unknown_subjective_actor','player_belief_invented','objective_fact_has_owner','invalid_or_private_objective_detail','unknown_fact_cannot_assert_value','established_fact_cannot_be_unknown','established_fact_conflict','duplicate_fact_key','invalid_assertions','invalid_assertion','unsupported_assertion','duplicate_assertion',
+    'receipt_mismatch','assertion_mismatch','prose_invented_dialogue','prose_missing_dialogue','prose_player_control','prose_major_change','prose_resource_mismatch','prose_balance_mismatch','prose_unsupported_award','lore_mechanical_effect','settlement_rejected','candidate_changed','invalid_selection','ambiguous_recipient','invalid_evidence','stale_revision','invalid_freeform_envelope','unknown_validation_failure',
+    'provider_bad_request','provider_auth','provider_balance','provider_forbidden','provider_model_missing','provider_rate_limit','provider_http','provider_timeout','provider_network','provider_budget','provider_empty','provider_truncated','provider_filtered','provider_format','provider_invalid_finish','provider_cancelled','provider_format_or_empty','provider_failure',
+))
+_STAGES=frozenset(('context','provider','envelope','proposal','actor_coverage','selection','evidence','settlement'))
+class NativeValidationError(ValueError):
+    def __init__(self,stage,codes,message='native scene rejected; world unchanged'):
+        self.diagnostic=native_diagnostic(stage,codes)
+        self.reason_code='native_validation_rejected'
+        # `message` only comes from local static call sites. Do not pass raw
+        # exception messages or validation paths to this constructor.
+        super().__init__(message+' ['+','.join(self.diagnostic['codes'])+']')
+def native_diagnostic(stage,codes):
+    stage=stage if stage in _STAGES else 'proposal'
+    safe=[]
+    for code in codes:
+        code=code if isinstance(code,str) and code in _DIAGNOSTIC_CODES else 'unknown_validation_failure'
+        if code not in safe:safe.append(code)
+        if len(safe)>=8:break
+    return {'stage':stage,'codes':safe or ['unknown_validation_failure']}
+_REPAIR_CODES=frozenset(('alias_normalized','empty_optional_defaulted','actor_list_normalized','actor_action_wrapped','zero_arg_action_wrapped','missing_actor_map_defaulted','redundant_player_ignored','missing_beliefs_defaulted','missing_new_facts_defaulted','exact_dialogue_restored','already_established'))
+def native_repairs(issues):
+    return sorted({r.get('code') for r in issues if isinstance(r,dict) and r.get('repaired') is True and r.get('code') in _REPAIR_CODES})
+
+def proposal_diagnostic(result):
+    issues=[x for x in result.get('issues',[]) if isinstance(x,dict) and (x.get('level')=='P0' or x.get('level')=='P1' and not x.get('repaired'))]
+    codes=[x.get('code') for x in issues]
+    stage='provider' if any(isinstance(code,str) and code.startswith('provider_') for code in codes) else 'proposal'
+    return native_diagnostic(stage,codes)
+def settlement_diagnostic(exc):
+    if isinstance(exc,NativeValidationError):return exc
+    # Exact trusted kernel error categories; never export the suffix (e.g.
+    # a model's assertion key) or arbitrary exception text.
+    raw=str(exc)
+    categories=(
+      ('native state assertion mismatch','assertion_mismatch','native state assertion mismatch; world unchanged'),
+      ('native scene receipt mismatch','receipt_mismatch','native scene receipt mismatch; world unchanged'),
+      ('native prose invented dialogue','prose_invented_dialogue','native prose rejected; world unchanged'),
+      ('native prose omitted actual dialogue','prose_missing_dialogue','native prose rejected; world unchanged'),
+      ('native prose invents player decision','prose_player_control','native prose rejected; world unchanged'),
+      ('native prose claims unsupported realm','prose_major_change','native prose rejected; world unchanged'),
+      ('native prose resource claim differs','prose_resource_mismatch','native prose rejected; world unchanged'),
+      ('native prose balance differs','prose_balance_mismatch','native prose rejected; world unchanged'),
+      ('native prose claims unsupported inventory','prose_unsupported_award','native prose rejected; world unchanged'),
+      ('native lore cannot install mechanical effects','lore_mechanical_effect','native prose rejected; world unchanged'),
+      ('native fact cannot overwrite canon','established_fact_conflict','native scene rejected; world unchanged'),
+      ('native candidate conditions changed','candidate_changed','native scene rejected; world unchanged'),
+    )
+    for prefix,code,message in categories:
+        if raw.startswith(prefix):return NativeValidationError('settlement',[code],message)
+    return NativeValidationError('settlement',['settlement_rejected'])
+def safe_native_exception(exc):
+    # Public pilot callers may serialize only this closed diagnostic.
+    return native_diagnostic(exc.diagnostic['stage'],exc.diagnostic['codes']) if isinstance(exc,NativeValidationError) else None
+
+def _unique_object(pairs):
+    d={}
+    for k,v in pairs:
+        if k in d:raise ValueError('duplicate_json_key')
+        d[k]=v
+    return d
+
 def _object(raw):
     if isinstance(raw,str):
         raw=raw.strip()
         match=re.fullmatch(r'```(?:json)?\s*(.*?)\s*```',raw,re.S|re.I)
         if match:raw=match.group(1)
         if len(raw)>35000:raise ValueError('output_budget')
-        raw=json.loads(raw)
+        try:raw=json.loads(raw,object_pairs_hook=_unique_object)
+        except json.JSONDecodeError:raise ValueError('invalid_json') from None
     elif isinstance(raw,dict) and set(raw)<={'content','finish_reason'} and isinstance(raw.get('content'),str):
         if raw.get('finish_reason') not in (None,'stop'):raise ValueError('provider_incomplete')
         return _object(raw['content'])
     if not isinstance(raw,dict):raise ValueError('root_shape')
     return _atom(raw)
+
+def normalize_scene_fields(raw,issues=None):
+    """Canonicalize only syntax, exact aliases, and empty optional arrays.
+    Unknown semantic fields, conflicting aliases, invalid types still fail.
+    """
+    trace=[] if issues is None else issues
+    out=deepcopy(raw)
+    def repaired(code,path):trace.append(_issue('P1',code,path,True))
+    for alias,key in (('narrative','prose'),('npc_actions','actors')):
+        if alias in out:
+            if key in out:raise ValueError('unknown_top_level_fields')
+            out[key]=out.pop(alias);repaired('alias_normalized',key)
+    for key in ('new_facts','assertions'):
+        if key in out and out[key] is None:out[key]=[];repaired('empty_optional_defaulted',key)
+    src=out.get('actors')
+    if isinstance(src,list):
+        actors={}
+        for entry in src:
+            if not isinstance(entry,dict) or len(set(entry)&{'id','actor_id'})!=1:raise ValueError('invalid_actor_map')
+            e=deepcopy(entry);aid=e.pop('id',None) if 'id' in e else e.pop('actor_id')
+            if not isinstance(aid,str) or aid in actors:raise ValueError('invalid_actor_map')
+            actors[aid]=e
+        out['actors']=src=actors;repaired('actor_list_normalized','actors')
+    if isinstance(src,dict):
+        for aid,entry in src.items():
+            if not isinstance(entry,dict):continue
+            if 'action' not in entry and 'kind' in entry:
+                # Exact direct action dictionary only; all fields are later
+                # passed through the real actor action validator.
+                entry={'action':{k:deepcopy(v) for k,v in entry.items() if k!='beliefs'},'beliefs':entry.get('beliefs',[])}
+                src[aid]=entry;repaired('actor_action_wrapped','actors')
+            if entry.get('action') in ('wait','rest','wake'):
+                entry['action']={'kind':entry['action']};repaired('zero_arg_action_wrapped','actors')
+            if 'beliefs' in entry and entry['beliefs'] is None:entry['beliefs']=[];repaired('empty_optional_defaulted','actors')
+    return out
+
+_QUOTES=re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』|"([^"\n]*)"')
+def normalize_visible_dialogue(prose,action,actors,player,issues):
+    if not isinstance(prose,str):return prose
+    # Use only exact declared actions; the kernel subsequently requires each
+    # planned action to settle and reruns its immutable receipt/prose guard.
+    speeches=[]
+    if action.get('kind')=='say':speeches.append((action.get('text'),'你说：'))
+    for entry in actors.values():
+        act=entry['action']
+        if act.get('kind')=='say' and isinstance(act.get('targets'),list) and player in act['targets']:
+            speeches.append((act.get('text'),'对方说：'))
+    true=[q for q,_ in speeches if isinstance(q,str) and q]
+    matches=list(_QUOTES.finditer(prose))
+    quoted=[next(v for v in m.groups() if v is not None) for m in matches]
+    if any(q not in true for q in quoted):
+        # A creative quotation that is not an actual action is still P0.
+        issues.append(_issue('P0','unverified_dialogue','prose'))
+        return prose
+    repaired=False
+    # Only exact recognized ASCII quotes are converted; don't touch arbitrary
+    # typography or guess missing punctuation within the utterance.
+    for m in reversed(matches):
+        if m.group(4) is not None:
+            prose=prose[:m.start()]+'「'+m.group(4)+'」'+prose[m.end():];repaired=True
+    for q,label in speeches:
+        if not isinstance(q,str) or not q or q in quoted:continue
+        if any(x in q for x in '「」“”『』"'):continue # ambiguous nested quotation
+        if label=='对方说：' and re.search(r'(?:没有回答|没有回应|没回答|没回应|没说话|一言不发|沉默不语)',prose):
+            issues.append(_issue('P0','dialogue_contradiction','prose'));return prose
+        covered=[m.span() for m in _QUOTES.finditer(prose)]
+        open_matches=[m for m in re.finditer(re.escape(q),prose)
+                      if not any(m.start()<end and m.end()>start for start,end in covered)]
+        if len(open_matches)==1:
+            m=open_matches[0];prose=prose[:m.start()]+'「'+q+'」'+prose[m.end():]
+        elif not open_matches:
+            # Preserve prose rather than replace it with a status report.
+            # This line is the exact candidate utterance, never a new reply.
+            line=label+'「'+q+'」'
+            # If the model only quoted the respondent, the player's actual
+            # question still precedes that reply in the restored text.
+            prose=line+'\n\n'+prose.lstrip() if label=='你说：' and quoted else prose.rstrip()+'\n\n'+line
+        else:
+            # Multiple unquoted copies cannot be identified uniquely.
+            continue
+        quoted.append(q);repaired=True
+    if repaired:issues.append(_issue('P1','exact_dialogue_restored','prose',True))
+    return prose
 
 def validate_proposal(raw,context,*,action,validator=None):
     """Classify proposal only; no player/NPC actions or new facts are executed here.
@@ -124,9 +277,14 @@ def validate_proposal(raw,context,*,action,validator=None):
     issues=[]
     def fail(code,path='root',level='P0'):
         issues.append(_issue(level,code,path))
-    try:packet,privacy=_prepare(context,action);raw=_object(raw)
+    try:packet,privacy=_prepare(context,action)
     except (ValueError,TypeError,OverflowError,RecursionError):
-        return _result('rejected',[_issue('P0','invalid_envelope','root')])
+        return _result('rejected',[_issue('P0','invalid_context','context')])
+    try:raw=normalize_scene_fields(_object(raw),issues)
+    except (ValueError,TypeError,OverflowError,RecursionError) as exc:
+        diagnostic=native_diagnostic('envelope',[str(exc)])
+        code=diagnostic['codes'][0]
+        return _result('rejected',[_issue('P0',code if code!='unknown_validation_failure' else 'invalid_envelope','root')])
     if set(raw)-{'prose','actors','new_facts','assertions'}:
         return _result('rejected',[_issue('P0','unknown_top_level_fields','root')])
     prose=raw.get('prose')
@@ -148,7 +306,7 @@ def validate_proposal(raw,context,*,action,validator=None):
             actor_action=entry['action'];kind=actor_action.get('kind')
             beliefs=entry.get('beliefs',[])
             if not isinstance(kind,str) or not _KEY.fullmatch(kind) or not isinstance(beliefs,list) or len(beliefs)>12 or any(not isinstance(x,dict) for x in beliefs):fail('invalid_actor_decision',path);continue
-            hidden=privacy['foreign'].get(aid,set())
+            hidden=privacy['foreign'].get(aid,set())|privacy['absolute']
             if any(t in _js(entry) for t in hidden):fail('foreign_actor_private_memory',path);continue
             if 'beliefs' not in entry:issues.append(_issue('P1','missing_beliefs_defaulted',path,True))
             if validator is not None:
@@ -165,6 +323,8 @@ def validate_proposal(raw,context,*,action,validator=None):
         a=entry['action']
         if a.get('kind')=='say' and isinstance(a.get('targets'),list) and packet['player'] in a['targets'] and isinstance(a.get('text'),str):
             disclosed.update(t for t in privacy['by_actor'].get(aid,()) if t in a['text'] and t not in privacy['absolute'])
+    prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues)
+    if isinstance(prose,str) and len(prose)>12000:fail('invalid_prose','prose')
     if isinstance(prose,str) and any(t in prose for t in privacy['reader_hidden']-disclosed):
         fail('private_text_in_public_prose','prose')
     rawfacts=raw.get('new_facts',[])
