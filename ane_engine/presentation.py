@@ -524,6 +524,8 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
             cited_facts=[known[i] for i in refs]
+            from .style_quality import mechanical_prose_reason
+            if problem:=mechanical_prose_reason(bare,cited_facts):raise PresentationError(problem)
             if unsupported_archive_org(bare,cited_facts,archive_org_labels):raise PresentationError('unsettled_historical_org_claim')
             if disciple_context and unsupported_discipleship(bare,cited_facts,player_name):raise PresentationError('unsettled_discipleship_claim')
             if _unsupported_membership(bare,cited_facts):raise PresentationError('unsettled_membership_claim')

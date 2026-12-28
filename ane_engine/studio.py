@@ -75,6 +75,8 @@ def _variants(f,settings,viewer_name,lens):
     if lens is not None and f['actor']==lens and sent.startswith('我') and settings.perspective!='第一人称':
         sent=({'第二人称':'你'}.get(settings.perspective,viewer_name) or '此人')+sent[1:]
     kind=f['kind']
+    from presentation_units import resource_prose
+    sent=resource_prose(sent,kind)
     # M9 actor-view also uses 我 for interaction TARGETS. Switch only known grammar
     # slots, never edit source quotes or names containing the character 我.
     if lens is not None and settings.perspective!='第一人称':
@@ -92,7 +94,7 @@ def _variants(f,settings,viewer_name,lens):
     elif kind=='arrival' and '到达了' in sent:opts.append(sent.replace('到达了','到了',1))
     elif kind=='civ_work' and '完成了一次' in sent and sent.endswith('的劳动，获得已结算工资。'):
         who,job=sent.split('完成了一次',1);job=job[:-len('的劳动，获得已结算工资。')]
-        opts.append(who+'做完'+job+'的活，拿到了工钱。')
+        opts[:]=[who+'做完'+job+'的活，拿到了工钱。']
     elif kind=='civ_experiment' and '用掉实验所需的材料，尝试验证' in sent:
         who,topic=sent.split('用掉实验所需的材料，尝试验证',1)
         opts.append(who+'用了现有的材料，试着验证'+topic)

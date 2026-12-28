@@ -3,7 +3,7 @@ name: Offline Android device smoke
 on:
   workflow_dispatch:
   push:
-    branches: [feat/v2-reader-polish, feat/v2-release-candidate]
+    branches: [feat/v2-reader-polish, feat/v2-release-candidate, feat/v2-reader-feedback]
 permissions: { contents: read }
 jobs:
   android:

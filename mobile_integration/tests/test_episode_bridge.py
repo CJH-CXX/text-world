@@ -38,7 +38,7 @@ class Episodes(unittest.TestCase):
     text=''.join(f['text']+('{{Q:'+f['id']+'}}' if 'quote' in f else '') for f in cur)
    # Attach current context with factual snapshot to exercise independent review.
    loc=next(x for x in p['facts'] if x['kind'] in ('location','place'))
-   if loc['id'] not in refs:refs.append(loc['id']);text+=' '+loc['text']
+   if loc['id'] not in refs:refs.append(loc['id']);text+=' 这里是'+loc['text'].split('：',1)[-1]
    return {'paragraphs':[{'refs':refs,'text':text}]},USAGE
   if inst.startswith(REVIEW.split('。',1)[0]+'。'):return {'checks':[{'index':i,'refs':f['refs'],'pass':True,'issues':[]} for i,f in enumerate(p['paragraphs'])]},USAGE
   # Standard coordinator supplies exactly the requested actor envelopes, not player intent.
