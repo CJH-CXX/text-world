@@ -491,6 +491,62 @@ class LiteWorld:
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
+    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None):
+        '''Experimental one-call scene proposal then transactional settlement.
+        Unlike normal NPC routing, the narrative and all exact due intents
+        are proposed together. The legacy engine still settles actual state.
+        '''
+        from engine.acwk import native_scene_index
+        from ane_engine.native_scene import create_proposal
+        before=len(self.kernel.records())
+        if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
+        if not isinstance(context,dict) or provider is None or not isinstance(action,dict):raise ValueError('native scene context unavailable')
+        stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
+        if stopped():raise ValueError('native scene cancelled')
+        past=native_scene_index(self.kernel.records());stored={}
+        def decide(packets):
+            by={p['actor']:p for p in packets}
+            if player not in by:raise ValueError('native player not due')
+            fixed=validate(by[player],{'action':deepcopy(action),'beliefs':[]})
+            _action_safe(by[player],fixed['action'])
+            others={k:v for k,v in by.items() if k!=player}
+            own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
+            current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
+                     'inventory':v.get('inventory',{}),'cash':v.get('cash'),
+                     'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
+            scoped={**context,'player':player,'public':{**context.get('public',{}),'current_player_state':current},
+                    'actors':{k:_model_packet(p) for k,p in others.items()},
+                    'established_facts':{**context.get('established_facts',{}),**past}}
+            def valid(aid,a,b):
+                if aid not in others:return False
+                try:
+                    normalized,stats=_normalize_model(others[aid],{'action':a,'beliefs':b})
+                    return not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')) and normalized['action']==a
+                except (ValueError,KeyError,TypeError):return False
+            proposal=create_proposal(provider,scoped,action=fixed['action'],validator=valid)
+            if proposal.get('status')!='candidate':raise ValueError('native scene rejected; world unchanged')
+            if stopped():raise ValueError('native scene cancelled')
+            if set(proposal['actors'])!=set(others):raise ValueError('native scene missing actual NPC decisions; world unchanged')
+            results={player:fixed}
+            for aid,reply in proposal['actors'].items():
+                normalized,stats=_normalize_model(others[aid],reply)
+                if any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')):raise ValueError('native actor decision invalid')
+                results[aid]=normalized
+            claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
+            stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
+                'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            return [results[p['actor']] for p in packets]
+        def finalize(event):
+            if stopped():raise ValueError('native scene cancelled')
+            return stored['meta']
+        results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,interactive_action=action,native_scene=finalize)
+        state=self.kernel.verify();rows=self.kernel.records()
+        meta=rows[-1]['native_scene'];proposal=stored['proposal']
+        return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(rows),
+                'results':results,'native_scene':deepcopy(meta),'provider_calls':proposal['provider_calls'],'provider_usage':proposal['provider_usage'],
+                'routes':{r['actor']:('player' if r['actor']==player else 'native-model') for r in results},
+                'calls':[{'route':'native-scene','status':'received','usage':proposal['provider_usage']}],
+                'decision_issues':{}}
     def player_turn(self,actor,action,expected_revision):
         report=self.step(actor,action,expected_revision=expected_revision)
         return {'revision':report['through'],'mode':report['mode'],'offline':report['offline'],'time':report['time'],'decision_issues':report.get('decision_issues',dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)),'own_results':[r for r in report['results'] if r['actor']==actor],'packet':self.view(actor),'chapter':self.story(actor,after=report['before'])}

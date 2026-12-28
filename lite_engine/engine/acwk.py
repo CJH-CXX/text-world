@@ -1,5 +1,5 @@
 """V4.1 experimental discrete-event kernel. Trusted host owns database; agents receive packets only."""
-import sqlite3, json, hashlib, math
+import sqlite3, json, hashlib, math, re
 from pathlib import Path
 from . import cognition as cog
 from . import world
@@ -12,6 +12,124 @@ from concurrent.futures import ThreadPoolExecutor
 def dump(x): return json.dumps(x, ensure_ascii=False, sort_keys=True, allow_nan=False)
 def check(ok, msg):
     if not ok: raise ValueError(msg)
+
+def native_scene_index(rows):
+    """Immutable narrative-only additions, not mechanical world values."""
+    out={}
+    for row in rows:
+        meta=row.get('native_scene')
+        if not isinstance(meta,dict):continue
+        for f in meta.get('new_facts',[]):
+            if f.get('category')=='established':
+                key=f['key'];check(key not in out,'native fact cannot overwrite canon')
+                out[key]=deepcopy(f['value'])
+    return out
+
+_NATIVE_QUOTE=re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』')
+_NATIVE_N=r'(?:[0-9]+|[零〇一二两三四五六七八九十百千万亿]+)'
+_NATIVE_MONEY=r'(?:灵石|铜钱|白银|银两|金币|信用点|交易券|游戏币|积分|贡献点|元|货币|钱)'
+_NATIVE_ITEMS=r'(?:食物|粮食|口粮|饮水|清水|药草|木材|材料|零件|丹药|功法|法宝|装备|道具|物品|资源|宝物|奖励)'
+_NATIVE_CHANGE=re.compile(r'(?:获得(?:了)?|新增(?:了)?|取得(?:了)?|拿到(?:了)?|领取(?:了)?|发放(?:了)?|奖励(?:了)?|收到(?:了)?|赚得(?:了)?|赚了|增加(?:了)?|到账(?:了)?|支付(?:了)?|花费(?:了)?|花了|消耗(?:了)?|扣除(?:了)?|失去(?:了)?|减少(?:了)?|付了|用掉(?:了)?|赠予(?:了)?|赠送(?:了)?|赠给(?:了)?|收下(?:了)?)[^。！？；，\n]{0,20}(?:'+_NATIVE_MONEY+'|'+_NATIVE_ITEMS+')')
+_NATIVE_REALM=re.compile(r'成功突破|正式晋升|修为(?:暴涨|提升了|增加了|大进)|突破(?:到|至)|晋升(?:到|至)|正式(?:拜师|入宗|收徒|成为.{0,8}弟子)|结为道侣|自动效忠')
+_NATIVE_PLAYER_CONTROL=re.compile(r'(?:你|我)(?:当即|立刻|终于|毅然|毫不犹豫地|暗自|默默|突然){0,3}(?:决定|下定决心|答应了|选择了|爱上|喜欢上|彻底原谅|发誓)')
+def _native_number(s):
+    if s.isascii():return int(s)
+    nums={'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};total=part=0
+    if all(x in nums for x in s):return int(''.join(str(nums[x]) for x in s))
+    section=0
+    for x in s:
+        if x in nums:part=nums[x]
+        elif x in '十百千':section+=(part or 1)*{'十':10,'百':100,'千':1000}[x];part=0
+        elif x in '万亿':total+=(section+part or 1)*{'万':10000,'亿':100000000}[x];section=part=0
+        else:raise ValueError('unknown numeric form')
+    return total+section+part
+
+def _native_prose_guard(text, event, prior, player, lore=False):
+    """Conservative explicit-claim checks, not general language entailment.
+    Quoted testimony is allowed only as exact, currently observable speech.
+    Major uncovered effects must stay hypotheses; numeric gains are checked
+    against actual resource deltas, not merely model-supplied assertions.
+    """
+    visible=[r['action']['text'] for r in event['results'] if r['status']=='accepted' and r['action']['kind']=='say' and (r['actor']==player or player in r['action']['targets'])]
+    matches=[next(v for v in m.groups() if v is not None) for m in _NATIVE_QUOTE.finditer(text)]
+    check(all(t in visible for t in matches),'native prose invented dialogue')
+    if not lore:
+        check(all(q in matches for q in visible),'native prose omitted actual dialogue')
+    bare=_NATIVE_QUOTE.sub('',text)
+    check(not _NATIVE_PLAYER_CONTROL.search(bare),'native prose invents player decision')
+    check(not _NATIVE_REALM.search(bare),'native prose claims unsupported realm or major relationship change')
+    prev=next((row['civilization'] for row in reversed(prior) if 'civilization' in row),{})
+    now=event.get('civilization') or {};oldinv=prev.get('inventories',{}).get(player,{})
+    inv=now.get('inventories',{}).get(player,{})
+    from presentation_units import currency_for_metadata
+    currency=currency_for_metadata(prior[0]) if prior else None
+    cash_before=prev.get('cash',{}).get(player,0);cash_now=now.get('cash',{}).get(player,0)
+    labels={'食物':'food','粮食':'food','口粮':'food','饮水':'water','清水':'water','药草':'herbs','木材':'wood','材料':'materials','零件':'parts','贡献点':'tw_merit'}
+    for m in _NATIVE_CHANGE.finditer(bare):
+        prefix=bare[max(0,m.start()-12):m.start()]
+        if re.search(r'(?:希望|想要|想|准备|打算|如果|可能|尚未|没有|并未|不是|不必|不能|不要|未|不)[^。！？；，\n]{0,6}$',prefix):continue
+        check(not lore,'native lore cannot install mechanical effects')
+        phrase=m.group()
+        end=re.search('(?:'+_NATIVE_MONEY+'|'+_NATIVE_ITEMS+')$',phrase)
+        resource=end.group() if end else ''
+        loss=bool(re.match(r'支付|花费|花了|消耗|扣除|失去|减少|付了|用掉|赠予|赠送|赠给',phrase))
+        if resource in labels:delta=inv.get(labels[resource],0)-oldinv.get(labels[resource],0)
+        elif resource in (currency,'货币','钱'):delta=cash_now-cash_before
+        else:raise ValueError('native prose claims unsupported inventory/realm award')
+        numbers=re.findall(_NATIVE_N,phrase)
+        check((delta<0 if loss else delta>0) and (not numbers or all(_native_number(n)==abs(delta) for n in numbers)),'native prose resource claim differs from settled ledger')
+    # Explicit balance recitals must agree with actual balance.
+    for m in re.finditer(r'(?:余额|账上|手头|现有|身上还(?:有|剩))[^。！？；，\n]{0,8}('+_NATIVE_N+r')\s*('+_NATIVE_MONEY+')',bare):
+        value=inv.get('tw_merit',0) if m[2]=='贡献点' else cash_now if m[2] in (currency,'货币','钱') else None
+        check(value is not None and _native_number(m[1])==value,'native prose balance differs from settled ledger')
+    for m in re.finditer(r'('+_NATIVE_MONEY+r')\s*(?:余额|现有|剩余)\s*(?:为|是|[:：])?\s*('+_NATIVE_N+r')',bare):
+        value=inv.get('tw_merit',0) if m[1]=='贡献点' else cash_now if m[1] in (currency,'货币','钱') else None
+        check(value is not None and _native_number(m[2])==value,'native prose balance differs from settled ledger')
+
+def validated_native_scene(meta,event,prior,player):
+    """Recompute all receipt and state assertions against the actual event
+    before append, including on native backup replay. Prose/lore have no
+    executable rights: unknown or subjective facts remain non-objective.
+    """
+    check(isinstance(meta,dict) and set(meta)=={'schema','player','prose','new_facts','assertions','claims'} and meta['schema']=='tw.native-scene/1' and meta['player']==player,'invalid native scene envelope')
+    text=meta['prose']
+    check(isinstance(text,str) and 0<len(text.strip())<=12000 and not re.search(r'</?(?:think|analysis|reasoning)\b',text,re.I) and all(ord(c)>=32 or c in '\r\n\t' for c in text),'invalid native prose')
+    # A native chapter must match real action outcomes, not promise effects of
+    # a failed transaction. Existing kernel still settles every action.
+    claims=[{k:r[k] for k in ('actor','action','status')} for r in event['results']]
+    check(meta['claims']==claims and all(r['status']=='accepted' for r in claims) and sum(r['actor']==player for r in claims)==1,'native scene receipt mismatch or rejected action')
+    cv=event.get('civilization') or {};w=event.get('world') or {};actor_ids={r['actor'] for r in claims}
+    def observed(key):
+        if key=='time':return event['time']
+        if key=='place':return None if player in w.get('busy',{}) else w.get('positions',{}).get(player)
+        if key=='cash':return cv.get('cash',{}).get(player,0)
+        if key.startswith('inventory.'):return cv.get('inventories',{}).get(player,{}).get(key.split('.',1)[1],0)
+        if key.startswith('knowledge.'):return cv.get('knowledge',{}).get(player,{}).get(key.split('.',1)[1],{}).get('understanding',0)
+        raise ValueError('unsupported native state assertion')
+    assertions=meta['assertions'];seen=set()
+    check(isinstance(assertions,list) and len(assertions)<=32,'invalid native assertions')
+    for x in assertions:
+        check(isinstance(x,dict) and set(x)=={'key','value'} and isinstance(x['key'],str) and re.fullmatch(r'[A-Za-z0-9_.\-\u3400-\u9fff]{1,100}',x['key']) and x['key'] not in seen,'invalid native assertion')
+        actual=observed(x['key'])
+        check(type(actual) is type(x['value']) and actual==x['value'],'native state assertion mismatch: '+x['key'])
+        seen.add(x['key'])
+    _native_prose_guard(text,event,prior,player)
+    facts=meta['new_facts'];seen=set();established=native_scene_index(prior)
+    check(isinstance(facts,list) and len(facts)<=32,'invalid native facts')
+    for f in facts:
+        check(isinstance(f,dict) and {'key','category','value'}<=set(f)<= {'key','category','value','actor'},'invalid native fact')
+        key=f['key'];kind=f['category'];owner=f.get('actor');value=f['value']
+        check(isinstance(key,str) and re.fullmatch(r'(?:scene|world)\.[A-Za-z0-9_.\-\u3400-\u9fff]{1,90}',key) and kind in ('established','subjective','unknown','undefined'),'invalid native fact class/key')
+        check((key,owner) not in seen,'duplicate native fact key');seen.add((key,owner))
+        if kind=='subjective':check(isinstance(owner,str) and owner in actor_ids and owner!=player,'native subjective owner violated autonomy')
+        else:check(owner is None,'native objective fact cannot have owner')
+        if kind in ('unknown','undefined'):check(value is None,'unknown/undefined native fact cannot have value')
+        else:check(isinstance(value,str) and 0<len(value.strip())<=600 and all(ord(c)>=32 or c in '\n\r\t' for c in value),'invalid native lore text')
+        if kind=='established':
+            check(key not in established,'native fact cannot overwrite canon')
+            _native_prose_guard(value,event,prior,player,lore=True)
+            established[key]=value
+    return deepcopy(meta)
 
 class Kernel:
     def __init__(self, path):
@@ -112,7 +230,7 @@ class Kernel:
             self.db.execute('BEGIN IMMEDIATE');s=self.state();check('civilization' in s,'not a civilization world')
             civ.shock(s['civilization'],place,resource,amount,s['time'])
             self.append(dict(kind='civ_shock',time=s['time'],place=place,resource=resource,amount=amount,civilization=s['civilization']))
-    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None):
+    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None, native_scene=None):
         s=self.state(); base=self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]; check(s['pending'] or autonomous or force_actor is not None or (s['world'] and s['world']['busy']),'no pending events'); wakes={a:max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0) for a,c in s['cognition'].items()} if autonomous else {}
         if force_actor is not None:
             check(force_actor in s['actors'],'unknown interactive actor')
@@ -139,8 +257,8 @@ class Kernel:
         speech_targets=set()
         if batch_decide is not None and force_actor in actors and isinstance(interactive_action,dict) and interactive_action.get('kind')=='say' and s['world'] is not None:
             targets=interactive_action.get('targets');words=interactive_action.get('text')
-            if (isinstance(targets,list) and targets and len(targets)==len(set(targets)) and
-                    all(isinstance(x,str) and x in s['actors'] and x!=force_actor for x in targets) and
+            if (isinstance(targets,list) and targets and
+                    all(isinstance(x,str) and x in s['actors'] and x!=force_actor for x in targets) and len(targets)==len(set(targets)) and
                     isinstance(words,str) and 0<len(words)<=2000 and words.strip() and
                     set(targets)<=set(world.view(s['world'],force_actor)['nearby']) and
                     not s['cognition'][force_actor]['sleeping'] and
@@ -232,6 +350,14 @@ class Kernel:
             if 'civilization' in s:event['civilization']=s['civilization']
             if gift_receipts:event['domain_gift_receipts']=gift_receipts
             if disciple_receipts:event['domain_disciple_receipts']=disciple_receipts
+            if speech_targets:
+                event['interactive_speech']={'schema':'tw.addressed-speech/1','speaker':force_actor,'targets':sorted(speech_targets)}
+            if native_scene is not None:
+                check(force_actor is not None and callable(native_scene),'native scene requires a bound actor and validated proposal callback')
+                # Hook is local, trusted and read-only. Any exception rolls
+                # back the entire transaction; no state/prose partial write.
+                proposed=native_scene(deepcopy(event))
+                event['native_scene']=validated_native_scene(proposed,event,self.records(),force_actor)
             self.append(event)
         return results
     def verify(self):
