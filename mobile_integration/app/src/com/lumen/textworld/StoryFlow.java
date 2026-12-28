@@ -429,11 +429,15 @@ final class StoryFlow {
         if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
     }
     private void renderSystemSlice(ArrayList<JSONObject> items,int start,int end,Map<String,String> names){
-        int shown=0;
-        // Actual settled rewards take priority over a currently claimable card.
-        for(int i=start;i<end&&shown<2;i++)if("receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),names);shown++;}
-        for(int i=start;i<end&&shown<2;i++)if(!"receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),names);shown++;}
-        if(end-start>shown)a.margin(transcript,smallLink("更多系统记录",a.MUTED,()->a.screen("system")),1,2);
+        ArrayList<Integer> selectedRows=new ArrayList<>();
+        // Recent actual changes are more meaningful than an old starter receipt.
+        for(int i=end-1;i>=start&&selectedRows.size()<2;i--)
+            if("receipt".equals(items.get(i).optString("kind")))selectedRows.add(i);
+        for(int i=end-1;i>=start&&selectedRows.size()<2;i--)
+            if(!"receipt".equals(items.get(i).optString("kind")))selectedRows.add(i);
+        Collections.sort(selectedRows);
+        for(int i:selectedRows)systemBubble(items.get(i),names);
+        if(end-start>selectedRows.size())a.margin(transcript,smallLink("更多系统记录",a.MUTED,()->a.screen("system")),1,2);
     }
     private ArrayList<JSONObject> systemItems(){
         ArrayList<JSONObject> list=new ArrayList<>();
@@ -458,7 +462,7 @@ final class StoryFlow {
     private void systemBubble(JSONObject c,Map<String,String> names){
         boolean receipt="receipt".equals(c.optString("kind"));
         String title=c.optString("title").trim();
-        String summary=receipt?ReaderLine.delta(c.optJSONObject("delta"),title,names):title+" · 可领取";
+        String summary=receipt?ReaderLine.receipt(c,names):title+" · 可领取";
         if(summary.isEmpty())return;
         final String id=world,item=c.optString("item");final int rev=a.view.optInt("revision");
         ReaderLine.add(a,transcript,summary,()->{
