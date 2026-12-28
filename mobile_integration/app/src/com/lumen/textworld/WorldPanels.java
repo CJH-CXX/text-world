@@ -471,6 +471,8 @@ final class WorldPanels {
                     buy?(service?"直接结算本次指导，不生成物品。":"兑换后物品进入背包，不会直接使用。"):"仅影响已经登记的物品效果。",
                     buy?"确认兑换":"确认"+verb,submit);
             });
+            // Announce the exact product when a screen reader focuses an action.
+            if(buy||use)action.setContentDescription(action.getText()+"，"+label);
             // Fixed usable width prevents the vertical/wrapped 兑/换 button.
             action.setSingleLine(true);action.setTextSize(13);a.pad(action,6,4);
             LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(a.dp(100),a.dp(44));

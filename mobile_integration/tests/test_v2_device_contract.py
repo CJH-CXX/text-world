@@ -43,6 +43,21 @@ class DeviceContracts(unittest.TestCase):
             tree.append(node(label,kind="android.widget.LinearLayout"))
         self.assertEqual([flow.label(n) for n in flow.rows(tree,"执行")],["取水","收集药草×1"])
         self.assertEqual([flow.label(n) for n in flow.rows(tree,"未选")],["与许清商议"])
+    def test_shop_exact_product_visible_enabled_hit_area(self):
+        product="《百草识灵篇》";verb="兑换一份";tree=ET.Element("hierarchy")
+        tree.append(node("",kind="android.widget.TextView",text=product,bounds="[32,737][340,751]"))
+        self.assertIsNone(flow.visible_shop_action(tree,product,verb))
+        tree.append(node(verb+"，别的商品",kind="android.widget.Button",text=verb,bounds="[350,100][450,144]"))
+        self.assertIsNone(flow.visible_shop_action(tree,product,verb))
+        exact=node(verb+"，"+product,kind="android.widget.Button",text=verb,bounds="[350,740][450,751]")
+        tree.append(exact);self.assertIsNone(flow.visible_shop_action(tree,product,verb))
+        exact.set("bounds","[350,200][450,244]");exact.set("enabled","false")
+        self.assertIsNone(flow.visible_shop_action(tree,product,verb))
+        exact.set("enabled","true")
+        self.assertIs(flow.visible_shop_action(tree,product,verb),exact)
+        self.assertIsNone(flow.visible_shop_action(tree,product,"研读"))
+        panel=(ROOT/"app/src/com/lumen/textworld/WorldPanels.java").read_text()
+        self.assertIn('if(buy||use)action.setContentDescription(action.getText()+"，"+label);',panel)
     def test_synthetic_real_ledger_matches_device_receipt_and_archive_contract(self):
         with tempfile.TemporaryDirectory() as root:
             def call(op,**kw):return mobile.handle(dict(op=op,root=root,**kw))

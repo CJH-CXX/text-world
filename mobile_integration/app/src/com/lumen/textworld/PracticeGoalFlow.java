@@ -9,10 +9,17 @@ import java.util.function.Consumer;
  * task, no automatic retry, no separate model call or imagined realm. */
 final class PracticeGoalFlow {
     private PracticeGoalFlow(){}
-    static boolean available(MainActivity a){
-        if(a.view==null||!a.view.has("practice_goals"))return false;
-        try{return !new PracticeGoalProtocol.Catalogue(a.view,a.current).goals.isEmpty();}
-        catch(RuntimeException invalid){return false;}
+    /** Visible even when ordinary action suggestions are collapsed. Never
+     * invent a training entry from genre or an unvalidated server field. */
+    static String entryLabel(MainActivity a){
+        if(a.view==null||a.busy||!"reader".equals(a.page)||!a.view.has("practice_goals"))return "";
+        try{
+            PracticeGoalProtocol.Catalogue c=new PracticeGoalProtocol.Catalogue(a.view,a.current);
+            if(c.goals.isEmpty())return "";
+            if(c.goals.size()!=1)return "阶段目标 · 查看实际可修习项目";
+            PracticeGoalProtocol.Goal g=c.goals.get(0);
+            return (g.paid?"继续已支付修习":"阶段目标")+" · "+g.label;
+        }catch(RuntimeException invalid){return "";}
     }
     static void open(MainActivity a,BooleanSupplier allowed,Consumer<PracticeGoalProtocol.Preview> submit){
         if(!allowed.getAsBoolean())return;

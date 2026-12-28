@@ -568,6 +568,9 @@ final class StoryFlow {
         }),-2,-2);
         a.margin(actions,tools,2,5);a.line(actions);
         ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
+        String practiceEntry=PracticeGoalFlow.entryLabel(a);
+        if(!practiceEntry.isEmpty())
+            a.margin(actions,smallLink(practiceEntry,a.ACCENT,()->PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal)),1,2);
         if(items.length()==0)return;
         if(!showChoices&&selected.isEmpty()){
             a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
@@ -865,10 +868,8 @@ final class StoryFlow {
         ArrayList<String> labels=new ArrayList<>();
         for(int i=0;i<nearby.length();i++)labels.add("对"+nearby.optJSONObject(i).optString("name")+"说话");
         labels.add("解析我的自由输入");
-        if(PracticeGoalFlow.available(a))labels.add("阶段修习");
         ReadingActionSheet.pick(a,"更多操作",labels,"",i->{
             if(i==nearby.length())propose();
-            else if(i==nearby.length()+1)PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal);
             else{
                 JSONObject target=nearby.optJSONObject(i);
                 String prefix="对"+target.optString("name")+"说：";

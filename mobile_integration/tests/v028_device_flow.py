@@ -102,35 +102,22 @@ def show_choices():
  node=query(state(),'显示行动建议')
  if node:coords(node[0])
  find('下一步',20,True)
+def visible_shop_action(tree,product,verb):
+ nodes=list(tree.iter('node'))
+ if not any(n.get('text')==product for n in nodes):return None
+ for n in nodes:
+  if (n.get('text')==verb and n.get('content-desc')==verb+'，'+product
+      and n.get('class')=='android.widget.Button' and n.get('enabled')=='true'
+      and n.get('clickable')=='true'):
+   box=tuple(map(int,re.findall(r'\d+',n.get('bounds',''))))
+   if len(box)==4 and box[2]-box[0]>=90 and box[3]-box[1]>=40:return n
+ return None
 def shop_button(product,verb):
- node=find(product,20,True)
- tree=state();nodes=list(tree.iter('node'))
- # Match the actual clickable button in the visible product row.
- matches=[n for n in nodes if n.get('text')==verb and n.get('class')=='android.widget.Button' and n.get('enabled')=='true']
- targets=[n for n in nodes if n.get('text')==product]
- if not targets:raise AssertionError('Actual product label not visible: '+product)
- parent={child:item for item in nodes for child in item}
- for target in targets:
-  probe=target
-  while probe in parent:
-   probe=parent[probe]
-   candidates=[n for n in probe.iter('node') if n in matches]
-   if len(candidates)==1:
-    button=candidates[0];box=tuple(map(int,re.findall(r'\d+',button.get('bounds',''))))
-    assert box[2]-box[0]>=90,('Wrapped/undersized shop button',box)
-    return button
-   if len(candidates)>1:break
- # Compressed UIAutomator may flatten non-important containers; nearest
- # visible button is only accepted if the next confirmation names the exact product.
- def center(n):
-  y,Y=tuple(map(int,re.findall(r'\d+',n.get('bounds',''))))[1::2];return (y+Y)/2
- if matches:
-  button=min(matches,key=lambda n:min(abs(center(n)-center(t)) for t in targets))
-  box=tuple(map(int,re.findall(r'\d+',button.get('bounds',''))))
-  assert box[2]-box[0]>=90;return button
- raise AssertionError('Actual product action button missing: '+product+' '+verb)
+ # The label may appear at the bottom before the actionable button enters the viewport.
+ # Search the actual exact-SKU, fully visible enabled button; never guess by proximity.
+ return locate(lambda tree:visible_shop_action(tree,product,verb),'fully visible actual product action '+product+' '+verb,24,True)
 def actual_shop():
- tap('系统');find('系统商城',22,True);find('功法与典籍',18,True)
+ tap('系统');tap('商城',True,True);find('系统商城',22,True);find('功法与典籍',18,True)
  product='《百草识灵篇》'
  coords(shop_button(product,'兑换一份'));find('兑换 '+product,18)
  find('消耗 2 贡献点',12);snap('28-02a-shop-real-confirm')
