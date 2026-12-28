@@ -46,11 +46,22 @@ def action_safety(action):
     risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
     return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS or kind in ('civ_practice','civ_practice_cancel')}
 
-def native_freeform_safety(action):
+def native_freeform_safety(action, words=None):
     """Model-selected material consumption or serious commitments are confirmed."""
     result=action_safety(action)
     if isinstance(action,dict) and action.get('kind') in ('civ_produce','civ_experiment','civ_teach'):
         result={'risk':'irreversible','requires_confirmation':True}
+    if words is not None and isinstance(action,dict) and action.get('kind')=='say':
+        # A rewrite belongs to the player only after preview. A direct
+        # quotation, or the player's question with a named addressee, can
+        # proceed without an extra dialog.
+        said=action['text'].strip()
+        direct=words.strip()==said or '「'+said+'」' in words or '“'+said+'”' in words
+        if not direct and said.endswith(('？','?')):
+            body=said[:-1].removeprefix('你')
+            direct=bool(body) and words.rstrip('？?').endswith(body)
+        if not direct:
+            result['requires_confirmation']=True
     return result
 
 class ProposalError(ValueError):pass
