@@ -3,7 +3,7 @@ import sys,tempfile,unittest,copy,json
 from pathlib import Path
 root=Path(__file__).resolve().parents[2];sys.path[:0]=[str(root/'lite_engine'),str(root)]
 from lite import LiteWorld,genesis,RuleAgent
-from scene_choices import build_choices,validate_scene_choice,validate_scene_plan,confirmation_for
+from scene_choices import build_choices,validate_scene_choice,validate_scene_plan,confirmation_for,_fresh_speech
 from intent import ProposalError,IntentParser
 from engine import civilization
 from genesis_system import propose,initialize,panels,system_cards,catalogue
@@ -61,6 +61,30 @@ class SceneChoices(unittest.TestCase):
     chosen=next(x for x in fresh['primary'] if x['action']['kind']=='say')
     self.assertIn('刚才',chosen['action']['text'])
   finally:w.close()
+ def test_only_genuinely_recent_unanswered_dialogue_is_a_hook(self):
+  w=self.world(family='都市日常',subgenre='校园恋爱')
+  try:
+   near=next(x for x in w.view('a')['world']['nearby'] if x!='a')
+   quote='今日遇到一件小事。'
+   w.player_turn(near,{'kind':'say','targets':['a'],'text':quote},len(w.kernel.records()))
+   rev=len(w.kernel.records());packet=w.view('a')
+   self.assertEqual(_fresh_speech(packet,{near},rev,[]).get(near),quote)
+   old=copy.deepcopy(packet)
+   self.assertNotIn(near,_fresh_speech(old,{near},rev+4,[]))
+   # Real batch ID of an already accepted later player answer supersedes the
+   # old utterance. A same-batch new reply, however, remains a fresh hook.
+   obs=next(x for x in packet['observations'] if x.get('speaker')==near and x.get('text')==quote)
+   same=int(obs['id'].split(':')[0][1:])
+   old['history'].append({'id':f'b{same+1}:a','status':'accepted','action':{'kind':'say','targets':[near],'text':'我知道了。'},'actor':'a'})
+   self.assertNotIn(near,_fresh_speech(old,{near},rev+1,[]))
+   old['observations'].append({'id':f'b{same+1}:{near}','speaker':near,'text':'那你觉得呢？'})
+   self.assertEqual(_fresh_speech(old,{near},rev+1,[]).get(near),'那你觉得呢？')
+   # Current offer of a posted job is not tied to any fictional new fact.
+   options=self.all(self.bundle(w))
+   self.assertFalse(any('1单位' in r.get('detail','') for r in options))
+   self.assertTrue(any(r['category']=='交流' and '刚才说的是什么事' in r['action'].get('text','') for r in options))
+  finally:w.close()
+
  def test_hidden_names_and_tamper(self):
   w=self.world()
   try:
