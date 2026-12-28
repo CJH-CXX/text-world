@@ -49,7 +49,7 @@ def check_style(paragraphs,settings,scene='',source=()):
 # Game metrics are valid in cards and source receipts, not narrator exposition.
 # "单位" in dialogue / employer name / '工作单位' is not a measure.
 _GAME_MEASURE=re.compile(r'(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*单位(?:的)?|(?:食物|饮水|清水|药草|物资|灵石|铜钱|元)\s*[:：]?\s*\d+\s*单位')
-_AUDIT_PROSE=re.compile(r'已结算(?:事实|行为|记录|行动|事件)|已登记(?:属性|物资)|当前账本余额|本(?:轮|回合)(?:结算|事实|记录)|实际(?:库存|资产)变动|(?:根据|依据)账本|(?:模型|程序)(?:筛选|声明)|不代表已(?:获得|完成|掌握)|(?:玩家|主角)(?:当前|目前)所在地点|随身(?:库存|物资)[：:]')
+_AUDIT_PROSE=re.compile(r'已结算(?:事实|行为|记录|行动|事件|工资)|已登记(?:属性|物资)|当前账本余额|本(?:轮|回合)(?:结算|事实|记录)|实际(?:库存|资产)变动|(?:根据|依据)账本|(?:模型|程序)(?:筛选|声明)|不代表已(?:获得|完成|掌握)|(?:玩家|主角)(?:当前|目前)所在地点|随身(?:库存|物资)[：:]')
 def mechanical_prose_reason(text,cited=()):
     if _GAME_MEASURE.search(text):return 'generic_resource_unit'
     if _AUDIT_PROSE.search(text):return 'audit_register'
