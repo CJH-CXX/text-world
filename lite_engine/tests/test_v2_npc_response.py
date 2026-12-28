@@ -10,6 +10,7 @@ from lite import LiteWorld
 from performance import FastWorld
 from genesis_system import propose,initialize
 from engine import narrative
+from engine.acwk import dialogue_outcomes
 from engine.civilization import conservation
 
 class NpcResponse(unittest.TestCase):
@@ -37,6 +38,8 @@ class NpcResponse(unittest.TestCase):
   facts=narrative.collect(w.kernel,'actor','a',report['before'],report['through'])['facts']
   quotes=[f.get('quote') for f in facts if f.get('kind')=='say']
   self.assertEqual(quotes[:2],[words,rr[1]['action']['text']])
+  outcomes=dialogue_outcomes(w.kernel,'a',report['before'],report['through'])
+  self.assertEqual([(x['target'],x['status'],x['text']) for x in outcomes],[('b','responded','')])
   return rr[1]['action']['text']
  def test_offline_target_wakes_early_and_reply_persists_both_backends(self):
   with tempfile.TemporaryDirectory() as d:
@@ -92,8 +95,12 @@ class NpcResponse(unittest.TestCase):
    w.kernel.step(lambda p:{'action':{'kind':'say','targets':['b'],'text':'旧原话'} if p['actor']=='a' else {'kind':'wait'},'beliefs':[]},force_actor='a')
    old=w.kernel.records()
    w.kernel.step(lambda p:{'action':{'kind':'rest'},'beliefs':[]},force_actor='b')
+   w.kernel.schedule(w.kernel.state()['time'],'a','合成提醒，早于对方自然起床')
    r=self.say(w)
    self.assertFalse(any(x['actor']=='b' and x['action']['kind']=='say' for x in r['results']))
+   outcome=dialogue_outcomes(w.kernel,'a',r['before'],r['through']);self.assertEqual(len(outcome),1)
+   self.assertEqual(outcome[0]['status'],'sleeping');self.assertIn('正在休息',outcome[0]['text'])
+   self.assertEqual(dialogue_outcomes(w.kernel,'a',r['before'],r['through']),outcome)
    self.assertEqual(old,w.kernel.records()[:len(old)])
    before=w.kernel.records()
    with self.assertRaises(ValueError):self.say(w,target='c')

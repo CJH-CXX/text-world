@@ -13,6 +13,56 @@ def dump(x): return json.dumps(x, ensure_ascii=False, sort_keys=True, allow_nan=
 def check(ok, msg):
     if not ok: raise ValueError(msg)
 
+def dialogue_outcomes(kernel, viewer, after, through=None):
+    """Read-only actor-visible outcomes for actual addressed speech.
+
+    Refusal or silence is never replaced with an invented response. Sleeping
+    and departures are concrete only when the player actually shared the
+    scene. No motives, hidden practice status, belongings or remote plans
+    are exposed. Legacy rows require no metadata or migration.
+    """
+    rows=kernel.records();bound=len(rows) if through is None else through
+    check(type(after) is int and type(bound) is int and 0<=after<=bound<=len(rows),'invalid dialogue outcome range')
+    out=[]
+    for seq,row in enumerate(rows[after:bound],after+1):
+        if row.get('kind')!='batch':continue
+        results=row.get('results',[])
+        utterances=[r for r in results if r.get('actor')==viewer and (r.get('action') or {}).get('kind')=='say']
+        if not utterances:continue
+        state=kernel.state(through=seq)
+        check(viewer in state['actors'],'dialogue viewer unavailable')
+        w=state.get('world') or {};near=set(world.view(w,viewer).get('nearby',[])) if w and viewer in w.get('positions',{}) else set()
+        # Use the existing actor-view naming contract, including anonymous
+        # labels for newly encountered spawned residents. Generic fallback
+        # never reveals an unseen actor's private identity.
+        try:
+            from ane_engine.actor_views import visible_actor_labels
+            labels=visible_actor_labels(kernel,viewer,through=seq,rows=rows,state=state)
+        except ImportError:labels={}
+        actual={r.get('actor'):r for r in results}
+        for utterance in utterances:
+            for target in utterance['action'].get('targets',[]):
+                r=actual.get(target) or {};a=r.get('action') or {};accepted=utterance.get('status')=='accepted'
+                name=labels.get(target,'对方')
+                if not accepted:
+                    status='unreachable' if target not in near else 'not_delivered'
+                    text=(name+'不在眼前，这次没能搭上话。') if status=='unreachable' else ('这句话没能传达给'+name+'。')
+                elif r.get('status')=='accepted' and a.get('kind')=='say' and viewer in a.get('targets',[]):
+                    status='responded';text=''
+                elif r.get('status')=='accepted' and a.get('kind')=='move':
+                    status='departing';text=name+'动身离开了，没有接话。'
+                elif target in near and state.get('cognition',{}).get(target,{}).get('sleeping') is True:
+                    status='sleeping';text=name+'正在休息，没有回应。'
+                elif target in near and r.get('status')=='accepted' and a.get('kind')=='wake':
+                    status='waking';text=name+'刚醒，还没有接话。'
+                else:
+                    # The current player's speech was delivered, but no
+                    # visible verbal answer was committed. Do not infer a
+                    # private reason, mood or social rejection.
+                    status='unanswered';text=name+'没有接话。'
+                out.append({'target':target,'name':name,'status':status,'text':text,'event_ref':utterance['id'],'revision':seq})
+    return out
+
 def native_scene_index(rows):
     """Immutable narrative-only additions, not mechanical world values."""
     out={}
