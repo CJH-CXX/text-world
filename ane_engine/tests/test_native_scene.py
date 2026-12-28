@@ -74,4 +74,46 @@ class NativeSceneTests(unittest.TestCase):
   for raw in ({'prose':'x','new_facts':[{'key':'scene.x','category':[],'value':1}]},
               {'prose':float('nan')},{'prose':'x','actors':{'b':{'action':{'kind':[]}}}}):
    self.assertEqual(validate_proposal(raw,self.context,action=self.action)['status'],'rejected')
+
+class LegacySceneTests(unittest.TestCase):
+ def test_static_labels_and_default_perspective(self):
+  from ane_engine import Studio,Settings
+  from ane_engine.studio import _variants
+  self.assertEqual(Settings().perspective,'第二人称')
+  with tempfile.TemporaryDirectory() as d:
+   s=Studio(Path(d)/'profile.sqlite')
+   try:
+    self.assertEqual(s.settings('new').perspective,'第二人称')
+    s.set_settings('old',perspective='第一人称')
+    self.assertEqual(s.settings('old').perspective,'第一人称')
+    f={'actor':'b','kind':'civ_teach','sentence':'b向我传授了药草知识。'}
+    self.assertEqual(_variants(f,Settings(), '陈澜','a',{'b':'许清'})[0],'许清向你传授了药草知识。')
+   finally:s.close()
+ def test_actual_teaching_fallback_keeps_result_and_names(self):
+  from ane_engine import Studio,Settings
+  from ane_engine.longform import render_episode
+  from v032_scene_fixture_worlds import build,settle
+  with tempfile.TemporaryDirectory() as d:
+   w=build(Path(d)/'scene.sqlite','cultivation')
+   s=Studio(Path(d)/'reader.sqlite')
+   try:
+    a,b=settle(w,[('b',{'kind':'civ_teach','target':'a','topic':'herbal_knowledge'})]);ledger=w.kernel.records()
+    r=render_episode(s,w.kernel,'w','reader','a',after=a,through=b,settings=Settings(),provider=None)
+    self.assertIn('贺青',r['text']);self.assertIn('药草知识',r['text']);self.assertNotIn('b向',r['text'])
+    self.assertEqual(r['provider_calls'],0);self.assertEqual(w.kernel.records(),ledger)
+   finally:s.close();w.close()
+ def test_scene_repair_preserves_quotes_and_rejects_invented_inner(self):
+  from ane_engine.presentation import normalize_response,screen_paragraphs
+  src=[{'id':'S2.1','phase':'snapshot','kind':'location','text':'玩家当前所在地点：药田。'},
+       {'id':'E2.1','phase':'current','kind':'say','actor':'陈澜','text':'陈澜说：','quote':'你叫什么名字？'},
+       {'id':'E2.2','phase':'current','kind':'say','actor':'许清','text':'许清说：','quote':'许清，你叫我许师兄就好。'}]
+  rows,flags=normalize_response({'paragraphs':[{'refs':['S2.1','E2.1'],'text':'玩家当前所在地点：药田。你问：{{Q:E2.1}}。'},
+        {'refs':['E2.2'],'text':'许清说：{{Q:E2.2}}。话问出口还没结果。'},
+        {'refs':['E2.2'],'text':'你心想，他值得信任。'}]})
+  accepted,bad,*_=screen_paragraphs(rows,src,src[1:],flags,[100,400],player_name='陈澜',psychology='适中')
+  text=''.join(p['text'] for p in accepted)
+  self.assertIn('「你叫什么名字？」',text);self.assertIn('「许清，你叫我许师兄就好。」',text)
+  self.assertNotIn('玩家当前所在地点',text);self.assertNotIn('话问出口还没结果',text)
+  self.assertTrue(any(x['reason']=='unsupported_player_inner' for x in bad),bad)
+
 if __name__=='__main__':unittest.main()

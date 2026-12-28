@@ -59,3 +59,47 @@ def mechanical_prose_reason(text,cited=()):
     if not any(f.get('phase')=='current' and f.get('kind') in relevant for f in cited):
         if re.search(r'(?:随身(?:带着|有|携带)|手头(?:还|仅)?有|账上(?:还|仅)?有|余额(?:为|是)|现有库存)[^。！？；\n]{0,28}(?:食物|口粮|饮水|水|药草|材料|灵石|铜钱|银两|现金|货币|元)',text):return 'irrelevant_inventory_recital'
     return ''
+
+# Standalone scene recaps, never arbitrary words inside an action or quotation.
+_RECAP_LABEL=re.compile(r'(?:(?:玩家|主角)(?:当前|目前)?(?:所在地点|身份|姓名|年龄)|此时的身份|年龄|上一轮行动|当前地点)\s*[：:]')
+_RECAP_STATIC={'scene_start','scene_role','own_identity','identity','profile','location','time','place','owned_inventory','owned_cash','visible_people','visible_routes'}
+_STATIC_CHANGE={'move','arrival','actor_spawn','organization','civ_member_change','domain_disciple_response','progression'}
+_EMPTY_CLOSURE={'一切才刚刚开始','新的篇章就此开启','未来的路还很长','命运的齿轮开始转动'}
+_QUESTION_FILLER={'话问出口还没结果','话问出口还没有结果','问题问出口还没有结果','问题已经问出但还没有结果'}
+
+def repair_scene_recaps(text,cited,current,player_name=None):
+    """Delete only standalone, optional narrator recaps backed by snapshot
+    context, or content-free closers. Never edit a quote or material act.
+    Streaming and final output use the same deterministic rule.
+    """
+    if not current or any(f.get('kind')=='opening' for f in current):return text
+    static=[f for f in cited if f.get('phase')=='snapshot' and f.get('kind') in _RECAP_STATIC]
+    kinds={f.get('kind') for f in current}
+    unchanged=not kinds&_STATIC_CHANGE
+    own=['你','我']+([player_name] if isinstance(player_name,str) and player_name else [])
+    actor='(?:'+'|'.join(re.escape(x) for x in own)+')'
+    place=None
+    for f in static:
+        if f.get('kind')=='location':
+            m=re.fullmatch(r'玩家当前所在地点[：:]([^。]+)。?',str(f.get('text','')))
+            if m:place=m[1];break
+    short_reply=len({f.get('actor') for f in current if f.get('kind')=='say' and f.get('quote')})>=2
+    chunks=re.findall(r'[^。！？\n]+[。！？]?|[。！？\n]+',text)
+    out=[]
+    for part in chunks:
+        core=part.strip().rstrip('。！？').strip()
+        if not core or '{{Q:' in part:
+            out.append(part);continue
+        # No identity/location deletion after actual arrival, promotion or
+        # membership change. Match only obvious report-style standalone text.
+        drop=unchanged and bool(static) and bool(_RECAP_LABEL.match(core))
+        if unchanged and static:
+            for f in static:
+                source=str(f.get('text','')).strip().rstrip('。！？')
+                # Exact generated scene-frame prefix, never a broad replacement.
+                if source and core==source:drop=True
+            if place and re.fullmatch(actor+r'(?:此时|现在|仍|依旧|依然|还是|目前|一直|就){0,3}(?:身在|位于|在)'+re.escape(place),core):drop=True
+        if core in _EMPTY_CLOSURE:drop=True
+        if short_reply and core in _QUESTION_FILLER:drop=True
+        if not drop:out.append(part)
+    return ''.join(out).strip()
