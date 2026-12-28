@@ -96,7 +96,7 @@ def panel_time():
 def quiet(tree):
  alltext='\n'.join(n.get('text','') for n in tree.iter('node'))
  assert '小说化表达 ·' not in alltext and '稀有度未评定' not in alltext and '程序筛选的小说表达' not in alltext,alltext[:1300]
- assert not query(tree,'当前已知详情'), 'expanded full catalogue was not requested'
+ assert not query(tree,'当前已知详情') and not query(tree,'本回合详情'), 'reader must not show bulk snapshot galleries'
 def show_choices():
  reader_end()
  node=query(state(),'显示行动建议')
@@ -167,6 +167,9 @@ def run():
  assert one in text and two in text,(one,two,text[:500])
  snap('28-05-multi-actual-bubble')
  assert panel_time()!=old,'selected plan did not change displayed world time'
+ # Exact replacement for the former global detail expansion.
+ reader_end();tap('世界档案',True);archive_tab('人物');find('人物档案',20);snap('v2-reader-archive-shortcut')
+ tap('返回剧情');reader_end();quiet(state());snap('v2-reader-no-snapshot')
  # Complete current state is still available on demand, not repeated in prose.
  archive('人物');find('人物档案',20);snap('28-06-state-on-demand')
  own_person=locate(lambda t:next((n for n in t.iter('node') if n.get('content-desc','').endswith('，展开详情') and n.get('clickable')=='true'),None),'actual character detail row',20,True)
