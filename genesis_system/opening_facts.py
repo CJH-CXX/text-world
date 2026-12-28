@@ -5,6 +5,8 @@ from .adapter import need
 LABELS={'food':'食物','water':'饮水','herbs':'药草','materials':'材料','parts':'零件','tw_merit':'贡献点'}
 
 def _collect(sc,conf,actor,initial_observations=()):
+    from presentation_units import resource_quantity,currency_for_metadata
+    coin=currency_for_metadata(conf)
     cfg=conf.get('textworld',{});actor=cfg.get('actor') if actor is None else actor
     need(actor==cfg.get('actor') and actor in sc.get('actors',{}),'开篇视角必须绑定玩家')
     root_person=sc['actors'][actor];world=sc.get('world_state') or sc.get('world') or {}
@@ -38,7 +40,7 @@ def _collect(sc,conf,actor,initial_observations=()):
             label='初建宗门' if gid=='opening_sect' else gid
             add('organization','我确实是'+label+'的创立者，眼下已有'+str(len(g['members']))+'名正式登记成员（含自己）；不是凭称号自动获得其他人的效忠。')
             vault=g.get('vault',{})
-            add('organization','宗门当前库房：'+('、'.join(str(v)+'单位'+LABELS.get(k,k) for k,v in sorted(vault.items()) if v>0) or '尚无已登记物资')+'。')
+            add('organization','宗门当前库房：'+('、'.join(resource_quantity(LABELS.get(k,k),v,coin) for k,v in sorted(vault.items()) if v>0) or '尚无已登记物资')+'。')
     sy=cfg.get('system',{})
     if sy.get('enabled') is True and sy.get('owner')==actor and sy.get('generation')==2:
         add('system','开局时系统已绑定我本人。初始新手礼包尚未领取，不应把待领奖励写成现有物资。')
@@ -50,7 +52,7 @@ def _collect(sc,conf,actor,initial_observations=()):
     cash=civ.get('cash',{}).get(actor)
     if type(cash)is int:add('resources','我当前可支配货币余额：'+str(cash)+'。')
     for k,n in sorted(civ.get('inventories',{}).get(actor,{}).items()):
-        if type(n)is int and n>0:add('resources','我随身有'+str(n)+'单位'+LABELS.get(k,k)+'。')
+        if type(n)is int and n>0:add('resources','当前储备（仅供核对，非正文素材）：'+resource_quantity(LABELS.get(k,k),n,coin)+'。')
     # Only relationships / knowledge available to this actor. Never expose another actor's
     # profile, private memories, specific financial status, motives, or hidden appearance labels.
     rel=civ.get('relations',{}).get(actor,{})

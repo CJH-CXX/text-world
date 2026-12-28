@@ -288,6 +288,15 @@ def read(w,id,root,client=None,events=None):
   if override is not None:ep={**ep,**override}
   if episodes.ok(ep):
    output={'text':ep['text'],'passage_id':ep.get('passage_id','')}
+  elif seq==episodes.initial_revision(w.kernel) and not imported.get('portable_continuation'):
+   from ane_engine.longform import render_episode
+   cfgkey=j({'settings':st.settings(PLAYER).__dict__,'after':span,'opening_projection':2})
+   st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')
+   saved=st.db.execute('SELECT body FROM mobile_render_cache WHERE world=? AND revision=? AND prefs=?',(id,seq,cfgkey)).fetchone()
+   if saved:output=json.loads(saved[0])
+   else:
+    output=render_episode(st,w.kernel,id,PLAYER,'a',through=seq,opening=True,provider=None)
+    with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,seq,cfgkey,j(output)))
   elif seq!=episodes.initial_revision(w.kernel):
    cfgkey=j({'settings':st.settings(PLAYER).__dict__,'after':span})
    st.db.execute('CREATE TABLE IF NOT EXISTS mobile_render_cache(world TEXT, revision INTEGER, prefs TEXT, body TEXT, PRIMARY KEY(world,revision,prefs))')

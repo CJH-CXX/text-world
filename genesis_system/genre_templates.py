@@ -110,7 +110,6 @@ def build_variant(family,subgenre,who='a'):
     visible=stocks[place]
     # No distant stock levels, other character thoughts, or author plot in a
     # private inbox (the author's preview can describe the wider premise).
-    event={'actor':who,'time':0,'text':'开局可见处境：你位于'+world['places'][place]['label']+'。当前地点可见库存：'+
-        '、'.join(str(k)+' '+str(n)+'单位' for k,n in visible.items())+'。各人物具有独立生活与选择。',
+    event={'actor':who,'time':0,'text':'你目前在'+world['places'][place]['label']+'。',
         'status':'proposed','origin':'system_assumption'}
     return {'scenario':sc,'opening':d['opening'],'pending':d['pending'],'event':event,'definition':d}

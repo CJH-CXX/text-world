@@ -45,3 +45,17 @@ def check_style(paragraphs,settings,scene='',source=()):
         regular=sum(any(any(m in q for m in markers) for q in qs) for qs in voices.values())
         if regular>=3:warn('人物声线趋同','多位人物在本场使用类似周全解释句，这是角色决策语言的反馈信号；原话照录，不改真实对白。')
     return warnings
+
+# Game metrics are valid in cards and source receipts, not narrator exposition.
+# "单位" in dialogue / employer name / '工作单位' is not a measure.
+_GAME_MEASURE=re.compile(r'(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*单位(?:的)?|(?:食物|饮水|清水|药草|物资|灵石|铜钱|元)\s*[:：]?\s*\d+\s*单位')
+_AUDIT_PROSE=re.compile(r'已结算(?:事实|行为|记录|行动|事件)|已登记(?:属性|物资)|当前账本余额|本(?:轮|回合)(?:结算|事实|记录)|实际(?:库存|资产)变动|(?:根据|依据)账本|(?:模型|程序)(?:筛选|声明)|不代表已(?:获得|完成|掌握)|(?:玩家|主角)(?:当前|目前)所在地点|随身(?:库存|物资)[：:]')
+def mechanical_prose_reason(text,cited=()):
+    if _GAME_MEASURE.search(text):return 'generic_resource_unit'
+    if _AUDIT_PROSE.search(text):return 'audit_register'
+    # Stock/balance only relevant with an actual money/resource event: owning
+    # money is never itself an action and should not be recited each scene.
+    relevant={'civ_buy','civ_offer','civ_work','civ_repay','civ_borrow','civ_deposit','civ_withdraw','civ_harvest','civ_consume','civ_produce','domain_receipt','give','pay','system_claim','system_purchase','resource_shock'}
+    if not any(f.get('phase')=='current' and f.get('kind') in relevant for f in cited):
+        if re.search(r'(?:随身(?:带着|有|携带)|手头(?:还|仅)?有|账上(?:还|仅)?有|余额(?:为|是)|现有库存)[^。！？；\n]{0,28}(?:食物|口粮|饮水|水|药草|材料|灵石|铜钱|银两|现金|货币|元)',text):return 'irrelevant_inventory_recital'
+    return ''
