@@ -30,7 +30,7 @@ final class StoryFlow {
     private EditText input;
     private LinearLayout transcript, actions, confirm;
     private View focus;
-    private boolean expanded, earlier, logFailed, ready, showChoices=true, multiMode, detailsVisible;
+    private boolean expanded, earlier, logFailed, ready, showChoices=true, multiMode;
     private int offset=-1, advisorOffset=-1, extraShown=0;
     private final LinkedHashMap<String,Integer> readerPositions=new LinkedHashMap<>();
     private String planWarning="";
@@ -262,7 +262,7 @@ final class StoryFlow {
                 while(readerPositions.size()>24)readerPositions.remove(readerPositions.keySet().iterator().next());
             }
             draft="";question="";advisorOffset=0;offset=readerPositions.getOrDefault(id,0);advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
-            detailsVisible=false;desk=0;
+            desk=0;
         }
         world=id;selected.clear();expanded=false;showChoices=true;multiMode=false;extraShown=0;planWarning="";input=null;
     }
@@ -359,14 +359,10 @@ final class StoryFlow {
         if(earlier)a.margin(transcript,smallLink("阅读更早的剧情",a.MUTED,this::older),2,7);
         if(logFailed)transcript.addView(a.text("本机历史暂时不可用，可从世界档案查看已知事件。",13,a.WARNING));
         ArrayList<JSONObject> cards=systemItems();int next=0;
-        ArrayList<WorldDetailCard> currentCards=new ArrayList<>();
-        if(a.view!=null)try{currentCards.addAll(CardGallery.parsed(a.view.optJSONObject("display_cards"),a.view.optInt("revision")));}catch(RuntimeException ignored){}
-        HashSet<String> systemRefs=new HashSet<>();
-        JSONObject map=a.view==null?null:a.view.optJSONObject("card_refs");
-        if(map!=null){Iterator<String> i=map.keys();while(i.hasNext())systemRefs.add(map.optString(i.next()));}
+        Map<String,String> resourceNames=ReaderLine.shopNames(a.view,world);
+        JSONObject map=a.view==null||!world.equals(a.view.optString("id"))?null:a.view.optJSONObject("card_refs");
         HashSet<String> shownSystemRefs=new HashSet<>();
         if(map!=null)for(JSONObject system:cards){String ref=map.optString(system.optString("id"));if(!ref.isEmpty())shownSystemRefs.add(ref);}
-        CardRenderer renderer=new CardRenderer(a,a.palette);
         int lastChapter=-1;String lastText="";
         for(JSONObject t:turns){
             int chapter=ReadingPolicy.chapterThrough(t);String words=t.optString("player");
@@ -378,27 +374,25 @@ final class StoryFlow {
             if(snapshot!=null){
                 try{
                     List<WorldDetailCard> now=CardGallery.parsed(snapshot,revision);
-                    // Only chapter-scoped deterministic references enter the
-                    // novel. Unannotated legacy snapshots are details only.
+                    // Exact chapter events only, never expand the snapshot into a gallery.
                     List<WorldDetailCard> picks=ReadingPolicy.referenced(t.optJSONArray("chapter_card_refs"),now,shownSystemRefs);
-                    if(!duplicate)for(int i=0;i<Math.min(availableSlots,picks.size());i++){
-                        WorldDetailCard card=picks.get(i);
-                        if(card.kind==WorldDetailCard.Kind.REWARD||card.kind==WorldDetailCard.Kind.TASK)continue;
+                    int shown=0;
+                    if(!duplicate)for(WorldDetailCard card:picks){
+                        if(shown>=availableSlots)break;
+                        if(!ReadingPolicy.readerEvent(card))continue;
                         String label=CardRenderer.displayName(card.title);
                         if(card.status==WorldDetailCard.Status.KNOWN)label="已掌握 · "+label;
-                        else if(card.status==WorldDetailCard.Status.HELD)label="已持有 · "+label;
+                        else if(card.status==WorldDetailCard.Status.HELD)label="已获得 · "+label;
                         else label=card.kind.label+" · "+label;
-                        ReaderLine.add(a,transcript,label,()->renderer.renderCompact(card,null));
+                        // Details stay in the separate archive even when this row is tapped.
+                        a.margin(transcript,smallLink(label,a.ACCENT,()->a.screen("panel")),1,2);
+                        shown++;
                     }
-                    if(detailsVisible)CardGallery.add(a,transcript,snapshot,revision,false,systemRefs,"本回合详情");
-                }catch(RuntimeException failure){
-                    a.margin(transcript,a.text("此回合详情未通过校验，未显示。",12,a.WARNING),2,5);
-                }
+                }catch(RuntimeException ignored){/* invalid/legacy refs are not presented */}
             }
-            if(!t.optString("cards_warning").isEmpty())a.margin(transcript,a.text(t.optString("cards_warning"),12,a.WARNING),2,5);
-            renderSystemSlice(cards,next,systemEnd,currentCards);next=systemEnd;
+            renderSystemSlice(cards,next,systemEnd,resourceNames);next=systemEnd;
         }
-        renderSystemSlice(cards,next,cards.size(),currentCards);
+        renderSystemSlice(cards,next,cards.size(),resourceNames);
         if(a.view!=null&&world.equals(a.view.optString("id"))){
             JSONArray notices=a.view.optJSONArray("settlement_notices");
             java.util.HashSet<String> seen=new java.util.HashSet<>();int shown=0;long rev=a.view.optLong("revision");
@@ -420,8 +414,6 @@ final class StoryFlow {
                 ReaderLine.add(a,transcript,title,()->a.text(text,14,a.MUTED));shown++;
             }
         }
-        if(detailsVisible&&a.view!=null&&actionPending==null&&rewritePending==null&&(turns.isEmpty()||turns.get(turns.size()-1).optInt("revision")!=a.view.optInt("revision")))
-            CardGallery.add(a,transcript,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),false,systemRefs,"当前已知详情");
         if(actionPending!=null){
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
             pendingBubble(waiting,actionPending,true);
@@ -436,16 +428,16 @@ final class StoryFlow {
         }
         if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
     }
-    private void renderSystemSlice(ArrayList<JSONObject> items,int start,int end,List<WorldDetailCard> directory){
+    private void renderSystemSlice(ArrayList<JSONObject> items,int start,int end,Map<String,String> names){
         int shown=0;
         // Actual settled rewards take priority over a currently claimable card.
-        for(int i=start;i<end&&shown<2;i++)if("receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),directory);shown++;}
-        for(int i=start;i<end&&shown<2;i++)if(!"receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),directory);shown++;}
+        for(int i=start;i<end&&shown<2;i++)if("receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),names);shown++;}
+        for(int i=start;i<end&&shown<2;i++)if(!"receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),names);shown++;}
         if(end-start>shown)a.margin(transcript,smallLink("更多系统记录",a.MUTED,()->a.screen("system")),1,2);
     }
     private ArrayList<JSONObject> systemItems(){
         ArrayList<JSONObject> list=new ArrayList<>();
-        if(a.view==null||!a.systemEnabled())return list;
+        if(a.view==null||!world.equals(a.view.optString("id"))||!a.systemEnabled())return list;
         JSONObject dto=a.view.optJSONObject("system_cards");if(dto==null||dto.optInt("revision")!=a.view.optInt("revision"))return list;
         JSONArray cards=dto.optJSONArray("cards"),events=dto.optJSONArray("events");
         int earliest=turns.isEmpty()?a.view.optInt("revision"):turns.get(0).optInt("revision"),readyCount=0;
@@ -463,24 +455,21 @@ final class StoryFlow {
         list.sort(Comparator.comparingInt(x->x.optInt("seq")));
         return list;
     }
-    private void systemBubble(JSONObject c,List<WorldDetailCard> directory){
+    private void systemBubble(JSONObject c,Map<String,String> names){
         boolean receipt="receipt".equals(c.optString("kind"));
         String title=c.optString("title").trim();
-        String summary=receipt?ReaderLine.delta(c.optJSONObject("delta"),title):title+" · 可领取";
+        String summary=receipt?ReaderLine.delta(c.optJSONObject("delta"),title,names):title+" · 可领取";
         if(summary.isEmpty())return;
         final String id=world,item=c.optString("item");final int rev=a.view.optInt("revision");
-        JSONObject map=a.view.optJSONObject("card_refs");String ref=map==null?"":map.optString(c.optString("id"));
         ReaderLine.add(a,transcript,summary,()->{
             boolean claim=!receipt&&c.optBoolean("available")&&"claim".equals(c.optString("operation"));
-            for(WorldDetailCard card:directory)if(!ref.isEmpty()&&ref.equals(card.ref)){
-                CardRenderer.ActionBinding action=claim?new CardRenderer.ActionBinding("领取奖励",!a.busy,()->claimSystem(id,item,rev)):null;
-                return new CardRenderer(a,a.palette).renderCompact(card,action);
-            }
             LinearLayout detail=a.col();
             detail.addView(a.label(title,15,a.TEXT));
-            String text=c.optString("text");
-            if(!text.isEmpty())a.margin(detail,a.text(text,14,a.MUTED),4,4);
+            // Show a confirmed claim's description only; receipts already show
+            // actual deltas. Technical/raw card fields belong in the archive.
             if(claim){
+                String text=c.optString("text");
+                if(!text.isEmpty())a.margin(detail,a.text(text,14,a.MUTED),4,4);
                 if(!c.optString("reward_text").isEmpty())detail.addView(a.text(c.optString("reward_text"),14,a.MUTED));
                 a.margin(detail,a.btn("领取奖励",()->claimSystem(id,item,rev)),5,0);
             }
@@ -537,11 +526,6 @@ final class StoryFlow {
         String outcome=t.optString("outcome"),editorial=t.optString("editorial");
         String notice=ReadingPolicy.failureNotice(outcome,editorial);
         if(!notice.isEmpty())a.margin(entry,a.text(notice,12,notice.startsWith(PracticeGoalProtocol.NOTICE_PREFIX)?a.MUTED:a.WARNING),2,8);
-        if(detailsVisible){
-            a.margin(entry,a.text(a.clockTime(t.optInt("worldtime")),12,a.MUTED),2,2);
-            if(!editorial.isEmpty()&&!editorial.equals(notice))a.margin(entry,a.text(editorial,12,a.MUTED),0,4);
-            if(!outcome.isEmpty()&&!outcome.equals(notice))a.margin(entry,a.text(outcome,12,a.MUTED),0,6);
-        }
     }
     void restyle(){
         for(TextView p:prose){p.setTextSize(ReadingPolicy.fontSize(a.readSize));p.setLineSpacing(0,a.readingScale());}
@@ -563,9 +547,7 @@ final class StoryFlow {
             tools.addView(a.space(12));
         }
         tools.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
-        tools.addView(smallLink(detailsVisible?"收起详情":"详情",a.MUTED,()->{
-            int pos=a.scroll.getScrollY();detailsVisible=!detailsVisible;drawTurns();refreshOptions();a.scroll.post(()->a.scroll.scrollTo(0,pos));
-        }),-2,-2);
+        tools.addView(smallLink("世界档案",a.MUTED,()->a.screen("panel")),-2,-2);
         a.margin(actions,tools,2,5);a.line(actions);
         ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
         String practiceEntry=PracticeGoalFlow.entryLabel(a);
@@ -802,7 +784,6 @@ final class StoryFlow {
             actionPending=null;a.view=r;expanded=false;showChoices=true;selected.clear();multiMode=false;extraShown=0;planWarning="";
             turns.add(turn(r,bubble));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
             jumpReader=true;boolean onReader="reader".equals(a.page);redrawGame();
-            if(detailsVisible&&!r.optString("decision_notice").isEmpty())a.toast(r.optString("decision_notice"));
             JSONObject advance=r.optJSONObject("advance");
             boolean ok=advance!=null?advance.optBoolean("committed"):r.optString("outcome").startsWith("行动已结算");
             if(ok&&plan!=null&&!plan.queue.isEmpty()){
