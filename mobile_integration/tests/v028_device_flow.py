@@ -168,7 +168,9 @@ def run():
  snap('28-05-multi-actual-bubble')
  assert panel_time()!=old,'selected plan did not change displayed world time'
  # Exact replacement for the former global detail expansion.
- reader_end();tap('世界档案',True);archive_tab('人物');find('人物档案',20);snap('v2-reader-archive-shortcut')
+ reader_end()
+ coords(locate(lambda t:next((n for n in t.iter('node') if n.get('text')=='世界档案' and n.get('clickable')=='true'),None),'exact reader archive shortcut',24,True,True))
+ archive_tab('人物');find('人物档案',20);snap('v2-reader-archive-shortcut')
  tap('返回剧情');reader_end();quiet(state());snap('v2-reader-no-snapshot')
  # Complete current state is still available on demand, not repeated in prose.
  archive('人物');find('人物档案',20);snap('28-06-state-on-demand')
