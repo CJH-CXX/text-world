@@ -46,6 +46,13 @@ def action_safety(action):
     risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
     return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS or kind in ('civ_practice','civ_practice_cancel')}
 
+def native_freeform_safety(action):
+    """Model-selected material consumption or serious commitments are confirmed."""
+    result=action_safety(action)
+    if isinstance(action,dict) and action.get('kind') in ('civ_produce','civ_experiment','civ_teach'):
+        result={'risk':'irreversible','requires_confirmation':True}
+    return result
+
 class ProposalError(ValueError):pass
 def require(ok,why):
     if not ok:raise ProposalError(why)
