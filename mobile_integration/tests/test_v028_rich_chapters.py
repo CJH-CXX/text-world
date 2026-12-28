@@ -3,7 +3,7 @@ Actual per-actor settlement, actual ANE SSE and review wire, real SQLite.
 No online/provider charge or claims of DeepSeek quality. The scripted NPC
 speeches are expressly independent fixture choices, not selected by player.
 """
-import json,os,tempfile,unittest
+import json,os,re,tempfile,unittest
 from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch
@@ -14,6 +14,7 @@ from engine import narrative,civilization
 from lite import DeepSeek
 from ane_engine import Studio,Settings
 from ane_engine.longform import render_episode
+from ane_engine.presentation import normalize_response,screen_paragraphs
 def speak(actor,text):
     return actor, {'kind':'say','targets':['b' if actor=='a' else 'a'],'text':text}
 def action(actor,kind,**args):return actor,{'kind':kind,**args}
@@ -105,6 +106,24 @@ class RichChapters(unittest.TestCase):
                         paragraphs=[]
                         for f in facts:
                             fid=f['id'];t=f['text']
+                            if f['kind']=='civ_work':
+                                # The collector records an authoritative result,
+                                # including audit language. A good editorial
+                                # fixture must render the actual work and pay,
+                                # not copy that ledger label into a novel.
+                                # Prove the old mock is still rejected.
+                                raw_rows,flags=normalize_response({'paragraphs':[{'refs':[fid],'text':t}]})
+                                accepted,rejected,*_=screen_paragraphs(raw_rows,packet['facts'],facts,flags,packet['goal_chars'],
+                                    player_name=packet['name_map'].get('a'),psychology='关闭')
+                                self.assertEqual(accepted,[])
+                                self.assertEqual(rejected,[{'paragraph':0,'reason':'audit_register'}])
+                                settled=re.fullmatch(r'(.+?)完成了一次(.+?)的劳动，获得已结算工资。',t)
+                                self.assertIsNotNone(settled,t)
+                                who,job=settled.groups()
+                                # Independent deterministic synthetic author,
+                                # no production fallback helper or invented gain.
+                                who='你' if who=='我' or who==packet['name_map'].get('a') else who
+                                t=who+'做完'+job+'的活，拿到了工钱。'
                             if 'quote' in f:
                                 # Explicit actual source attribution, never
                                 # invented expressions/psychology/setting.
@@ -123,6 +142,9 @@ class RichChapters(unittest.TestCase):
                     self.assertNotIn('SYNTHETIC_OTHER_MIND_CANARY',out['text'])
                     self.assertIn(out['literary_status'],('editorial','reviewed','verified'),(name,out['literary_status'],out.get('literary_reason'),out.get('quality'),out.get('length_warning')))
                     self.assertEqual(len(calls),2)
+                    self.assertEqual(out['factual_patch_count'],0)
+                    self.assertEqual(out['rejected_paragraphs'],[])
+                    if any(act['kind']=='civ_work' for _,act in script):self.assertIn('拿到了工钱',out['text'])
                     for actor,act in script:
                         if act['kind']=='say':self.assertIn(act['text'],out['text'])
                     with closing(Studio(path/'reader.db')) as again:
