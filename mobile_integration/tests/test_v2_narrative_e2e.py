@@ -66,13 +66,23 @@ class NarrativeEndToEnd(unittest.TestCase):
   return self.commit(i,r,x['label'],allowed,expected=x['action'],scene_choice_id=x['id'],confirmed=True)
  def ask(self,i,r,text):
   self.assertTrue(r['people'], 'fixture requires a genuinely visible person')
-  npc=r['people'][0];aid=npc['id'];act={'kind':'say','targets':[aid],'text':text}
+  npc=r['people'][0];aid=npc['id'];before=self.snapshot(i)[1]
+  sleeping=before['cognition'][aid]['sleeping'];busy=aid in before['world'].get('busy',{})
+  from engine.practice import active
+  practising=active(before['civilization'],aid)
+  available=not (sleeping or busy or practising)
+  act={'kind':'say','targets':[aid],'text':text}
   r,_,other,_,_=self.commit(i,r,'问'+npc['name']+'：'+text,{'say'},expected=act,say=text,target=aid)
   replies=[x['action']['text'] for x in other if x['actor']==aid and x['status']=='accepted' and x['action']['kind']=='say' and 'a' in x['action']['targets']]
-  self.check(bool(replies),f'未产生实际NPC回复: {text}')
+  if available:self.check(bool(replies),f'未产生实际NPC回复: {text}')
+  else:
+   self.check(not replies,f'不在可回应状态的NPC被强制回答: {text}')
+   reason_text=r['text']+' '+r.get('outcome','')+' '+r.get('decision_notice','')
+   self.check(any(x in reason_text for x in ('睡','休息','太忙','修习','腾不出','赶路','无法回应','没有回应','未回应','没有应答')),f'缺少有事实依据的无法回应原因: {text}')
   for reply in replies:self.check(reply in r['text'],f'NPC已说的话未呈现: {reply}')
   self.check(text in r['text'],f'玩家原话未呈现: {text}')
   self.report[-1]['actual_npc_replies']=replies
+  self.report[-1]['recipient_available']=available
   return r,replies
  def system(self,i,r,op,item):
   before,old,_=self.snapshot(i);rr=self.q('system',id=i,revision=r['revision'],request=f'qa-{op}-{item}',operation=op,item=item)
@@ -97,6 +107,13 @@ class NarrativeEndToEnd(unittest.TestCase):
   self.assertTrue(r['advance']['practice_goal']);self.assertLessEqual(r['advance']['practice_goal']['new_sessions'],p['goal']['max_new_sessions'])
   old_k=old['civilization']['knowledge']['a'].get(topic,{}).get('understanding',0);new_k=new['civilization']['knowledge']['a'].get(topic,{}).get('understanding',0)
   self.assertTrue(new_k>old_k or r['advance']['practice_goal']['active'] or r['advance']['stop_reason'] in ('new_event','urgent_need','resource_limit','action_conflict'),('practice',r['advance']))
+  # Interrupted stage continuation can leave the actor genuinely occupied.
+  # Do not bypass the visible availability guard to force a conversation.
+  for _ in range(8):
+   _,_,v=self.snapshot(i)
+   if not v['civilization'].get('practice_session'):break
+   r,*_=self.act(i,r,'wait')
+  self.assertFalse(self.snapshot(i)[2]['civilization'].get('practice_session'),'bounded real practice did not finish after waiting')
   r,reply2=self.ask(i,r,'药田协作有什么安排？')
   if reply2:self.check(any('药田' in x or '活' in x or '不清楚' in x or '不知道' in x or '不想' in x for x in reply2),'job answer not addressing real task or refusal')
   if r['people']:
