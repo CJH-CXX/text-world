@@ -125,7 +125,7 @@ def actual_shop():
  coords(shop_button(product,'研读'));find('确认研读 '+product,18);tap('确认研读')
  # Actual backend already asserts immutable funded SKU accounting and 420
  # knowledge unlock. The device checks the real resulting player panel.
- find('系统商城',20,True);tap('剧情互动');archive('技能')
+ find('系统商城',20,True);tap('剧情互动');find('研读 · 药草知识',24,True,True);archive('技能')
  find('药草知识',20,True);snap('28-02b-actual-study-unlocked')
  tap('返回剧情')
 def run():
