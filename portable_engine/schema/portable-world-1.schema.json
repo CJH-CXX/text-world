@@ -882,7 +882,8 @@
             "TW-domain-1",
             "TW-domain-2",
             "TW-domain-3",
-            "TW-domain-4"
+            "TW-domain-4",
+            "TW-domain-5"
           ]
         },
         "domain_reserves": {
@@ -951,6 +952,55 @@
             }
           },
           "additionalProperties": false
+        },
+        "discipleship_policy": {
+          "type": "object",
+          "required": [
+            "group",
+            "max_pending",
+            "max_disciples",
+            "qualification"
+          ],
+          "properties": {
+            "group": {
+              "type": "string"
+            },
+            "max_pending": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "max_disciples": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "qualification": {
+              "type": "object",
+              "required": [
+                "kind",
+                "key",
+                "minimum"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "knowledge",
+                    "domain_attribute"
+                  ]
+                },
+                "key": {
+                  "type": "string"
+                },
+                "minimum": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -966,7 +1016,8 @@
               "domain_version": {
                 "enum": [
                   "TW-domain-3",
-                  "TW-domain-4"
+                  "TW-domain-4",
+                  "TW-domain-5"
                 ]
               }
             },
@@ -991,7 +1042,10 @@
           "if": {
             "properties": {
               "domain_version": {
-                "const": "TW-domain-4"
+                "enum": [
+                  "TW-domain-4",
+                  "TW-domain-5"
+                ]
               }
             },
             "required": [
@@ -1007,6 +1061,30 @@
             "not": {
               "required": [
                 "gift_policy"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "domain_version": {
+                "const": "TW-domain-5"
+              }
+            },
+            "required": [
+              "domain_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "discipleship_policy"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "discipleship_policy"
               ]
             }
           }

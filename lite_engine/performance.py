@@ -34,6 +34,9 @@ def _apply(s,e):
     elif e['kind']=='domain_gift':
         from domain_gifts import observe
         observe(s,e)
+    elif e['kind']=='domain_disciple':
+        from domain_disciples import observe
+        observe(s,e)
     elif e['kind']=='batch':
         if 'civilization'in e:s['civilization']=e['civilization']
         s['social'].update(e.get('social',{}));s['world']=e.get('world',s['world']);s['time']=e['time'];s['cognition'].update(e.get('cognition',{}))
@@ -51,6 +54,9 @@ def _apply(s,e):
                     obs={'id':r['id'],'text':r['action']['text'],'speaker':a};s['inbox'][target].append(obs);memory.observe(s['memory'][target],obs,e['time'])
         if e.get('domain_gift_receipts'):
             from domain_gifts import observe_responses
+            observe_responses(s,e)
+        if e.get('domain_disciple_receipts'):
+            from domain_disciples import observe_responses
             observe_responses(s,e)
 
 class FastKernel(Kernel):
@@ -105,6 +111,9 @@ class FastKernel(Kernel):
             check(hashlib.sha256((prev+body).encode()).hexdigest()==h,'hash mismatch')
             e=json.loads(body)
             if n==0:s=_root(e)
+            elif e['kind']=='civ_org_migration':
+                from organization_migration import apply_event
+                root=json.loads(self.db.execute('SELECT body FROM log WHERE seq=1').fetchone()[0]);apply_event(s,root,e,seq)
             else:_apply(s,e)
             # Narrow projection, solely for the optional existing system reward/receipt API.
             summary={'kind':e['kind']}
@@ -120,7 +129,7 @@ class FastKernel(Kernel):
         # Imported domains are optional. Every verified prefix recomputes
         # its extension transactions from immutable M9 evidence. Ordinary
         # legacy worlds keep the existing fast replay path.
-        if s is not None and ('domain' in s or any(e.get('kind') in ('domain_tx','actor_spawn','domain_gift','domain_rule_config') or e.get('domain_gift_receipts') for e in summaries)):
+        if s is not None and ('domain' in s or any(e.get('kind') in ('domain_tx','actor_spawn','domain_gift','domain_rule_config','domain_disciple') or e.get('domain_gift_receipts') or e.get('domain_disciple_receipts') for e in summaries)):
             from domain_ledger import replay
             verified_rows=[json.loads(body) for (body,) in self.db.execute('SELECT body FROM log WHERE seq<=? ORDER BY seq',(target,))]
             s['domain']=replay(verified_rows)
@@ -208,7 +217,7 @@ class FastKernel(Kernel):
             # Spawn rows establish dynamic actor identities even when older
             # than the requested story cursor; retaining only the latest
             # state would lose the fact of arrival and visibility scope.
-            if (r['state'].get('domain') or {}).get('schema') in ('TW-domain-3','TW-domain-4'):
+            if (r['state'].get('domain') or {}).get('schema') in ('TW-domain-3','TW-domain-4','TW-domain-5'):
                 for seq,body in self.db.execute('SELECT seq,body FROM log WHERE seq>1 AND seq<=? ORDER BY seq',(after,)):
                     e=json.loads(body)
                     if e.get('kind')=='actor_spawn':rows[seq-1]=e

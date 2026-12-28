@@ -1,0 +1,11 @@
+test_actual_followup_sse_no_administrative_fabricated_creation_or_counts (test_v034_archive_organization_narrative.ArchiveOrganizationNarrative.test_actual_followup_sse_no_administrative_fabricated_creation_or_counts) ... ok
+test_actual_migration_admin_no_api_no_new_members_or_rewards_and_roundtrip (test_v034_archive_organization_narrative.ArchiveOrganizationNarrative.test_actual_migration_admin_no_api_no_new_members_or_rewards_and_roundtrip) ... ok
+test_after_migration_real_v5_consent_then_autonomous_leaving (test_v034_archive_organization_narrative.ArchiveOrganizationNarrative.test_after_migration_real_v5_consent_then_autonomous_leaving) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 1.558s
+
+OK
+V034 actual roster 2 declared 500 receipt None rejected 11 provider_calls 1
+V034 actual roster 2 declared 500 receipt accepted rejected 3 provider_calls 1
+V034 actual roster 1 declared 500 receipt ended rejected 4 provider_calls 1

@@ -316,8 +316,14 @@ def _replay(path, backup):
                 receipt = event['textworld_receipt']; cmd = receipt['command']
                 system_command(w,receipt['actor'],receipt['request_id'],rec['seq']-1,
                                cmd['operation'],cmd['item'],cmd['quantity'])
+            elif kind=='civ_org_migration':
+                from organization_migration import replay_command
+                replay_command(k,event['command'],rec['seq']-1,event.get('version'))
             elif kind=='domain_rule_config':
                 from rule_config.commit import replay_command
+                replay_command(k,event['command'],rec['seq']-1)
+            elif kind=='domain_disciple':
+                from domain_disciples import replay_command
                 replay_command(k,event['command'],rec['seq']-1)
             elif kind=='domain_gift':
                 from domain_gifts import replay_command

@@ -6,6 +6,8 @@ import json,re,socket
 from decimal import Decimal,InvalidOperation
 from urllib.error import HTTPError,URLError
 from copy import deepcopy
+from .disciple_guard import unsupported_discipleship,binding_supported
+from .archive_org_guard import unsupported_archive_org
 
 MAX_RAW=40000
 ID=re.compile(r'(?:[EBISRP][0-9]+(?:\.[0-9]+){0,3})\Z')
@@ -32,7 +34,8 @@ def _unsupported_transition(text,cited_facts,cited):
         for m in re.finditer(pattern,text):
             if NEGATION.search(text[max(0,m.start()-18):m.start()]):continue
             roster_supported=('正式加入' in m.group() and 'civ_member_change' in kinds and not _unsupported_membership(text,cited_facts))
-            if not roster_supported and not kinds&allowed and m.group() not in cited:return True
+            disciple_supported=any(x in m.group() for x in ('拜','收徒','弟子','师徒')) and binding_supported(_clause(text,m.start(),m.end()),cited_facts)
+            if not roster_supported and not disciple_supported and not kinds&allowed and m.group() not in cited:return True
     for m in NPC_PRIVATE.finditer(text):
         if m.group() not in cited:return True
     return False
@@ -136,6 +139,7 @@ def _spawn_claim(text,facts,visible_labels):
             # Prefer literal recorded assertions. A mere contact count,
             # promised action or private/other-person receipt is not enough.
             if pattern is _SPAWN_JOIN:
+                if any(x in m.group() for x in ('拜师','拜','弟子','收徒','师徒')) and binding_supported(_clause(text,m.start(),m.end()),facts):continue
                 # Exact membership target matters. Joining one group does
                 # not imply a different group, rank, apprenticeship or oath.
                 if any(m.group() in str(f.get('text','')) for f in eligible):continue
@@ -189,7 +193,7 @@ def _settlement_claim(text,facts,player_name=None):
         allowed={normalized(str(f.get('text',''))) for f in cs}
         if len(cs)>1:allowed.add(normalized(''.join(str(f.get('text','')) for f in cs)))
         if normalized(text) not in allowed:return True
-    infos=[(f,f.get('settlement')) for f in facts if isinstance(f.get('settlement'),dict)]
+    infos=[(f,f.get('settlement')) for f in facts if isinstance(f.get('settlement'),dict) and f['settlement'].get('kind') in ('gift','gift_return','configuration')]
     trigger=bool(infos) or any(w in text for w in ('赠礼','礼物','返还','返利','规则配置','领域规则','锁定库存'))
     if not trigger:return False
     if cs and _AUTOMATIC_CONFIG.search(text):return True
@@ -205,6 +209,8 @@ def _settlement_claim(text,facts,player_name=None):
             prefix=text[max(0,m.start()-24):m.start()]
             if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
             words=_clause(text,m.start(),m.end())
+            if any(x in words for x in ('收徒','师徒','亲传','修习反馈')) and not any(x in words for x in ('赠礼','礼物','锁定物品','锁定库存','赠送','收下')) and any((f.get('settlement') or {}).get('kind') in ('disciple','disciple_reward','disciple_feedback') for f in facts):
+                continue  # separately validated typed V5 claim, never a gift
             if pattern is _GIFT_DELIVER and '邀请' in words and m.group().startswith('收') and not any(t in words for t in ('收下','实际取得','实际转交','已自主接受')):continue
             if pattern is _GIFT_RETURN and any(t in words for t in ('原物','原库存','锁定物品','锁定库存')) and not any(t in words for t in ('奖励','系统返还','返利','倍返还')):
                 expected={'cancelled','rejected'}
@@ -254,6 +260,7 @@ def _settlement_claim(text,facts,player_name=None):
     for m in _GIFT_AFFECT.finditer(text):
         prefix=text[max(0,m.start()-24):m.start()]
         if NEGATION.search(prefix) or _INTENT_CUES.search(prefix):continue
+        if any(x in m.group() for x in ('亲传弟子','为师','拜师')) and binding_supported(_clause(text,m.start(),m.end()),facts,player_name):continue
         if not any(f.get('kind') in ('relationship_change','civ_join','org_join') and m.group() in str(f.get('text','')) for f in current):return True
     return False
 
@@ -269,6 +276,7 @@ def _unsupported_membership(text,facts):
     if not members:return False
     for m in _MEMBER_RANK.finditer(text):
         if NEGATION.search(text[max(0,m.start()-20):m.start()]) or _INTENT_CUES.search(text[max(0,m.start()-20):m.start()]):continue
+        if any(x in m.group() for x in ('弟子','为师','收徒','门徒')) and binding_supported(_clause(text,m.start(),m.end()),facts):continue
         if not any(f.get('kind') in ('relationship_change','org_join') and m.group() in str(f.get('text','')) for f in cur):return True
     for m in _MEMBER_JOIN.finditer(text):
         if NEGATION.search(text[max(0,m.start()-20):m.start()]) or _INTENT_CUES.search(text[max(0,m.start()-20):m.start()]):continue
@@ -474,7 +482,7 @@ def _echoes_unconfirmed_notes(bare,cited,notes):
                 if any(part[i:i+12] in bare and part[i:i+12] not in cited for i in range(len(part)-11)):return True
     return False
 
-def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False):
+def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,player_name=None,psychology=None,portable_context=False,spawn_context=False,spawned_labels=(),settlement_context=False,disciple_context=False,archive_org_labels=()):
     """Drop only invalid paragraphs; identify omissions for factual patching."""
     known={f['id']:f for f in source};cur={f['id']:i for i,f in enumerate(current)}
     player_names=['我','你']+([re.escape(player_name)] if isinstance(player_name,str) and player_name else [])
@@ -516,6 +524,8 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
             cited_facts=[known[i] for i in refs]
+            if unsupported_archive_org(bare,cited_facts,archive_org_labels):raise PresentationError('unsettled_historical_org_claim')
+            if disciple_context and unsupported_discipleship(bare,cited_facts,player_name):raise PresentationError('unsettled_discipleship_claim')
             if _unsupported_membership(bare,cited_facts):raise PresentationError('unsettled_membership_claim')
             if _unsupported_transition(bare,cited_facts,cited):raise PresentationError('unsupported_transition')
             if portable_context and _unsupported_portable_result(bare,cited_facts):raise PresentationError('portable_unsettled_result')

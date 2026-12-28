@@ -9,10 +9,12 @@ import re,json,hashlib
 import domain_ledger as ledger
 
 SCHEMA='textworld.domain-rule-candidate/1'
-KINDS={'exchange','draw','direct_gift','training','cultivation_feedback','summon'}
-SCHEMAS=('TW-domain-1','TW-domain-2','TW-domain-3','TW-domain-4')
-LABELS={'exchange':'有限物资兑换','draw':'有限虚拟积分抽取','direct_gift':'真实赠礼返还','training':'独立人物定时修习','cultivation_feedback':'真实修习结果返还','summon':'独立人物一次性到达','gift_policy':'开启或调整独立赠礼许可'}
+KINDS={'exchange','draw','direct_gift','training','cultivation_feedback','summon','disciple_accepted'}
+SCHEMAS=('TW-domain-1','TW-domain-2','TW-domain-3','TW-domain-4','TW-domain-5')
+LABELS={'exchange':'有限物资兑换','draw':'有限虚拟积分抽取','direct_gift':'真实赠礼返还','training':'独立人物定时修习','cultivation_feedback':'真实修习结果返还','summon':'独立人物一次性到达','gift_policy':'开启或调整独立赠礼许可','discipleship_policy':'开启真实自主收徒许可','disciple_accepted':'真实接受师徒邀请后一次奖励'}
 FIELDS={
+ 'discipleship_policy':{'group':'玩家实际创立并仍为成员的有效组织','max_pending':'同时待回应收徒上限','max_disciples':'最大实际亲传人数','qualification':'已知本人数字资格/真实M9知识；最低正整数'},
+ 'disciple_accepted':{'target':'实际独立人物','group':'已开启收徒许可的实际组织','rewards':'实际接受凭证一次性奖励；有限真实储备'},
  'gift_policy':{'max_pending':'待回应赠礼允许同时存在几份（1—32）','max_quantity':'单次赠礼数量上限（1—1000）'},
  'exchange':{'costs':'扣除什么货币、多少','rewards':'发放什么已有物资、多少'},
  'draw':{'costs':'每次抽取消耗的货币和数量','prizes':'奖品名称、明确整数权重和每项数量'},
@@ -152,12 +154,14 @@ def inspect_sources(kernel,actor,expected_revision):
         arrival=[{'id':k,'label':RESOURCE_LABELS.get(k,k),'available':n} for k,n in actual_supply.items() if k!='tw_merit' and type(n)is int and n>0]
         audit=[{k:deepcopy(r[k]) for k in ('revision','rule_id','operation','source_id','from_schema','to_schema','changes')} for r in s.get('config_receipts',[])[-20:]]
         item_choices=[{'id':k,'label':v.get('label') or v.get('name') or k} for k,v in state.get('world',{}).get('items',{}).items() if v.get('owner')==actor]
-        kinds=[{'id':k,'label':LABELS[k],'fields':[{'field':n,'label':label} for n,label in FIELDS[k].items()]} for k in LABELS]
+        kinds=[{'id':k,'label':LABELS[k],'fields':[{'field':n,'label':label} for n,label in FIELDS[k].items()]} for k in LABELS if k not in ('discipleship_policy','disciple_accepted')]
+        from .discipleship import owner_options
+        new_kinds=[{'id':k,'label':LABELS[k],'fields':[{'field':n,'label':label} for n,label in FIELDS[k].items()]} for k in (('disciple_accepted',) if s['schema']=='TW-domain-5' else ('discipleship_policy',))]
         existing=[{'id':r['id'],'title':r['title'],'kind':r['trigger']['kind'],'used':any(x['rule']==r['id'] for x in s['receipts'])} for r in s['rules']]
         need(kernel.db.execute('SELECT seq,hash FROM log ORDER BY seq DESC LIMIT 1').fetchone()==tip,'stale_revision','revision','世界已变化，请重新预览。')
         return {'schema':SCHEMA,'revision':expected_revision,'domain_schema':s['schema'],'sources':source,'assets':list(assets.values()),'owner_attributes':deepcopy(s['attributes']),
                 'entities':_public_entities(s,state['actors'],rows),'current_place':place,'current_place_label':place_label,'arrival_supply_options':arrival,'configuration_history':audit,'held_items':item_choices,'groups':_group_choices(state,actor),
-                'gift_policy':deepcopy(s.get('gift_policy')),'pending_gift_count':sum(g['status']=='pending' for g in s.get('gifts',{}).values()),'kinds':kinds,'registered_rules':existing,'can_commit':False,'uses_model':False,'errors':[]}
+                'gift_policy':deepcopy(s.get('gift_policy')),'pending_gift_count':sum(g['status']=='pending' for g in s.get('gifts',{}).values()),'kinds':kinds,'new_kinds':new_kinds,'discipleship_options':owner_options(state,s),'registered_rules':existing,'can_commit':False,'uses_model':False,'errors':[]}
     except ConfigError as exc:return {'schema':SCHEMA,'can_commit':False,'sources':[],'assets':[],'errors':[exc.info],'uses_model':False}
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):return {'schema':SCHEMA,'can_commit':False,'sources':[],'assets':[],'errors':[_error('invalid_state','world','领域状态未通过实际内核验证。')],'uses_model':False}
 
@@ -212,11 +216,11 @@ def _form(draft,s,assets,source):
     if id is None:more.append({'field':'id','label':'规则唯一编号（应用可按标题生成稳定编号）'})
     if title is None:more.append({'field':'title','label':'显示名称'})
     if more:return None,more
-    r={'id':id,'title':title,'source':source,'once':kind=='summon','trigger':{'kind':kind},'conditions':_conditions(fields.get('conditions',[]),s,assets),'effects':[]}
+    r={'id':id,'title':title,'source':source,'once':kind in ('summon','disciple_accepted'),'trigger':{'kind':kind},'conditions':_conditions(fields.get('conditions',[]),s,assets),'effects':[]}
     t=r['trigger']
     if kind in ('exchange','draw','summon'):
         cost=_asset_rows(fields['costs'],assets,'fields.costs',costs=True);r['effects']=_effects(cost,-1)
-    if kind in ('exchange','direct_gift'):
+    if kind in ('exchange','direct_gift','disciple_accepted'):
         reward=_asset_rows(fields['rewards'],assets,'fields.rewards')
         if kind=='exchange':need(not set(cost)&set(reward),'circular_asset','fields.rewards','同一资产不能在兑换中同时扣减和发放。')
         r['effects']+=_effects(reward,1)
@@ -232,6 +236,7 @@ def _form(draft,s,assets,source):
         t.update({k:deepcopy(fields[k]) for k in FIELDS[kind]})
     elif kind=='direct_gift':t.update({k:deepcopy(fields[k]) for k in ('item','target','direct_attribute')})
     elif kind=='summon':t.update({k:deepcopy(fields[k]) for k in ('profile','place','initial_inventory')})
+    elif kind=='disciple_accepted':t.update({k:deepcopy(fields[k]) for k in ('target','group')})
     return r,[]
 
 def _validate_refs(r,s,state,rows):
@@ -244,18 +249,31 @@ def _validate_refs(r,s,state,rows):
             v=attrs.get(a,{}) if isinstance(a,str) else {}
             return v.get('scope')=='public' and v.get('value') is not None and (typ is None or v.get('type')==typ)
         if k in ('direct_gift','cultivation_feedback'):
-            a=t.get('direct_attribute');source_bound=any(x['key']==a for x in _author_relationships(s,rows,aid));need((pub(a,'text') or source_bound) and attrs[a]['value']==owner,'relationship_unconfirmed','fields.direct_attribute','缺已公开或作者原档明确绑定的直属关系字段；不能凭“可能是弟子”自动返还。')
+            a=t.get('direct_attribute')
+            if s['schema']=='TW-domain-5':
+                need(a=='registered_disciple','relationship_unconfirmed','fields.direct_attribute','V5只接受真实独立邀请已登记的绑定；原档master文字不能作新凭证。')
+                g=s['discipleship_policy']['group'];group=state.get('civilization',{}).get('groups',{}).get(g,{})
+                need(group.get('founder')==owner and group.get('status')=='active' and owner in group.get('members',{}) and aid in group.get('members',{}),'group_unconfirmed','fields.group','缺实际已登记共同组织成员；配置不代表收徒同意。')
+                if k=='cultivation_feedback':need(t.get('group')==g,'group_unconfirmed','fields.group','反馈须绑定当前已开启真实收徒的组织。')
+            else:
+                source_bound=any(x['key']==a for x in _author_relationships(s,rows,aid));need((pub(a,'text') or source_bound) and attrs[a]['value']==owner,'relationship_unconfirmed','fields.direct_attribute','缺已公开或作者原档明确绑定的直属关系字段；不能凭“可能是弟子”自动返还。')
         if k=='training':
             a=t.get('attribute');u=t.get('unit_attribute');need(pub(a,'integer') and pub(u,'text') and attrs[u]['value']==t.get('unit'),'unit_unconfirmed','fields.unit','没有明确、公开且同单位的数值修习属性；文字境界不能换算成任意数字。')
         if k=='direct_gift':
             i=t.get('item');native_item=isinstance(i,str) and state.get('world',{}).get('items',{}).get(i,{}).get('owner')==owner
-            domain_item=isinstance(i,str) and s['schema']=='TW-domain-4' and i in s['inventory'] and ledger.integer(s['inventory'][i]['amount'])
+            domain_item=isinstance(i,str) and s['schema'] in ('TW-domain-4','TW-domain-5') and i in s['inventory'] and ledger.integer(s['inventory'][i]['amount'])
             need(native_item or domain_item,'item_unconfirmed','fields.item','请选择实际拥有的M9物品，或已启用V4赠礼且数量明确的领域物资；不能凭同名描述配置奖励。')
         if k=='cultivation_feedback':
             a,u=t.get('owner_attribute'),t.get('owner_unit_attribute');own=s['attributes']
             need(isinstance(a,str) and isinstance(u,str) and a in own and u in own and own[a]['type']=='integer' and own[a]['value'] is not None and own[u]['type']=='text' and own[u]['value']==t.get('unit'),'unit_unconfirmed','fields.unit','玩家和人物须有真实可核对的同一修习单位。')
             g=t.get('group');members=state.get('civilization',{}).get('groups',{}).get(g,{}).get('members',{}) if isinstance(g,str) else {}
             need(owner in members and aid in members,'group_unconfirmed','fields.group','缺少实际共同组织成员关系，不能把聚合弟子数当成成员凭证。')
+    if k=='disciple_accepted':
+        need(s['schema']=='TW-domain-5','discipleship_disabled','kind','必须先由作者明确开启真实收徒许可。')
+        aid,g=t.get('target'),t.get('group')
+        need(isinstance(aid,str) and aid!=owner and aid in actual,'unknown_character','fields.target','请选择实际独立人物。')
+        group=state.get('civilization',{}).get('groups',{}).get(g,{}) if isinstance(g,str) else {}
+        need(g==s['discipleship_policy']['group'] and group.get('status')=='active' and group.get('founder')==owner and owner in group.get('members',{}) and aid in group.get('members',{}),'group_unconfirmed','fields.group','收徒奖励须绑定真实共同组织和实际独立人物。')
     if k=='summon':
         p=t.get('place');w=state.get('world',{});c=state.get('civilization',{})
         need(isinstance(p,str) and p in w.get('places',{}) and w.get('positions',{}).get(owner)==p and owner not in w.get('busy',{}),'arrival_unconfirmed','fields.place','一次到达规则需要绑定玩家当前实际地点；未知/遥远地点不能被猜作入口。')
@@ -359,9 +377,10 @@ def _shortages(r,reserves):
 
 def _policy_candidate(state,rows,s,tip,actor,rev,draft,result,source):
     from domain_gifts import validate_policy
-    op=draft.get('operation','enable_gifts' if s['schema']!='TW-domain-4' else 'amend_gift_policy')
+    has_gifts=s['schema'] in ('TW-domain-4','TW-domain-5')
+    op=draft.get('operation','amend_gift_policy' if has_gifts else 'enable_gifts')
     need(op in ('enable_gifts','amend_gift_policy'),'invalid_operation','operation','请选择明确开启赠礼或修改现有赠礼上限。')
-    need((op=='enable_gifts' and s['schema']!='TW-domain-4') or (op=='amend_gift_policy' and s['schema']=='TW-domain-4'),'invalid_operation','operation','当前世界的赠礼版本与操作不匹配。')
+    need((op=='enable_gifts' and not has_gifts) or (op=='amend_gift_policy' and has_gifts),'invalid_operation','operation','当前世界的赠礼版本与操作不匹配。')
     need(not draft.get('funding') and 'definition' not in draft,'invalid_policy','funding','赠礼政策不允许预扣资产或发放奖励。')
     f=draft.get('fields',{});need(isinstance(f,dict) and set(f)<=set(FIELDS['gift_policy']),'invalid_policy','fields','只允许作者明确填写两项赠礼上限，不支持自动决定。')
     missing=[{'field':'fields.'+k,'label':v} for k,v in FIELDS['gift_policy'].items() if f.get(k) is None]
@@ -371,8 +390,11 @@ def _policy_candidate(state,rows,s,tip,actor,rev,draft,result,source):
     pending=[g for g in s.get('gifts',{}).values() if g['status']=='pending']
     need(len(pending)<=f['max_pending'] and all(g['quantity']<=f['max_quantity'] for g in pending),'pending_gifts','fields','新上限不能低于仍待回应的实际锁定赠礼；请先让对方独立回应，或由主人明确取消。')
     seed={k:deepcopy(s[k]) for k in ('owner','attributes','entities','rules','inventory','balances')}
-    seed.update(schema='TW-domain-4',reserves=deepcopy(s.get('reserves',{})),gift_policy=deepcopy(f));ledger.validate_seed(seed)
-    c={'schema':SCHEMA,'operation':op,'base_schema':s['schema'],'target_schema':'TW-domain-4','base_revision':rev,'base_tip':tip[1],'state_digest':ledger.digest(s),
+    target='TW-domain-5' if s['schema']=='TW-domain-5' else 'TW-domain-4'
+    seed.update(schema=target,reserves=deepcopy(s.get('reserves',{})),gift_policy=deepcopy(f))
+    if target=='TW-domain-5':seed['discipleship_policy']=deepcopy(s['discipleship_policy'])
+    ledger.validate_seed(seed)
+    c={'schema':SCHEMA,'operation':op,'base_schema':s['schema'],'target_schema':target,'base_revision':rev,'base_tip':tip[1],'state_digest':ledger.digest(s),
        'owner':actor,'source_id':draft.get('source_id'),'source_digest':ledger.digest(source) if source else None,'rule':None,'gift_policy':deepcopy(f),'funding_transfers':[],'reserves':[],'draft_sha256':ledger.digest(draft),'requires_author_confirmation':True}
     c['candidate_sha256']=ledger.digest(c);result.update(status='awaiting_author_confirmation',ready_for_confirmation=True,candidate=c,source=source)
     result['notes'].append('仅开启/调整赠礼邀请许可，不生成礼物、不发放返还、不替独立角色同意；实际邀请与回应另有事务。')
@@ -383,7 +405,7 @@ def _derive(state,rows,s,tip,actor,rev,draft,result):
     assets=_assets(s,rows)
     need(isinstance(draft,dict),'invalid_input','draft','规则参数必须是一个结构化对象。');_bounded(draft)
     need(set(draft)<=TOP and len(ledger.canon(draft).encode())<=96*1024,'invalid_input','draft','规则包含不支持字段或超出长度限制。')
-    operation=draft.get('operation','add');need(operation in ('add','replace_unexecuted','enable_gifts','amend_gift_policy'),'invalid_operation','operation','只支持明确新增/替换未执行规则与赠礼许可；历史结算不能改写。')
+    operation=draft.get('operation','add');need(operation in ('add','replace_unexecuted','enable_gifts','amend_gift_policy','enable_discipleship'),'invalid_operation','operation','只支持明确新增/替换未执行规则与赠礼许可；历史结算不能改写。')
     srcs=_sources(rows,assets);sid=draft.get('source_id');source=next((x for x in srcs if x['id']==sid),None) if sid is not None else None
     need(sid is None or source is not None,'unknown_source','source_id','原始规则来源已变化或不存在，请重新选取来源。')
     note=draft.get('author_note');need(note is None or ledger.txt(note,240),'invalid_source','author_note','作者补充说明须是明确、长度合理的文本。')
@@ -391,6 +413,9 @@ def _derive(state,rows,s,tip,actor,rev,draft,result):
     if source is None and not note and definition is None:
         result['missing_fields']=[{'field':'author_note','label':'这条规则的来源或作者明确设定'}];return result
     if draft.get('kind')=='gift_policy':return _policy_candidate(state,rows,s,tip,actor,rev,draft,result,source)
+    if draft.get('kind')=='discipleship_policy':
+        from .discipleship import candidate
+        return candidate(state,rows,s,tip,actor,rev,draft,result,source)
     need(operation in ('add','replace_unexecuted'),'invalid_operation','operation','该操作只用于赠礼许可。')
     if definition is not None:
         need(isinstance(definition,dict) and set(definition)==RULE_KEYS and isinstance(definition.get('trigger'),dict) and ledger.txt(definition['source'],512),'invalid_definition','definition','作者机器规则须含完整来源、ID、名称、触发、条件、效果及次数。')
@@ -431,7 +456,8 @@ def _derive(state,rows,s,tip,actor,rev,draft,result):
     # (which could otherwise reveal hidden entity fields).
     seed={k:deepcopy(s[k]) for k in ('owner','attributes','entities','rules')}
     seed.update(schema=target,reserves=reserves,**accounts)
-    if target=='TW-domain-4':seed['gift_policy']=deepcopy(s['gift_policy'])
+    if target in ('TW-domain-4','TW-domain-5'):seed['gift_policy']=deepcopy(s['gift_policy'])
+    if target=='TW-domain-5':seed['discipleship_policy']=deepcopy(s['discipleship_policy'])
     seed['rules']=[x for x in seed['rules'] if old is None or x['id']!=old['id']]+[r]
     try:ledger.validate_seed(seed)
     except ledger.DomainError as exc:raise ConfigError('dsl_validation','definition',_dsl_message(exc)) from None
@@ -443,6 +469,7 @@ def _derive(state,rows,s,tip,actor,rev,draft,result):
         result.update(source=source,missing_fields=shortages,errors=[_error('insufficient_reserve','funding','奖品或兑换物资尚无足够实际有限储备；请从确知持有物资转入，不自动创建。')]);return result
     if kind=='draw':result['notes'].append('公布的是作者确认的整数权重。实际抽取只在仍有真实储备的可用奖项之间进行，库存不足后的有效权重会变化；当前权重不是长期保证概率。')
     if kind in ('training','cultivation_feedback','direct_gift'):result['notes'].append('规则结构验证不代表事件已发生、人物已同意或修为已增长。实际执行仍必须有独立人物行为、时间或因果凭证。')
+    if kind=='disciple_accepted':result['notes'].append('只登记有限奖励；真实受邀者必须自主接受，凭证产生且仍有有效绑定后方能另行领取一次。')
     if kind=='summon':result['notes'].append('候选不会创建人物、扣费、分配关系或赋予忠诚；正式一次性到达仍需真实内核结算，来者有独立目标。')
     if not r['effects'] and kind in ('training','cultivation_feedback'):result['notes'].append('当前数字修习规则仅是预览；生产调度和反馈证据仍按内核实际支持执行。')
     # State-bound preview. Return only candidate DSL and finite transfer,

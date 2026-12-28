@@ -2,9 +2,14 @@
 
 **你不再阅读故事，而是进入故事。**
 
-Android 新版 0.3.2-m9（versionCode 15，Android 10+，arm64）。在「文字世界 · 新版」设置内匿名检查更新，或在 Releases 查看首次安装包。旧 `com.lumen.textworld` 与新 `com.lumen.textworld.next` 各自独立存档；请勿为更新卸载有存档的应用。
+Android 新版 0.3.4-m9（versionCode 17，Android 10+，arm64）。在「文字世界 · 新版」设置内匿名检查更新，或在 Releases 查看首次安装包。旧 `com.lumen.textworld` 与新 `com.lumen.textworld.next` 各自独立存档；请勿为更新卸载有存档的应用。
 
-## 本次变更
+## V0.3.4 本次变更
+- 增加原档组织具名名单核对和明确确认，保留历史总人数与已确认运行成员的区别；不虚构缺失人员、未知资产或奖励。
+- 支持实际收徒邀约、NPC 独立接受或拒绝；作者设置提案须明确确认，不自动推进剧情。
+- V2.0 阅读与交互重构在独立 [dev/v2-reader](https://github.com/CJH-CXX/text-world/tree/dev/v2-reader) 开发分支，尚未正式发布。
+
+## 前版累积变更
 - 真实持续修习/研究阶段目标：先预览时间及材料边界，明确确认，再推进到已定义阶段、资源不足、重要事件或中断；已付任务重开继续，不重复扣费。
 - 修复结构化生成中单换行段落与重复真实原话导致整段退回简短正文；逐段保留合法小说内容，真实上下文丰富，不伪造行为或数值。
 - 世界规则可通过作者明确配置与确认后真实执行，检查明确来源、资金、有限库存、规则条件与重复请求，未定义规则不发奖励。
@@ -18,6 +23,6 @@ Android 新版 0.3.2-m9（versionCode 15，Android 10+，arm64）。在「文字
 - 改写以当前世界、章节和修订号校验，不自动更改已结算事实。安全删除保留其他世界、设置与外部备份。
 
 ## 范围与验证
-473 项源码回归、149 项实际 APK 内嵌资产测试通过。合成 [Android 真实完整验收](https://github.com/CJH-CXX/text-world/actions/runs/52160328109) 全部通过，包括 V027 同签覆盖升级、文件导入与分享、真实召唤与赠礼、长期目标五阶段，以及阅读/商城/编辑/书架和历史档案。模型相关测试采用本机合成回包与真实SSE解码；不是付费 DeepSeek 在线效果评估。未使用付费 DeepSeek；在线生成质量、各厂商设备与后台限制需实际体验。仍为 M9 Lite / WGS / ANE 基础游戏，不代表无限自由机制全部实现。安全删除不意味着外部备份或物理介质彻底擦除。
+537 项源码回归、193 项实际 APK 内嵌资产测试通过。[V0.3.4 Android 模拟器完整验收](https://github.com/CJH-CXX/text-world/actions/runs/52167476777) 通过，包含组织迁移、收徒、状态恢复与旧档兼容。前版 Android 验收，包括 V027 同签覆盖升级、文件导入与分享、真实召唤与赠礼、长期目标五阶段，以及阅读/商城/编辑/书架和历史档案。模型相关测试采用本机合成回包与真实SSE解码；不是付费 DeepSeek 在线效果评估。未使用付费 DeepSeek；在线生成质量、各厂商设备与后台限制需实际体验。仍为 M9 Lite / WGS / ANE 基础游戏，不代表无限自由机制全部实现。安全删除不意味着外部备份或物理介质彻底擦除。
 
 构建及测试见 [mobile_integration/README.md](mobile_integration/README.md)，开放协议见 [portable_engine/README.md](portable_engine/README.md) 与 [JSON Schema](portable_engine/schema/portable-world-1.schema.json)。不分发签名私钥、模型密钥或用户私有存档。

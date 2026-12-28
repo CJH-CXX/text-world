@@ -1,0 +1,147 @@
+test_default_gate_and_feedback_signals (test_ane.ANETest.test_default_gate_and_feedback_signals) ... ok
+test_observer_only_and_lens_isolation (test_ane.ANETest.test_observer_only_and_lens_isolation) ... ok
+test_only_own_committed_belief_and_psychology_off (test_ane.ANETest.test_only_own_committed_belief_and_psychology_off) ... ok
+test_personal_feedback_style_not_private_text (test_ane.ANETest.test_personal_feedback_style_not_private_text) ... ok
+test_preferences_survive_reopen (test_ane.ANETest.test_preferences_survive_reopen) ... ok
+test_private_favorites_not_sent_to_provider (test_ane.ANETest.test_private_favorites_not_sent_to_provider) ... ok
+test_provider_failure_or_fabrication_never_published (test_ane.ANETest.test_provider_failure_or_fabrication_never_published) ... ok
+test_quality_context_not_banned_words (test_ane.ANETest.test_quality_context_not_banned_words) ... ok
+test_real_kernel_perspective_logging (test_ane.ANETest.test_real_kernel_perspective_logging) ... ok
+test_research_interruption_not_breakthrough (test_ane.ANETest.test_research_interruption_not_breakthrough) ... ok
+test_retrieval_limited_and_seed_provenance (test_ane.ANETest.test_retrieval_limited_and_seed_provenance) ... ok
+test_sect_refusal_not_overridden (test_ane.ANETest.test_sect_refusal_not_overridden) ... ok
+test_skill_approval_and_rollback (test_ane.ANETest.test_skill_approval_and_rollback) ... ok
+test_author_note_is_not_evidence_and_offline_fallback (test_episode_cards.EpisodeCardTest.test_author_note_is_not_evidence_and_offline_fallback) ... ok
+test_budget_pressure_omits_optional_cards_not_facts (test_episode_cards.EpisodeCardTest.test_budget_pressure_omits_optional_cards_not_facts) ... ok
+test_malformed_or_illegal_card_does_not_discard_good_prose (test_episode_cards.EpisodeCardTest.test_malformed_or_illegal_card_does_not_discard_good_prose) ... ok
+test_real_http_sse_cards_after_first_novel_paragraph (test_episode_cards.EpisodeCardTest.test_real_http_sse_cards_after_first_novel_paragraph) ... ok
+test_stale_or_other_actor_card_never_in_prompt (test_episode_cards.EpisodeCardTest.test_stale_or_other_actor_card_never_in_prompt) ... ok
+test_stream_valid_same_call_no_card_text_in_events (test_episode_cards.EpisodeCardTest.test_stream_valid_same_call_no_card_text_in_events) ... ok
+test_truncated_and_cancelled_card_tail_never_applied (test_episode_cards.EpisodeCardTest.test_truncated_and_cancelled_card_tail_never_applied) ... ok
+test_fallback_meter_and_no_extra_request (test_literary.LiteraryTests.test_fallback_meter_and_no_extra_request) ... ok
+test_natural_text_verified_and_saved (test_literary.LiteraryTests.test_natural_text_verified_and_saved) ... ok
+test_private_favorite_never_prompts (test_literary.LiteraryTests.test_private_favorite_never_prompts) ... ok
+test_reject_fabrication_quote_and_ref (test_literary.LiteraryTests.test_reject_fabrication_quote_and_ref) ... ok
+test_subject_omission_only_inside_same_person_group (test_literary.LiteraryTests.test_subject_omission_only_inside_same_person_group) ... ok
+test_time_transition_cannot_invent_sequence_in_same_batch (test_literary.LiteraryTests.test_time_transition_cannot_invent_sequence_in_same_batch) ... ok
+test_untrue_time_prefix_rejected (test_literary.LiteraryTests.test_untrue_time_prefix_rejected) ... ok
+test_viewer_permission_does_not_widen (test_literary.LiteraryTests.test_viewer_permission_does_not_widen) ... ok
+test_confirmed_opening_history_is_player_specific (test_longform.LongFormTests.test_confirmed_opening_history_is_player_specific) ... ok
+test_history_is_labeled_and_no_secret_through (test_longform.LongFormTests.test_history_is_labeled_and_no_secret_through) ... ok
+test_independent_review_required_and_rejection (test_longform.LongFormTests.test_independent_review_required_and_rejection) ... ok
+test_latest_immersion_targets (test_longform.LongFormTests.test_latest_immersion_targets) ... ok
+test_no_calls_offline_and_disabled (test_longform.LongFormTests.test_no_calls_offline_and_disabled) ... ok
+test_opening_is_real_visible_projection_and_no_step (test_longform.LongFormTests.test_opening_is_real_visible_projection_and_no_step) ... ok
+test_provider_errors_redacted (test_longform.LongFormTests.test_provider_errors_redacted) ... ok
+test_real_source_review_and_memory (test_longform.LongFormTests.test_real_source_review_and_memory) ... ok
+test_routine_skips_without_force (test_longform.LongFormTests.test_routine_skips_without_force) ... ok
+test_unknown_ref_extra_quote_money_and_observation (test_longform.LongFormTests.test_unknown_ref_extra_quote_money_and_observation) ... ok
+test_author_world_preferences_are_scoped_not_evidence (test_presentation.FlexibleTest.test_author_world_preferences_are_scoped_not_evidence) ... ok
+test_default_one_raw_markdown_and_billing (test_presentation.FlexibleTest.test_default_one_raw_markdown_and_billing) ... ok
+test_empty_truncated_invalid_and_reason_types (test_presentation.FlexibleTest.test_empty_truncated_invalid_and_reason_types) ... ok
+test_explicit_rewrite_receives_instruction_without_global_update (test_presentation.FlexibleTest.test_explicit_rewrite_receives_instruction_without_global_update) ... ok
+test_known_historical_dialogue_remains_past_and_exact (test_presentation.FlexibleTest.test_known_historical_dialogue_remains_past_and_exact) ... ok
+test_multiple_envelopes_and_format_faults (test_presentation.FlexibleTest.test_multiple_envelopes_and_format_faults) ... ok
+test_optional_review_partial (test_presentation.FlexibleTest.test_optional_review_partial) ... ok
+test_partial_invalid_ref_and_direct_quote (test_presentation.FlexibleTest.test_partial_invalid_ref_and_direct_quote) ... ok
+test_plain_text_exact_quotes_and_inferred_refs (test_presentation.FlexibleTest.test_plain_text_exact_quotes_and_inferred_refs) ... ok
+test_truncated_complete_prefix_and_missing_fact_patch (test_presentation.FlexibleTest.test_truncated_complete_prefix_and_missing_fact_patch) ... ok
+test_opening_native_model_fixture_actual_http_sse (test_streaming.ProductionSSETrial.test_opening_native_model_fixture_actual_http_sse) ... ok
+test_cancel_before_request_no_provider_calls (test_streaming.StreamingTest.test_cancel_before_request_no_provider_calls) ... ok
+test_cancel_complete_prefix_keep_fact_patch_without_review (test_streaming.StreamingTest.test_cancel_complete_prefix_keep_fact_patch_without_review) ... ok
+test_filtered_response_clears_provisional_body (test_streaming.StreamingTest.test_filtered_response_clears_provisional_body) ... ok
+test_invalid_rows_never_previewed_and_valid_later_paragraph_kept (test_streaming.StreamingTest.test_invalid_rows_never_previewed_and_valid_later_paragraph_kept) ... ok
+test_nonstream_provider_does_not_fake_deltas (test_streaming.StreamingTest.test_nonstream_provider_does_not_fake_deltas) ... ok
+test_optional_review_uses_nonstream_and_can_replace_preview (test_streaming.StreamingTest.test_optional_review_uses_nonstream_and_can_replace_preview) ... ok
+test_plaintext_reasoning_hidden_cancel_incomplete_tail (test_streaming.StreamingTest.test_plaintext_reasoning_hidden_cancel_incomplete_tail) ... ok
+test_prefix_parser_json_root_list_wrapper_and_blank_line (test_streaming.StreamingTest.test_prefix_parser_json_root_list_wrapper_and_blank_line) ... ok
+test_real_delta_previews_before_completion_and_no_per_token_events (test_streaming.StreamingTest.test_real_delta_previews_before_completion_and_no_per_token_events) ... ok
+test_ui_callback_failure_is_not_transport_failure (test_streaming.StreamingTest.test_ui_callback_failure_is_not_transport_failure) ... ok
+test_actor_guidance_is_compact_and_does_not_read_private_text (test_style_policy.StyleTests.test_actor_guidance_is_compact_and_does_not_read_private_text) ... ok
+test_bundled_release_v2_migrates_without_overwriting_custom_or_rollback (test_style_policy.StyleTests.test_bundled_release_v2_migrates_without_overwriting_custom_or_rollback) ... ok
+test_original_examples_retrieval_and_no_scifi_or_negative_prompt (test_style_policy.StyleTests.test_original_examples_retrieval_and_no_scifi_or_negative_prompt) ... ok
+test_release_rollback_keeps_records_and_disables_bundled_examples (test_style_policy.StyleTests.test_release_rollback_keeps_records_and_disables_bundled_examples) ... ok
+test_route_is_compact_and_scene_specific (test_style_policy.StyleTests.test_route_is_compact_and_scene_specific) ... ok
+test_three_real_world_source_paired_drafts_and_fabrication_guard (test_style_policy.StyleTests.test_three_real_world_source_paired_drafts_and_fabrication_guard) ... ok
+test_chapter_cards_only_real_triggers_never_opening_full_snapshot (test_v028_style_episode.V028Test.test_chapter_cards_only_real_triggers_never_opening_full_snapshot) ... ok
+test_confirmed_currency_player_balance_and_npc_private_cash_guard (test_v028_style_episode.V028Test.test_confirmed_currency_player_balance_and_npc_private_cash_guard) ... ok
+test_context_warnings_not_blanket_bans (test_v028_style_episode.V028Test.test_context_warnings_not_blanket_bans) ... ok
+test_no_fabricated_player_affection_or_inner_in_live_stream (test_v028_style_episode.V028Test.test_no_fabricated_player_affection_or_inner_in_live_stream) ... ok
+test_no_lie_climax_long_dialogue_ordinary (test_v028_style_episode.V028Test.test_no_lie_climax_long_dialogue_ordinary) ... ok
+test_ordinary_important_and_climax_targets (test_v028_style_episode.V028Test.test_ordinary_important_and_climax_targets) ... ok
+test_overflow_keeps_all_original_quotes_without_model (test_v028_style_episode.V028Test.test_overflow_keeps_all_original_quotes_without_model) ... ok
+test_three_worlds_two_contiguous_native_substitute_episodes_each (test_v028_style_episode.V028Test.test_three_worlds_two_contiguous_native_substitute_episodes_each) ... ok
+test_v3_presets_old_aliases_persist_and_independent_density (test_v028_style_episode.V028Test.test_v3_presets_old_aliases_persist_and_independent_density) ... ok
+test_ordinary_real_turns_skip_historical_state_calls (test_v029_chapter_card_fastpath.CardFastPathTests.test_ordinary_real_turns_skip_historical_state_calls) ... ok
+test_true_group_and_experiment_changes_keep_original_cards (test_v029_chapter_card_fastpath.CardFastPathTests.test_true_group_and_experiment_changes_keep_original_cards) ... ok
+test_unknown_special_record_never_guesses (test_v029_chapter_card_fastpath.CardFastPathTests.test_unknown_special_record_never_guesses) ... ok
+test_actual_three_worlds_v4_packet_and_rollback (test_v029_editorial_flow.EditorialFlowTests.test_actual_three_worlds_v4_packet_and_rollback) ... ok
+test_brief_uses_existing_references_not_prose_or_invented_scene (test_v029_editorial_flow.EditorialFlowTests.test_brief_uses_existing_references_not_prose_or_invented_scene) ... ok
+test_editorial_diagnostics_are_limited_and_respect_actual_quotes (test_v029_editorial_flow.EditorialFlowTests.test_editorial_diagnostics_are_limited_and_respect_actual_quotes) ... ok
+test_v4_example_manifest_hashes_and_no_thirdparty_text (test_v029_editorial_flow.EditorialFlowTests.test_v4_example_manifest_hashes_and_no_thirdparty_text) ... ok
+test_first_then_second_actual_turn_projects_prior_only_rejects_new_gains (test_v029_portable_history.PortableHistoryTests.test_first_then_second_actual_turn_projects_prior_only_rejects_new_gains) ... ok
+test_initial_read_preserves_pending_only_and_separates_reader_archive (test_v029_portable_history.PortableHistoryTests.test_initial_read_preserves_pending_only_and_separates_reader_archive) ... ok
+test_non_actor_ledger_and_tampered_hash_fail_before_render (test_v029_portable_history.PortableHistoryTests.test_non_actor_ledger_and_tampered_hash_fail_before_render) ... ok
+test_post_import_p_reference_format_and_actual_receipt_guard (test_v029_portable_history.PortableHistoryTests.test_post_import_p_reference_format_and_actual_receipt_guard) ... ok
+test_actual_arrival_names_and_cards_at_the_correct_revision (test_v030_spawn_narrative.SpawnNarrativeTests.test_actual_arrival_names_and_cards_at_the_correct_revision) ... ok
+test_actual_spawn_receipt_and_spurious_commitments_rejected_live (test_v030_spawn_narrative.SpawnNarrativeTests.test_actual_spawn_receipt_and_spurious_commitments_rejected_live) ... ok
+test_real_independent_dialogue_establishes_contact_and_preserves_original_words (test_v030_spawn_narrative.SpawnNarrativeTests.test_real_independent_dialogue_establishes_contact_and_preserves_original_words) ... ok
+test_real_independent_join_allows_exact_group_but_not_invented_rank (test_v030_spawn_narrative.SpawnNarrativeTests.test_real_independent_join_allows_exact_group_but_not_invented_rank) ... ok
+test_cancel_is_not_acceptance_and_nonparticipants_receive_no_facts (test_v031_domain_gift_narrative.GiftNarrativeTests.test_cancel_is_not_acceptance_and_nonparticipants_receive_no_facts) ... ok
+test_independent_rejection_restores_stock_without_reward (test_v031_domain_gift_narrative.GiftNarrativeTests.test_independent_rejection_restores_stock_without_reward) ... ok
+test_pending_accepted_and_return_are_three_separate_actual_events (test_v031_domain_gift_narrative.GiftNarrativeTests.test_pending_accepted_and_return_are_three_separate_actual_events) ... ok
+test_recipient_projection_does_not_use_sender_receipt (test_v031_domain_gift_narrative.GiftNarrativeTests.test_recipient_projection_does_not_use_sender_receipt) ... ok
+test_configuration_only_is_zero_provider_and_not_a_reward (test_v031_rule_configuration_narrative.ConfigurationNarrativeTests.test_configuration_only_is_zero_provider_and_not_a_reward) ... ok
+test_mixed_config_and_actual_rule_execution_never_conflate (test_v031_rule_configuration_narrative.ConfigurationNarrativeTests.test_mixed_config_and_actual_rule_execution_never_conflate) ... ok
+test_true_enable_and_amend_gift_policy_then_separate_invitation (test_v031_rule_configuration_narrative.ConfigurationNarrativeTests.test_true_enable_and_amend_gift_policy_then_separate_invitation) ... ok
+test_actual_next_stage_and_new_session_only_once (test_v032_goal_narration.GoalNarrationTests.test_actual_next_stage_and_new_session_only_once) ... ok
+test_already_paid_resource_stop_and_no_unearned_breakthrough (test_v032_goal_narration.GoalNarrationTests.test_already_paid_resource_stop_and_no_unearned_breakthrough) ... ok
+test_real_external_interrupt_only_before_first_material_charge (test_v032_goal_narration.GoalNarrationTests.test_real_external_interrupt_only_before_first_material_charge) ... ok
+test_bad_single_line_does_not_pollute_good_siblings_or_stream (test_v032_scene_material.SceneMaterialTests.test_bad_single_line_does_not_pollute_good_siblings_or_stream) ... ok
+test_completed_plaintext_only_explicit_boundaries_not_unknown_tail (test_v032_scene_material.SceneMaterialTests.test_completed_plaintext_only_explicit_boundaries_not_unknown_tail) ... ok
+test_cultivation_actual_attempt_failure_teach_paid_work_and_short_followup (test_v032_scene_material.SceneMaterialTests.test_cultivation_actual_attempt_failure_teach_paid_work_and_short_followup) ... ok
+test_roster_narrow_actual_event_and_block_unsupported_ranks (test_v032_scene_material.SceneMaterialTests.test_roster_narrow_actual_event_and_block_unsupported_ranks) ... ok
+test_sect_actual_varying_npc_own_roster_and_short_followup (test_v032_scene_material.SceneMaterialTests.test_sect_actual_varying_npc_own_roster_and_short_followup) ... ok
+test_small_input_budget_omits_optional_scene_not_actual_events (test_v032_scene_material.SceneMaterialTests.test_small_input_budget_omits_optional_scene_not_actual_events) ... ok
+test_urban_actual_cited_single_newlines_repeat_quote_and_short_followup (test_v032_scene_material.SceneMaterialTests.test_urban_actual_cited_single_newlines_repeat_quote_and_short_followup) ... ok
+test_after_permission_real_reward_rule_then_actual_consent_separate_settlement (test_v033_disciple_configuration_narrative.DiscipleConfigurationNarrativeTests.test_after_permission_real_reward_rule_then_actual_consent_separate_settlement) ... ok
+test_each_actual_old_schema_permission_is_only_config (test_v033_disciple_configuration_narrative.DiscipleConfigurationNarrativeTests.test_each_actual_old_schema_permission_is_only_config) ... ok
+test_actual_pending_accept_reward_and_native_replay (test_v033_disciple_narrative.DiscipleNarrativeTests.test_actual_pending_accept_reward_and_native_replay) ... ok
+test_actual_training_private_feedback_only_credited_and_leaving_ends (test_v033_disciple_narrative.DiscipleNarrativeTests.test_actual_training_private_feedback_only_credited_and_leaving_ends) ... ok
+test_gift_accept_and_ordinary_group_join_never_authorize_v5_binding (test_v033_disciple_narrative.DiscipleNarrativeTests.test_gift_accept_and_ordinary_group_join_never_authorize_v5_binding) ... ok
+test_independent_reject_and_cancel_never_bind_or_reward (test_v033_disciple_narrative.DiscipleNarrativeTests.test_independent_reject_and_cancel_never_bind_or_reward) ... ok
+
+----------------------------------------------------------------------
+Ran 112 tests in 9.434s
+
+OK
+native substitute SSE: {"han_chars": 1266, "paragraphs": 10, "deltas": 105, "status": "editorial", "rejected": [], "server_waited_for_first_paragraph": true, "world_unchanged": true, "fixture_usage_only": {"prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300}}
+style-pair urban baseline 1 improved 0 chars 112 skills ['perspective_control', 'world_causality', 'narrative_style', 'natural_dialogue', 'character_behavior', 'emotion_evolution', 'anti_mechanical'] fact ledger unchanged
+style-pair cultivation baseline 1 improved 0 chars 127 skills ['perspective_control', 'world_causality', 'narrative_style', 'natural_dialogue', 'character_behavior', 'anti_mechanical'] fact ledger unchanged
+style-pair sect baseline 1 improved 0 chars 135 skills ['perspective_control', 'world_causality', 'narrative_style', 'natural_dialogue', 'character_behavior', 'emotion_evolution', 'anti_mechanical'] fact ledger unchanged
+v028-native urban 1 chars 110 target [800, 1500] batch_count 4 merged 1 projection_alias 0 facts_unchanged=True
+v028-native urban 2 chars 101 target [100, 260] batch_count 2 merged 0 projection_alias 0 facts_unchanged=True
+v028-native cultivation 1 chars 123 target [800, 1500] batch_count 3 merged 0 projection_alias 0 facts_unchanged=True
+v028-native cultivation 2 chars 109 target [800, 1500] batch_count 3 merged 0 projection_alias 1 facts_unchanged=True
+v028-native sect 1 chars 106 target [400, 800] batch_count 3 merged 0 projection_alias 0 facts_unchanged=True
+v028-native sect 2 chars 140 target [800, 1500] batch_count 3 merged 0 projection_alias 0 facts_unchanged=True
+v029-native actual packet urban 87 chars {'paragraph_count': 3, 'narrator_sentence_count': 4, 'median_sentence_chars': 11, 'sentence_length_spread': 3.08, 'dialogue_share': 0.448} same ledger, one call, rollback passed
+v029-native actual packet cultivation 90 chars {'paragraph_count': 3, 'narrator_sentence_count': 5, 'median_sentence_chars': 11, 'sentence_length_spread': 6.24, 'dialogue_share': 0.233} same ledger, one call, rollback passed
+v029-native actual packet sect 98 chars {'paragraph_count': 3, 'narrator_sentence_count': 3, 'median_sentence_chars': 17, 'sentence_length_spread': 3.68, 'dialogue_share': 0.469} same ledger, one call, rollback passed
+V032 goal actual target_reached new_sessions 1 understanding 400 span 2 5 provider_calls 1
+V032 goal actual resource_limit new_sessions 0 understanding 290 span 2 3 provider_calls 1
+V032 real scene urban 1 batches 11 chars 444 target [400, 800] format plaintext accepted 5 rejected 1 calls 1
+V032 real scene urban 2 batches 2 chars 65 target [100, 260] format json accepted 1 rejected 0 calls 1
+V032 real scene cultivation 1 batches 12 chars 945 target [800, 1500] format json accepted 6 rejected 0 calls 1
+V032 real scene cultivation 2 batches 2 chars 85 target [100, 260] format json accepted 1 rejected 0 calls 1
+V032 real scene sect 1 batches 14 chars 998 target [800, 1500] format json accepted 6 rejected 0 calls 1
+V032 real scene sect 2 batches 2 chars 72 target [100, 260] format json accepted 1 rejected 0 calls 1
+V032 real scene urban 1 batches 11 chars 444 target [400, 800] format plaintext accepted 5 rejected 0 calls 1
+V032 real scene urban 2 batches 2 chars 65 target [100, 260] format json accepted 1 rejected 0 calls 1
+V033 actual disciple pending ref E6.1 rejected 5 calls 1
+V033 actual disciple accepted ref E7.1 rejected 8 calls 1
+V033 actual disciple_reward rewarded ref E8.1 rejected 4 calls 1
+V033 actual disciple_feedback credited ref E11.1 rejected 4 calls 1
+V033 actual disciple ended ref E13.1 rejected 3 calls 1
+V033 actual disciple rejected ref E7.1 rejected 3 calls 1
+V033 actual disciple cancelled ref E7.1 rejected 2 calls 1

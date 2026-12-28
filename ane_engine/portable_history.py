@@ -207,6 +207,35 @@ def is_initial_import_observation(f,rows,viewer,anchor):
     pos=f['index']-1
     return 0<=pos<len(obs) and obs[pos].get('id') in past_ids and obs[pos].get('text')==f.get('quote')
 
+def has_player_continuation(rows,base,through,viewer='a'):
+    """Only an accepted actual player batch executes a story choice.
+
+    The caller supplies the already verified history, not proposed actions,
+    pending choices, or an independently acting NPC. Administrative
+    registration and rule changes, and other transactions, do not by
+    themselves decide the imported player's still-unexecuted choice.
+    This matches portable exchange's accepted-player-action criterion.
+    """
+    if not isinstance(rows,list) or type(base)is not int or type(through)is not int or not 1<=base<=through<=len(rows) or not isinstance(viewer,str) or not viewer:
+        raise PortableHistoryError('portable_checkpoint_invalid')
+    return any(r.get('kind')=='batch' and any(x.get('actor')==viewer and x.get('status')=='accepted' for x in r.get('results',[])) for r in rows[base:through])
+
+def administrative_import_only(rows,base,through):
+    """A read of an imported checkpoint after only verified settings.
+
+    This is deliberately NOT the negation of has_player_continuation:
+    independent NPC events and explicit transactions still deserve truthful
+    newly settled prose, alongside the still-visible historical pending list.
+    """
+    if not isinstance(rows,list) or type(base)is not int or type(through)is not int or not 1<=base<=through<=len(rows):
+        raise PortableHistoryError('portable_checkpoint_invalid')
+    for r in rows[base:through]:
+        if r.get('kind')=='schedule':continue
+        if r.get('kind')=='civ_org_migration' and r.get('version') in ('TW-org-migration-1','TW-org-migration-2') and (r.get('receipt') or {}).get('schema')==r.get('version') and (r.get('receipt') or {}).get('status')=='historical_organization_registered':continue
+        if r.get('kind')=='domain_rule_config' and r.get('version')=='textworld.domain-rule-config-event/1' and isinstance(r.get('receipt'),dict):continue
+        return False
+    return True
+
 def portable_continuation(kernel,viewer,through=None):
     """Owner-facing initial read, no API call, no scheduling, no action."""
     verifier=getattr(kernel,'verify',None)
@@ -217,9 +246,9 @@ def portable_continuation(kernel,viewer,through=None):
     current=len(rows) if through is None else through
     base=continuation_revision(kernel,rows)
     if type(current)is not int or not base<=current<=len(rows):raise PortableHistoryError('portable_checkpoint_invalid')
-    pristine=all(r.get('kind')=='schedule' for r in rows[base:current])
-    # After the first substantive committed event, no stale imported
-    # options. A queued schedule does not perform a choice.
+    pristine=not has_player_continuation(rows,base,current,viewer)
+    # Only a real accepted player action archives their old pending choice.
+    # Administrative changes or another actor's actions do not perform it.
     cur=p['current_state'];point={k:cur.get(k) for k in ('chapter','chapter_title','date','location')}
     history=_past_projection(p,viewer,recent_anchor=pristine);reader=_reader_archive(p)
     domain,domain_status=_domain_rows(rows,viewer,current)

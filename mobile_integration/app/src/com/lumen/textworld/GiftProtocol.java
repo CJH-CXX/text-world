@@ -88,7 +88,7 @@ final class GiftProtocol {
         final List<Receipt> receipts;
         final Integer pendingCount;
         final Map<String,Long> lockedByItem;
-        final JSONObject balances;
+        final JSONObject balances,ownerDomain;
         final List<Returned> returned;
         final List<String> eligibleReturns;
         View(JSONObject view,String world){
@@ -98,11 +98,11 @@ final class GiftProtocol {
             JSONObject domain=view.optJSONObject("domain");
             if(domain==null||!id(domain.optString("owner"))||!"a".equals(domain.optString("owner"))||
                integer(domain.opt("revision"),1,Integer.MAX_VALUE,"领域进度")!=revision)throw invalid("本人领域库存未核验。");
-            if(!"TW-domain-4".equals(domain.optString("schema")))throw invalid("独立赠礼许可尚未真实开启。");
+            if(!DiscipleProtocol.giftEnabled(domain.optString("schema")))throw invalid("独立赠礼许可尚未真实开启。");
             policy=new GiftPolicy(domain.optJSONObject("gift_policy"));
             JSONObject inv=domain.optJSONObject("inventory");JSONObject balanceRows=domain.optJSONObject("balances");
             if(inv==null||balanceRows==null)throw invalid("真实持有物资资料未返回。");
-            balances=copy(balanceRows);
+            balances=copy(balanceRows);ownerDomain=copy(domain);
             Map<String,Long> locked=new LinkedHashMap<>();
             JSONObject lockedMap=domain.optJSONObject("gift_locked_inventory");
             if(lockedMap!=null){
@@ -296,6 +296,7 @@ final class GiftProtocol {
         if(eligible==null||(actual!=null&&!"accepted".equals(actual.status)))throw invalid("尚未实际接受，不能认定返还。");
         View updated=new View(response,world);
         if(!initial.policy.equalsPolicy(updated.policy)||!Objects.equals(initial.time,updated.time))throw invalid("返还不改变赠礼许可或世界时间。");
+        if(DiscipleProtocol.enabled(initial.ownerDomain.optString("schema")))DiscipleProtocol.unchangedDisciple(initial.ownerDomain,updated.ownerDomain);
         JSONObject r=response.optJSONObject("domain_receipt");
         if(r==null||!ruleId.equals(r.optString("rule"))||!request.equals(r.optString("request_id"))||
            integer(r.opt("revision"),1,Integer.MAX_VALUE,"真实返还记录")!=updated.revision||
@@ -336,6 +337,7 @@ final class GiftProtocol {
             integer(response.opt("revision"),1,Integer.MAX_VALUE,"真实赠礼回执进度")!=command.before.revision+1)
             throw invalid("未核对到赠礼真实结算回执；请刷新世界，不要自动重试。");
         View after=new View(response,command.before.world);
+        if(DiscipleProtocol.enabled(command.before.ownerDomain.optString("schema")))DiscipleProtocol.unchangedDisciple(command.before.ownerDomain,after.ownerDomain);
         if(!after.policy.equalsPolicy(command.before.policy)||!same(command.before.balances,after.balances)||
             !Objects.equals(after.time,command.before.time))throw invalid("赠礼操作不应改变许可、余额或世界时间。");
         JSONObject raw=response.optJSONObject("gift_receipt");if(raw==null)throw invalid("后端没有实际赠礼回执。");

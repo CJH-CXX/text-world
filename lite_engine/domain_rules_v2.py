@@ -43,7 +43,7 @@ def validate_reserves(seed):
 
 def validate_rule(seed,r):
     d=_d();t=r['trigger'];kind=t['kind']
-    d.need(seed['schema'] in (VERSION,'TW-domain-3','TW-domain-4') and not r['once'],'V2 triggers are explicit repeatable mechanics')
+    d.need(seed['schema'] in (VERSION,'TW-domain-3','TW-domain-4','TW-domain-5') and not r['once'],'V2 triggers are explicit repeatable mechanics')
     if kind=='exchange':
         d.need(set(t)=={'kind'},'invalid exchange trigger')
         _schematic_effects(seed,r['effects'],'exchange')
@@ -56,7 +56,8 @@ def validate_rule(seed,r):
             seen.add(p['id']);_schematic_effects(seed,p['effects'],'reward')
     elif kind=='direct_gift':
         d.need(set(t)=={'kind','item','target','direct_attribute'} and d.key(t['item']) and d.key(t['target']) and t['target']!=seed['owner'] and t['target'] in seed['entities'],'gift return requires a known direct recipient')
-        a=_entity(seed,t['target']);d.need(a.get(t['direct_attribute'],{}).get('type')=='text' and _number(a,t['direct_attribute'])==seed['owner'],'gift return requires explicitly confirmed direct-disciple relationship')
+        a=_entity(seed,t['target']);dynamic=seed['schema']=='TW-domain-5' and t['direct_attribute']=='registered_disciple'
+        d.need(dynamic if seed['schema']=='TW-domain-5' else (a.get(t['direct_attribute'],{}).get('type')=='text' and _number(a,t['direct_attribute'])==seed['owner']),'gift return requires explicitly confirmed direct-disciple relationship')
         _schematic_effects(seed,r['effects'],'reward')
     elif kind=='training':
         d.need(set(t)=={'kind','actor','attribute','unit_attribute','unit','minutes','gain','cap'} and d.key(t['actor']) and t['actor']!=seed['owner'] and t['actor'] in seed['entities'] and seed['entities'][t['actor']]['kind']=='character','training actor must be actual named private entity')
@@ -67,7 +68,8 @@ def validate_rule(seed,r):
     elif kind=='cultivation_feedback':
         d.need(set(t)=={'kind','actor','training_rule','owner_attribute','owner_unit_attribute','unit','direct_attribute','group','multiplier','cap'} and d.key(t['actor']) and t['actor']!=seed['owner'] and t['actor'] in seed['entities'] and d.key(t['training_rule']) and d.key(t['group']),'invalid feedback trigger')
         a=_entity(seed,t['actor']);own=seed['attributes']
-        d.need(a.get(t['direct_attribute'],{}).get('type')=='text' and _number(a,t['direct_attribute'])==seed['owner'],'feedback requires explicitly confirmed direct-disciple relationship')
+        dynamic=seed['schema']=='TW-domain-5' and t['direct_attribute']=='registered_disciple' and t['group']==seed['discipleship_policy']['group']
+        d.need(dynamic if seed['schema']=='TW-domain-5' else (a.get(t['direct_attribute'],{}).get('type')=='text' and _number(a,t['direct_attribute'])==seed['owner']),'feedback requires explicitly confirmed direct-disciple relationship')
         d.need(own.get(t['owner_attribute'],{}).get('type')=='integer' and d.integer(_number(own,t['owner_attribute'])) and own.get(t['owner_unit_attribute'],{}).get('type')=='text' and d.txt(t['unit'],64) and _unit(own,t['owner_unit_attribute'])==t['unit'],'feedback requires same known cultivation unit')
         training=next((x for x in seed['rules'] if x.get('id')==t['training_rule']),None)
         tr=training.get('trigger',{}) if isinstance(training,dict) else {}
@@ -154,7 +156,11 @@ def _feedback(s,rows,cmd,r):
     pair=f'domain-training:{ev["seq"]}:{ev["id"]}'
     d.need(pair not in s['evidence_used'],'cultivation feedback already received')
     a=_entity(s,t['actor']);own=s['attributes'];v=_number(own,t['owner_attribute'])
-    d.need(_number(a,t['direct_attribute'])==owner and _unit(own,t['owner_unit_attribute'])==t['unit'] and d.integer(v),'direct-disciple/unit confirmation lost')
+    if s['schema']=='TW-domain-5' and t['direct_attribute']=='registered_disciple':
+        from domain_disciples import bound
+        direct=bound(s,t['actor'],t['group'],train.get('start_revision',0))
+    else:direct=_number(a,t['direct_attribute'])==owner
+    d.need(direct and _unit(own,t['owner_unit_attribute'])==t['unit'] and d.integer(v),'direct-disciple/unit confirmation lost')
     civ=next((e['civilization'] for e in reversed(rows) if 'civilization' in e),{})
     members=civ.get('groups',{}).get(t['group'],{}).get('members',{})
     old_civ=next((e['civilization'] for e in reversed(rows[:ev['seq']-1]) if 'civilization' in e),{})
@@ -174,8 +180,12 @@ def transition(s,rows,cmd,r):
     if kind=='cultivation_feedback':return _feedback(s,rows,cmd,r)
     if kind=='direct_gift':
         t=r['trigger'];a=_entity(s,t['target'])
-        d.need(_number(a,t['direct_attribute'])==s['owner'],'recipient no longer confirmed direct disciple')
-        if s['schema']=='TW-domain-4' and t['item'] in s['inventory']:
+        if s['schema']=='TW-domain-5' and t['direct_attribute']=='registered_disciple':
+            from domain_disciples import bound
+            direct=isinstance(cmd['evidence'],dict) and type(cmd['evidence'].get('seq'))is int and bound(s,t['target'],s['discipleship_policy']['group'],cmd['evidence']['seq'])
+        else:direct=_number(a,t['direct_attribute'])==s['owner']
+        d.need(direct,'recipient no longer confirmed direct disciple')
+        if s['schema'] in ('TW-domain-4','TW-domain-5') and t['item'] in s['inventory']:
             from domain_gifts import return_evidence
             ident=return_evidence(s,rows,cmd['evidence'],t)
         else:

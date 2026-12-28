@@ -20,6 +20,7 @@ final class StoryFlow {
     static final int PAGE=24;
     final MainActivity a;
     final LogBook log;
+    private final AdvisorRuleFlow advisorRules;
     private String world="", draft="", question="";
     private final ArrayList<JSONObject> turns=new ArrayList<>();
     private final LinkedHashMap<Integer,JSONObject> selected=new LinkedHashMap<>();
@@ -112,7 +113,7 @@ final class StoryFlow {
     private void redrawGame(){if(!a.isFinishing()&&!a.isDestroyed())a.screen(a.page);}
 
 
-    StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext()); }
+    StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext());advisorRules=new AdvisorRuleFlow(a); }
 
     static final class LogBook extends SQLiteOpenHelper {
         LogBook(Context context){super(context,"story-transcript.db",null,4);}
@@ -382,11 +383,17 @@ final class StoryFlow {
                 String title=n.optString("title"),text=n.optString("text");
                 boolean valid=("gift".equals(kind)&&java.util.Arrays.asList("pending","accepted","rejected","cancelled").contains(state))
                     ||("gift_return".equals(kind)&&"returned".equals(state))
-                    ||("configuration".equals(kind)&&"configured".equals(state));
+                    ||("configuration".equals(kind)&&"configured".equals(state))
+                    ||("disciple".equals(kind)&&java.util.Arrays.asList("pending","accepted","rejected","cancelled","ended").contains(state))
+                    ||("disciple_reward".equals(kind)&&"rewarded".equals(state))
+                    ||("disciple_feedback".equals(kind)&&"credited".equals(state))
+                    ||("domain_training".equals(kind)&&java.util.Arrays.asList("training_started","training_completed","training_interrupted").contains(state))
+                    ||("organization_migration".equals(kind)&&"registered".equals(state));
+                boolean realReward=java.util.Arrays.asList("returned","rewarded","credited").contains(state);
                 if(!valid||!ref.matches("E[1-9][0-9]*\\.[1-9][0-9]*")||n.optLong("revision")<=0||n.optLong("revision")>rev
-                    ||n.optBoolean("reward")!="returned".equals(state)||title.isEmpty()||title.length()>100||text.isEmpty()||text.length()>600||!seen.add(ref))continue;
+                    ||n.optBoolean("reward")!=realReward||title.isEmpty()||title.length()>100||text.isEmpty()||text.length()>600||!seen.add(ref))continue;
                 LinearLayout info=a.col();a.pad(info,11,8);info.setBackground(a.bg(a.CARD,10));
-                info.addView(a.label(title,14,"returned".equals(state)?a.ACCENT:a.TEXT));
+                info.addView(a.label(title,14,realReward?a.ACCENT:a.TEXT));
                 a.margin(info,a.text(text,13,a.MUTED),4,0);a.margin(transcript,info,4,4);shown++;
             }
         }
@@ -899,8 +906,15 @@ claimSystem(id,item,rev);
         a.add("修改世界或剧情",this::editMenu);
         if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
             a.add("核对原文规则与作者建议",()->RuleConfigSheet.open(a));
+        if(AdvisorRuleFlow.supported(a.view))
+            a.margin(a.body,smallLink("按原话提出规则",a.ACCENT,advisorRules::open),2,4);
+        if(OrganizationMigrationFlow.supported(a.view))
+            a.margin(a.body,smallLink("原档组织映射",a.ACCENT,()->OrganizationMigrationFlow.open(a)),2,4);
         if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
             a.add("赠礼邀约与已回应记录",()->GiftFlow.open(a));
+        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
+            a.margin(a.body,smallLink(DiscipleProtocol.enabled(a.view.optJSONObject("domain").optString("schema"))?
+                "自主收徒与真实关系":"核对真实收徒许可",a.ACCENT,()->DiscipleFlow.open(a)),2,4);
         if(advisorData==null)a.caption("真实对话尚未载入。");
         else if(messages.length()==0)a.caption("想了解或讨论这个世界的什么？");
         if(messages.length()>0){

@@ -45,14 +45,20 @@ class Kernel:
         s['social']={a:social.initial(p) for a,p in s['actors'].items()}
         s['memory']={a:memory.initial() for a in s['actors']}
         s['cognition']={a:cog.initial(p) for a,p in s['actors'].items()}
-        for e in rows[1:]:
-            if e['kind']=='schedule': s['pending'].append(e)
+        for seq,e in enumerate(rows[1:],2):
+            if e['kind']=='civ_org_migration':
+                from organization_migration import apply_event
+                apply_event(s,root,e,seq)
+            elif e['kind']=='schedule': s['pending'].append(e)
             elif e['kind'] in ('civ_shock','civ_upgrade'):s['civilization']=e['civilization']
             elif e['kind']=='actor_spawn':
                 from domain_spawn import apply_m9
                 apply_m9(s,e)
             elif e['kind']=='domain_gift':
                 from domain_gifts import observe
+                observe(s,e)
+            elif e['kind']=='domain_disciple':
+                from domain_disciples import observe
                 observe(s,e)
             elif e['kind']=='batch':
                 if 'civilization' in e:s['civilization']=e['civilization']
@@ -71,8 +77,11 @@ class Kernel:
                 if e.get('domain_gift_receipts'):
                     from domain_gifts import observe_responses
                     observe_responses(s,e)
+                if e.get('domain_disciple_receipts'):
+                    from domain_disciples import observe_responses
+                    observe_responses(s,e)
         from domain_ledger import seed_at,replay
-        if seed_at(root) is not None or any(e.get('kind') in ('domain_tx','actor_spawn','domain_gift','domain_rule_config') or e.get('domain_gift_receipts') for e in rows):s['domain']=replay(rows)
+        if seed_at(root) is not None or any(e.get('kind') in ('domain_tx','actor_spawn','domain_gift','domain_rule_config','domain_disciple') or e.get('domain_gift_receipts') or e.get('domain_disciple_receipts') for e in rows):s['domain']=replay(rows)
         return s
     def schedule(self, time, actor, text):
         with self.db:
@@ -94,6 +103,8 @@ class Kernel:
             packet['recall']=memory.recall(s['memory'][a],query,limit=12)
         from domain_gifts import packet as gift_packet
         packet.update(gift_packet(s.get('domain'),a,s['world']))
+        from domain_disciples import packet as disciple_packet
+        packet.update(disciple_packet(s.get('domain'),a,s['world'],s.get('civilization')))
         return packet
     def shock(self,place,resource,amount):
         with self.db:
@@ -126,13 +137,13 @@ class Kernel:
             check(isinstance(replies,list) and len(replies)==len(packets),"invalid batch replies")
         else:
             with ThreadPoolExecutor(max_workers=workers) as pool: replies=list(pool.map(decide,packets))
-        results=[]; cognition={}; gift_receipts=[]
+        results=[]; cognition={}; gift_receipts=[]; disciple_receipts=[]
         for a,r in zip(actors,replies):
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
-            check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema')=='TW-domain-4'),'invalid action')
+            check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema') in ('TW-domain-4','TW-domain-5')) or (kind=='domain_disciple_response' and (s.get('domain') or {}).get('schema')=='TW-domain-5'),'invalid action')
             if kind in civ.PRACTICE_FIELDS:check('progression' in s.get('civilization',{}),'practice unavailable in legacy world')
-            if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS or kind=='domain_gift_response','legacy economic action unavailable in M8 world')
-            check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'},'domain_gift_response':{'kind','offer','accept'}})[kind],'invalid action fields')
+            if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS or kind in ('domain_gift_response','domain_disciple_response'),'legacy economic action unavailable in M8 world')
+            check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'},'domain_gift_response':{'kind','offer','accept'},'domain_disciple_response':{'kind','offer','accept'}})[kind],'invalid action fields')
             known={x['id'] for x in s['inbox'][a]}; check(isinstance(r['beliefs'],list),'invalid beliefs')
             for b in r['beliefs']:
                 check(set(b)=={'claim','confidence','evidence'} and isinstance(b['claim'],str) and isinstance(b['confidence'],(float,int)) and math.isfinite(b['confidence']) and 0<=b['confidence']<=1 and isinstance(b['evidence'],list) and b['evidence'] and set(b['evidence'])<=known,'invalid belief evidence')
@@ -149,6 +160,12 @@ class Kernel:
                     next_domain,receipt=answer(s['domain'],a,action,t,s['world'],frozen_world)
                 except DomainError as error:status='conflict';reason=str(error)[:200]
                 else:s['domain']=next_domain;gift_receipts.append(receipt)
+            elif kind=='domain_disciple_response':
+                from domain_disciples import answer
+                from domain_ledger import DomainError
+                try:next_domain,receipt=answer(s['domain'],a,action,t,s['world'],s['civilization'],frozen_world,frozen_civ,base+1)
+                except DomainError as error:status='conflict';reason=str(error)[:200]
+                else:s['domain']=next_domain;disciple_receipts.append(receipt)
             elif 'civilization' in s and kind in civ.FIELDS:
                 candidate_civ=deepcopy(s['civilization'])
                 try:
@@ -172,11 +189,15 @@ class Kernel:
             results.append(dict(id=f'b{base}:{a}',actor=a,action=action,beliefs=r['beliefs'],status=status))
             if reason is not None:results[-1]['reason']=reason
             if observer: observer('validated',deepcopy(results[-1]))
+        if (s.get('domain') or {}).get('schema')=='TW-domain-5':
+            from domain_disciples import reconcile
+            s['domain'],ended=reconcile(s['domain'],s['civilization'],t,base+1);disciple_receipts+=ended
         with self.db:
             self.db.execute('BEGIN IMMEDIATE'); check(self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]==base,'stale batch')
             event=dict(kind='batch',time=t,consumed=[p['id'] for p in due],observations=due,results=results,cognition=cognition,social=social.settle(s['social'],results,t),world=s['world'],memory_cursors={a:s['memory'][a]['revision'] for a in actors})
             if 'civilization' in s:event['civilization']=s['civilization']
             if gift_receipts:event['domain_gift_receipts']=gift_receipts
+            if disciple_receipts:event['domain_disciple_receipts']=disciple_receipts
             self.append(event)
         return results
     def verify(self):

@@ -50,6 +50,8 @@ final class WorldPanels {
             links.addView(a.space(10));
             a.flex(links, a.btn("叙事偏好", this::preferences));
             a.margin(a.body, links, 8, 0);
+            if(OrganizationMigrationFlow.supported(a.view))
+                a.margin(a.body,a.btn("原档组织映射",()->OrganizationMigrationFlow.open(a,result->apply(result,"panel"))),5,1);
         }
         int count = 0;
         for (int i = 0; i < groups.length(); i++) {
@@ -123,7 +125,7 @@ final class WorldPanels {
         JSONObject d=a.view.optJSONObject("domain");
         if(d==null){if(system)a.caption("原档系统存在，但当前领域账本尚未验证，不能结算。");return system;}
         if(!"a".equals(d.optString("owner"))||d.optLong("revision")!=a.view.optLong("revision")||
-                !("TW-domain-1".equals(d.optString("schema"))||"TW-domain-2".equals(d.optString("schema"))||"TW-domain-3".equals(d.optString("schema"))||"TW-domain-4".equals(d.optString("schema")))){
+                !d.optString("schema").matches("TW-domain-[12345]")){
             a.caption("领域账本与当前角色或版本不一致，未显示。");return true;
         }
         java.util.LinkedHashSet<String> currencies=new java.util.LinkedHashSet<>();
@@ -141,8 +143,10 @@ final class WorldPanels {
         if(system||!a.view.optBoolean("portable_system_enabled")){
             a.section("可结算规则");
             a.add("核对与配置领域规则",()->RuleConfigSheet.open(a));
-            a.add("TW-domain-4".equals(d.optString("schema"))?"赠礼邀约":"开启独立赠礼许可",
+            a.add(DiscipleProtocol.giftEnabled(d.optString("schema"))?"赠礼邀约":"开启独立赠礼许可",
                     ()->GiftFlow.open(a,result->apply(result,system?"system":"panel")));
+            if(a.view.optBoolean("portable_world"))a.add(DiscipleProtocol.enabled(d.optString("schema"))?"自主收徒与真实关系":"核对真实收徒许可",
+                    ()->DiscipleFlow.open(a,result->apply(result,system?"system":"panel")));
             if(rules==null||rules.length()==0)a.caption("尚未配置可结算规则。原档描述已保存，不会虚构商城、奖励、招募或突破。");
             else for(int i=0;i<rules.length();i++){
                 JSONObject rule=rules.optJSONObject(i);if(rule!=null)domainRule(rule,system);
@@ -208,9 +212,11 @@ final class WorldPanels {
             JSONObject value=evidences.optJSONObject(i);if(value==null)continue;
             Object evidence=value.opt("evidence");if(evidence!=JSONObject.NULL&&!(evidence instanceof JSONObject))continue;
             JSONObject pointer=evidence instanceof JSONObject?(JSONObject)evidence:null;
+            if("disciple_accepted".equals(trigger)&&!DiscipleProtocol.eligibleReward(a.view,rule,pointer))continue;
             String detail=domainChanges(value.optJSONArray("changes"));
             String label=pointer==null?"领取已登记规则":
-                "direct_gift".equals(trigger)&&GiftProtocol.offerId(pointer.optString("id"))?"凭对方实际接受记录核对返还":"凭已确认记录领取";
+                "direct_gift".equals(trigger)&&GiftProtocol.offerId(pointer.optString("id"))?"凭对方实际接受记录核对返还":
+                "disciple_accepted".equals(trigger)&&DiscipleProtocol.offerId(pointer.optString("id"))?"凭真实自主接受记录核对奖励":"凭已确认记录领取";
             final Object exact=evidence;
             a.margin(block,a.btn(label+" · "+detail,()->domainConfirm(rule,exact,system,"确认结算","",detail)),4,2);
         }
@@ -221,7 +227,12 @@ final class WorldPanels {
         lines.add(rule.optString("title"));if(!costs.isEmpty())lines.add("实际消耗："+costs);
         if(!rewards.isEmpty())lines.add("按已登记规则："+rewards);
         final boolean giftReturn="direct_gift".equals(rule.optString("trigger"))&&evidence instanceof JSONObject&&GiftProtocol.offerId(((JSONObject)evidence).optString("id"));
-        if(evidence instanceof JSONObject)lines.add(giftReturn?"证据：已核验对方的实际接受记录":"证据：已确认世界记录");
+        final boolean discipleReward="disciple_accepted".equals(rule.optString("trigger"))&&evidence instanceof JSONObject&&DiscipleProtocol.offerId(((JSONObject)evidence).optString("id"));
+        if("disciple_accepted".equals(rule.optString("trigger"))&&(!discipleReward||!DiscipleProtocol.eligibleReward(a.view,rule,(JSONObject)evidence))){
+            a.toast("尚无实际自主接受且有效的绑定凭证，不能领取奖励。");return;
+        }
+        if(evidence instanceof JSONObject)lines.add(discipleReward?"证据：真实自主接受且目前仍有效的师徒绑定":
+            giftReturn?"证据：已核验对方的实际接受记录":"证据：已确认世界记录");
         if("draw".equals(rule.optString("trigger")))lines.add("真实有限库存抽取，不保证指定奖品。");
         ReadingActionSheet.confirm(a,verb,lines,"确认后写入真实领域账本；条件或库存变化时不会强行结算。",verb,()->{
             if(a.busy||a.view==null||!world.equals(a.current)||rev!=a.view.optInt("revision")){a.toast("世界已变化，请重新核对规则。");return;}
@@ -229,10 +240,12 @@ final class WorldPanels {
             final JSONObject before=a.view;
             JSONObject q=obj("op","domain_apply","id",world,"revision",rev,"rule",rule.optString("id"),"request",request,"confirmed",true,"evidence",evidence==null?JSONObject.NULL:evidence);
             a.req(q,result->{
-                if(giftReturn)try{GiftProtocol.confirmedReturn(before,result,rule,(JSONObject)evidence,request);}
-                catch(RuntimeException uncertain){a.toast("返还尚未获得可核对的完整凭证；请刷新世界，勿自动重试。");a.open(world);return;}
+                if(giftReturn||discipleReward)try{
+                    if(giftReturn)GiftProtocol.confirmedReturn(before,result,rule,(JSONObject)evidence,request);
+                    else DiscipleProtocol.confirmedReward(before,result,rule,(JSONObject)evidence,request);
+                }catch(RuntimeException uncertain){a.toast("尚未获得可核对的实际奖励凭证；请刷新世界，勿自动重试。");a.open(world);return;}
                 apply(result,system?"system":"panel");
-                a.toast(giftReturn?"真实赠礼返还已结算。":result.optString("outcome","已按真实领域规则结算"));
+                a.toast(discipleReward?"实际自主接受后有限奖励已结算。":giftReturn?"真实赠礼返还已结算。":result.optString("outcome","已按真实领域规则结算"));
             });
         });
     }
@@ -263,7 +276,8 @@ final class WorldPanels {
     }
 
     private void detail(LinearLayout card, JSONObject row) {
-        String label = name(row.optString("label"));
+        OrganizationMigrationProtocol.Receipt mapped=row.has("known_members")?OrganizationMigrationProtocol.receiptFor(a.view,row.optString("id")):null;
+        String label = mapped==null?name(row.optString("label")):mapped.candidate.name;
         String value = name(row.optString("value"));
         if(row.opt("value") instanceof Number && !row.optString("currency").isEmpty())value+=" "+row.optString("currency");
         if (row.has("max")) value += " / " + row.optString("max");
@@ -274,7 +288,8 @@ final class WorldPanels {
         }
         if (row.has("known_members")) {
             value = name(row.optString("status")) + "   ·   已知 " + row.optInt("known_members") + " 人";
-            if (!row.isNull("own_role")) value += "   ·   " + name(row.optString("own_role"));
+            if (!row.isNull("own_role")) value += "   ·   " +
+                (mapped!=null&&"founder".equals(row.optString("own_role"))?row.optString("own_role_text","现任运行管理者"):name(row.optString("own_role")));
             if (!row.optString("goal").isEmpty()) value += "\n" + name(row.optString("goal"));
         }
         boolean balance = "贡献点".equals(label);

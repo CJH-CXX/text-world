@@ -3,7 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 import json,hashlib,os,tempfile
 from presentation_units import currency_for_metadata
-IMPORTANT={'domain_gift':8,'domain_gift_response':9,'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
+IMPORTANT={'civ_org_migration':9,'domain_disciple':8,'domain_disciple_response':9,'domain_gift':8,'domain_gift_response':9,'actor_spawn':9,'practice_result':8,'civ_practice':5,'civ_practice_cancel':5,'domain_receipt':8,'civ_work':7,'say':9,'civ_teach':7,'civ_experiment':8,'civ_buy':6,'civ_borrow':6,'civ_repay':5,'civ_form':7,'civ_join':7,'civ_leave':7,'civ_rule_propose':8,'civ_rule_vote':8,'civ_dissolve':8,'civ_socialize':5,'move':4,'goal':5,'civ_produce':4,'civ_harvest':2,'civ_consume':1,'civ_offer':3,'give':6,'pay':5,'org_create':7,'org_join':7,'org_leave':7,'rest':1,'wake':1}
 RESOURCE_LABELS={'tw_merit':'贡献点','food':'食物','water':'水','wood':'木材','herbs':'药草','parts':'零件','materials':'材料','herbal_bundle':'药草束','repair_kit':'修理工具','prepared_goods':'加工品','herbal_knowledge':'药草知识','repair_knowledge':'修理知识','service_knowledge':'服务知识','herbal_knowledge_refined':'改进药草处理法','repair_knowledge_refined':'改进修理法','service_knowledge_refined':'改进加工法'}
 # Static labels for the versioned shop, copied from the confirmed catalogue.
 # No runtime dependency on genesis_system and no change to legacy labels.
@@ -123,7 +123,7 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     i+=1;_fact(out,seq,i,t,'observation',a,f'{_name(root,a,viewer)}收到一条尚未证实的信息：',7,str(p.get('text','')))
                 for r in row.get('results',[]):
                     a=r.get('actor');x=r.get('action') or {};status=r.get('status');k=x.get('kind')
-                    if k=='domain_gift_response':continue  # Separate verified private receipt below.
+                    if k in ('domain_gift_response','domain_disciple_response'):continue  # Separate verified private receipt below.
                     visible=(viewer is None or viewer==a or (status=='accepted' and ((k=='say' and viewer in x.get('targets',[])) or (k in ('civ_teach','civ_socialize') and x.get('target')==viewer))))
                     if not visible:continue
                     if viewer is not None and viewer!=a and a in root['_spawn_names'] and status=='accepted':
@@ -137,6 +137,11 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                     if g['status']=='accepted':sentence=('对方已自主接受赠礼，锁定物品实际转交：' if viewer==g['sender'] else '我已自主接受并实际取得赠礼：')+item+'。'
                     else:sentence=('对方已自主拒绝赠礼，锁定库存已恢复：' if viewer==g['sender'] else '我已自主拒绝赠礼，没有取得：')+item+'。'
                     i+=1;_fact(out,seq,i,t,'domain_gift_response',viewer,sentence,9)
+                for g in row.get('domain_disciple_receipts',[]):
+                    if viewer not in (g['master'],g['target']):continue
+                    label={'accepted':'对方已自主接受，师徒关系实际登记；并不表示效忠或好感。','rejected':'对方已自主拒绝，未登记师徒关系。','ended':'实际组织关系终止，师徒登记已失效。'}[g['status']]
+                    if viewer==g['target'] and g['status']!='ended':label=('我已自主接受师徒关系，仍独立决定行为。' if g['status']=='accepted' else '我已自主拒绝师徒邀请。')
+                    i+=1;_fact(out,seq,i,t,'domain_disciple_response',viewer,label,9)
                 w=row.get('world') or {};old=prev_world or {}
                 for a,oldbusy in (old.get('busy') or {}).items():
                     if viewer is not None and a!=viewer:continue
@@ -165,6 +170,16 @@ def collect(kernel,mode='god',actor=None,after=0,through=None):
                         label={'formed':'实际成立','rule_changed':'实际通过规则变更','dissolved':'实际解散'}[e['event']]
                         i+=1;_fact(out,seq,i,t,'organization',e.get('actor'),f'组织{_short(e.get("group"))}{label}。',8)
             prev_world=row.get('world',prev_world)
+        elif kind=='civ_org_migration' and seq>after:
+            r=row.get('receipt') or {}
+            if viewer==r.get('owner') and viewer is not None:
+                i+=1;_fact(out,seq,i,t,'civ_org_migration',viewer,f'原档中的组织「{_short(r["name"])}」已按明确确认名单登记为实际运行组织，共{r["operational_member_count"]}位具名成员。不是新成立或新入宗；没有发放历史奖励或凭空转移金库。',9)
+        elif kind=='domain_disciple' and seq>after:
+            g=row.get('receipt') or {}
+            if viewer in (g.get('master'),g.get('target')) and viewer is not None:
+                if g['status']=='pending':label=('我已提出收徒邀请，对方尚未决定。' if viewer==g['master'] else '收到收徒邀请，仍可自主接受或拒绝。')
+                else:label=('我已取消尚未回应的收徒邀请。' if viewer==g['master'] else '对方已经取消收徒邀请。')
+                i+=1;_fact(out,seq,i,t,'domain_disciple',viewer,label,8)
         elif kind=='domain_gift' and seq>after:
             g=row.get('receipt') or {}
             if viewer in (g.get('sender'),g.get('target')) and viewer is not None:

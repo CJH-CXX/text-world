@@ -1,0 +1,18 @@
+test_after_permission_real_reward_rule_then_actual_consent_separate_settlement (test_v033_disciple_configuration_narrative.DiscipleConfigurationNarrativeTests.test_after_permission_real_reward_rule_then_actual_consent_separate_settlement) ... ok
+test_each_actual_old_schema_permission_is_only_config (test_v033_disciple_configuration_narrative.DiscipleConfigurationNarrativeTests.test_each_actual_old_schema_permission_is_only_config) ... ok
+test_actual_pending_accept_reward_and_native_replay (test_v033_disciple_narrative.DiscipleNarrativeTests.test_actual_pending_accept_reward_and_native_replay) ... ok
+test_actual_training_private_feedback_only_credited_and_leaving_ends (test_v033_disciple_narrative.DiscipleNarrativeTests.test_actual_training_private_feedback_only_credited_and_leaving_ends) ... ok
+test_gift_accept_and_ordinary_group_join_never_authorize_v5_binding (test_v033_disciple_narrative.DiscipleNarrativeTests.test_gift_accept_and_ordinary_group_join_never_authorize_v5_binding) ... ok
+test_independent_reject_and_cancel_never_bind_or_reward (test_v033_disciple_narrative.DiscipleNarrativeTests.test_independent_reject_and_cancel_never_bind_or_reward) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.889s
+
+OK
+V033 actual disciple pending ref E6.1 rejected 5 calls 1
+V033 actual disciple accepted ref E7.1 rejected 8 calls 1
+V033 actual disciple_reward rewarded ref E8.1 rejected 4 calls 1
+V033 actual disciple_feedback credited ref E11.1 rejected 4 calls 1
+V033 actual disciple ended ref E13.1 rejected 3 calls 1
+V033 actual disciple rejected ref E7.1 rejected 3 calls 1
+V033 actual disciple cancelled ref E7.1 rejected 2 calls 1

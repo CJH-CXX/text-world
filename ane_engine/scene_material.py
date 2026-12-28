@@ -7,7 +7,7 @@ The indices below are literary grouping advice, not new event evidence.
 """
 from collections import Counter
 
-_STAGE_RESULT=frozenset({'domain_receipt','practice_result','innovation_result','organization','civ_join','civ_leave','actor_spawn','domain_gift_response','civ_member_change','goal','progression'})
+_STAGE_RESULT=frozenset({'domain_receipt','practice_result','innovation_result','organization','civ_join','civ_leave','actor_spawn','domain_gift_response','civ_member_change','domain_disciple_response','domain_training','goal','progression'})
 _STAGE_ROUTINE=frozenset({'wait','move','arrival','rest','wake','eat','civ_harvest','civ_consume','civ_work','routine_summary'})
 _CONTEXT_KINDS=frozenset({'time','location','place','scene','identity','own_identity','known_context','known_history','visible_people','nearby'})
 
