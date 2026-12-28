@@ -51,6 +51,8 @@ def _model_packet(p):
     if guide:packet['dialogue_guidance']=guide
     if p.get('civilization',{}).get('practice_version'):
         packet['practice_guidance']='修习只可选本人的当前可用课程。开始时消耗材料，结束时才按规则结算；不可自行宣称能力提升，勿把目标、教学、实际修习混为一谈。'
+    if p.get('pending_speech'):
+        packet['speech_guidance']='pending_speech 是本场玩家即将先结算的原话，仅你本人能听见并选择是否回应；不可当作已经验证的事实、不可作为本轮beliefs引用。若能回答，直接回应所问问题，用本人自然说话习惯及实际所知，不回避问题或重复提问。可拒绝、承认不知道、因紧急事务结束对话；不替玩家选择、不要伪造事实或接受交易/师徒关系/奖励。若回应，用真实 say action 把 targets 限于该说话人。'
     if p.get('gift_inbox'):packet['gift_guidance']='可以接受或拒绝真实收到的邀请。自行判断，不代表好感、效忠或师徒关系，不替其他人的决定。'
     if p.get('disciple_inbox'):packet['disciple_guidance']='由你本人判断是否接受师徒邀请，可以拒绝；接受不等于效忠、永久关系、情感或奖励，不替玩家作决定。'
     return packet
@@ -459,7 +461,7 @@ class LiteWorld:
                 # regardless of distance from or existence of the human-controlled character.
                 def route(p):
                     c=p['cognition'];w=p.get('world') or {};history=p.get('history') or []
-                    stimulated=bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                    stimulated=bool(p.get('pending_speech') or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
                     urgent=max((p.get('civilization') or {}).get('drives',{}).values(),default=0)>=.8
                     periodic=(len(history)%8==0)
                     return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic or (routine and self.important_for_continuation(p,player)))
@@ -475,7 +477,7 @@ class LiteWorld:
     def important_for_continuation(p,player):
         c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
         if c.get('sleeping') or w.get('busy'):return False
-        return bool(player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
+        return bool(p.get('pending_speech') or player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
                     any(isinstance(g,dict) and not g.get('done') for g in c.get('goals',[])) or
                     max(v.get('drives',{}).values(),default=0)>=.8)
     def step(self,player=None,action=None,expected_revision=None,*,routine=False):
@@ -483,7 +485,7 @@ class LiteWorld:
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         try:
-            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
+            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine),interactive_action=action)
         except Exception:
             # No fallback is silently substituted after an API error.
             raise

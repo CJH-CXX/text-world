@@ -112,7 +112,7 @@ class Kernel:
             self.db.execute('BEGIN IMMEDIATE');s=self.state();check('civilization' in s,'not a civilization world')
             civ.shock(s['civilization'],place,resource,amount,s['time'])
             self.append(dict(kind='civ_shock',time=s['time'],place=place,resource=resource,amount=amount,civilization=s['civilization']))
-    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None):
+    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None):
         s=self.state(); base=self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]; check(s['pending'] or autonomous or force_actor is not None or (s['world'] and s['world']['busy']),'no pending events'); wakes={a:max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0) for a,c in s['cognition'].items()} if autonomous else {}
         if force_actor is not None:
             check(force_actor in s['actors'],'unknown interactive actor')
@@ -132,7 +132,35 @@ class Kernel:
         for p in due:
             obs={'id':p['id'],'text':p['text']}; s['inbox'][p['actor']].append(obs); memory.observe(s['memory'][p['actor']],obs,t)
         frozen_civ=deepcopy(s.get("civilization"));frozen_world=deepcopy(s["world"]) if frozen_civ is not None else None
+        # A targeted player utterance is a conditional current stimulus, not
+        # previous knowledge. Only legal, awake, free, actually co-located
+        # recipients can choose a response in this same batch. No new row,
+        # fabricated memory/evidence ID, or extra player action is introduced.
+        speech_targets=set()
+        if batch_decide is not None and force_actor in actors and isinstance(interactive_action,dict) and interactive_action.get('kind')=='say' and s['world'] is not None:
+            targets=interactive_action.get('targets');words=interactive_action.get('text')
+            if (isinstance(targets,list) and targets and len(targets)==len(set(targets)) and
+                    all(isinstance(x,str) and x in s['actors'] and x!=force_actor for x in targets) and
+                    isinstance(words,str) and 0<len(words)<=2000 and words.strip() and
+                    set(targets)<=set(world.view(s['world'],force_actor)['nearby']) and
+                    not s['cognition'][force_actor]['sleeping'] and
+                    not practice.active(s.get('civilization',{}),force_actor)):
+                speech_targets={a for a in targets if not s['cognition'][a]['sleeping'] and not practice.active(s.get('civilization',{}),a)}
+                if speech_targets:
+                    # The directed stimulus precedes the recipient's reply;
+                    # settle the exact player action before any dependent NPC.
+                    actors=[force_actor]+sorted((set(actors)|speech_targets)-{force_actor})
         packets=[self.packet(s,a) for a in actors]
+        for p in packets:
+            if p['actor'] not in speech_targets:continue
+            # All extra context is from this recipient's own immediate place
+            # or their own authored job posting. No private profiles of others.
+            place=p['world']['place'];loc=s['world']['places'].get(place,{})
+            p['pending_speech']={'speaker':force_actor,'text':words,'condition':'player_utterance_must_settle_first',
+                'place_label':str(loc.get('label',place))[:120],
+                'routes':[str(s['world']['places'].get(r['to'],{}).get('label',r['to']))[:120] for r in p['world'].get('routes',[])][:12],
+                'own_jobs':[{'label':str(j.get('label',''))[:120],'open':j.get('capacity',0)>(j.get('used',0) if j.get('period')==t//1440 else 0)} for j in (s.get('civilization',{}).get('jobs') or {}).values() if j.get('place')==place and j.get('employer')==p['actor']][:12]}
+
         if batch_decide is not None:
             replies=batch_decide(deepcopy(packets))
             check(isinstance(replies,list) and len(replies)==len(packets),"invalid batch replies")
@@ -140,6 +168,11 @@ class Kernel:
             with ThreadPoolExecutor(max_workers=workers) as pool: replies=list(pool.map(decide,packets))
         results=[]; cognition={}; gift_receipts=[]; disciple_receipts=[]
         for a,r in zip(actors,replies):
+            if speech_targets and a==force_actor:
+                check(isinstance(r,dict) and r.get('action')==interactive_action,'interactive utterance changed before settlement')
+            if a in speech_targets:
+                # Never commit an answer based on a failed/changed stimulus.
+                check(results and results[0]['actor']==force_actor and results[0]['status']=='accepted','conversation stimulus not settled')
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
             check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema') in ('TW-domain-4','TW-domain-5')) or (kind=='domain_disciple_response' and (s.get('domain') or {}).get('schema')=='TW-domain-5'),'invalid action')
             if kind in civ.PRACTICE_FIELDS:check('progression' in s.get('civilization',{}),'practice unavailable in legacy world')
