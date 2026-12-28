@@ -318,7 +318,7 @@ class FastWorld(LiteWorld):
         before=self.kernel.revision()
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         results=self.kernel.step(None,autonomous=True,force_actor=player,
-            batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
+            batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine),interactive_action=action)
         s=self.kernel.verify()
         return {'time':s['time'],'mode':self.mode,'offline':self.offline,'before':before,
                 'through':self.kernel.revision(),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}

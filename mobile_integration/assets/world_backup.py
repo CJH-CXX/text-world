@@ -313,7 +313,15 @@ def _replay(path, backup):
                 # Both autonomous mobile worlds and interactive player turns
                 # use the natural next batch. Player-bound turns always have a.
                 force = 'a' if 'a' in replies else None
-                k.step(None, autonomous=True, force_actor=force, batch_decide=decide)
+                speech=event.get('interactive_speech');native=event.get('native_scene')
+                interactive=None
+                if speech is not None:
+                    need(isinstance(speech,dict) and set(speech)=={'schema','speaker','targets'} and speech.get('schema')=='tw.addressed-speech/1' and speech.get('speaker')==force and force in replies and replies[force]['action']['kind']=='say','交谈事件标识无效')
+                    interactive=replies[force]['action']
+                if native is not None:
+                    need(isinstance(native,dict) and native.get('player')==force,'原生叙事玩家不符')
+                k.step(None, autonomous=True, force_actor=force, batch_decide=decide,interactive_action=interactive,
+                       native_scene=(lambda actual: native) if native is not None else None)
             elif kind == 'civ_upgrade':
                 receipt = event['textworld_receipt']; cmd = receipt['command']
                 system_command(w,receipt['actor'],receipt['request_id'],rec['seq']-1,

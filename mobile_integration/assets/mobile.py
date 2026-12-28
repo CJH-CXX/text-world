@@ -79,6 +79,30 @@ def native_scene_at(kernel,seq):
  if not isinstance(prose,str) or not prose.strip() or len(prose)>24000:return None
  return scene
 
+def brief_scene_fallback(w,seq):
+ # Never fall back to w.story('a') across the whole saved world. An empty
+ # current visible-event interval is a short action outcome, not a recap.
+ e=record(w.kernel,seq)
+ if e.get('kind')!='batch':return ''
+ current=w.kernel.state(through=seq);prior=w.kernel.state(through=seq-1)
+ now=current.get('world') or {};before=prior.get('world') or {}
+ oldpos=before.get('positions',{}).get('a');newpos=now.get('positions',{}).get('a')
+ transit=now.get('busy',{}).get('a')
+ if newpos!=oldpos and not transit and newpos in now.get('places',{}):
+  label=now['places'][newpos].get('label')
+  if isinstance(label,str) and label:return '你到了'+label+'。'
+ own=next((r for r in e.get('results',[]) if r.get('actor')=='a'),None)
+ if own is None:return ''
+ act=own.get('action') or {};kind=act.get('kind')
+ if own.get('status')!='accepted':return '这次行动没有完成。'
+ if transit:return '你继续赶路。'
+ if kind=='say':
+  return '你说：'+'「'+act.get('text','')+'」' if act.get('text') else ''
+ if kind=='wait':return '你等了一会儿。'
+ if kind=='rest':return '你停下来休息。'
+ if kind=='wake':return '你醒了过来。'
+ return ''
+
 def native_context(w,id,root,words):
  # Bounded public chapter memory. The model adapter adds only the due
  # actors' own private packets and actual current action/knowledge.
@@ -338,10 +362,20 @@ def read(w,id,root,client=None,events=None):
     with st.db:st.db.execute('INSERT OR REPLACE INTO mobile_render_cache VALUES(?,?,?,?)',(id,seq,cfgkey,j(output)))
  fallback=''
  if not output.get('text'):
-  chapter=w.story('a');fallback=chapter.get('text','').strip()
-  text=fallback if fallback else m['opening']['text']
+  if seq==episodes.initial_revision(w.kernel):text=m['opening']['text']
+  else:
+   fallback=brief_scene_fallback(w,seq)
+   text=fallback
  else:text=output['text']
- source=('当前回合 · 限知事实' if is_batch else '已知事件回顾') if output.get('text') else ('已知事件回顾' if fallback else '已确认的开篇设定')
+ source=('当前回合 · 限知事实' if is_batch else '已知事件回顾') if output.get('text') else ('当前回合 · 简短结果' if seq!=episodes.initial_revision(w.kernel) else '已确认的开篇设定')
+ # A genuinely blocked addressed conversation must have an honest outcome,
+ # never a fabricated answer. Store nothing new: this is an exact historical
+ # projection from the already verified batch and player-visible condition.
+ if native is None and seq>episodes.initial_revision(w.kernel):
+  from engine.acwk import dialogue_outcomes
+  for note in dialogue_outcomes(w.kernel,'a',span,seq)[-2:]:
+   if note.get('status')!='responded' and note.get('text') and note['text'] not in text:
+    text=(text+'\n\n'+note['text']).strip()
  if episodes.ok(ep):source='已确认的小说开篇' if not is_batch and total==episodes.initial_revision(w.kernel) else ('当前回合 · 小说化表达' if is_batch else '已知事件回顾')
  # An imported archive is not a new creation or a simulated past turn.
  # The first read may expose a bounded known checkpoint; never request
@@ -878,7 +912,13 @@ def _handle(q,events=None):
      override=editor.rewrite_override(root,id,seq,episodes.source(w.kernel,seq))
      if override is not None:ep={**ep,**override}
      native=native_scene_at(w.kernel,seq)
-     text=native['prose'] if native is not None else ep.get('text') if episodes.ok(ep) else narrative.render(collect(w.kernel,'actor','a',after=after,through=seq),title=metadata(w)['title']).get('text')
+     if native is not None:text=native['prose']
+     elif episodes.ok(ep):text=ep.get('text')
+     else:text=st.render(w.kernel,id,PLAYER,'a',after=after,through=seq).get('text') or brief_scene_fallback(w,seq)
+     if native is None:
+      from engine.acwk import dialogue_outcomes
+      for note in dialogue_outcomes(w.kernel,'a',after,seq)[-2:]:
+       if note.get('status')!='responded' and note.get('text') and note['text'] not in text:text=(text+'\n\n'+note['text']).strip()
      if text:out.append(text)
      seq=after
     start=min(start,seq)

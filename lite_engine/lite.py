@@ -51,6 +51,8 @@ def _model_packet(p):
     if guide:packet['dialogue_guidance']=guide
     if p.get('civilization',{}).get('practice_version'):
         packet['practice_guidance']='修习只可选本人的当前可用课程。开始时消耗材料，结束时才按规则结算；不可自行宣称能力提升，勿把目标、教学、实际修习混为一谈。'
+    if p.get('pending_speech'):
+        packet['speech_guidance']='pending_speech 是本场玩家即将先结算的原话，仅你本人能听见并选择是否回应；不可当作已经验证的事实、不可作为本轮beliefs引用。若能回答，直接回应所问问题，用本人自然说话习惯及实际所知，不回避问题或重复提问。可拒绝、承认不知道、因紧急事务结束对话；不替玩家选择、不要伪造事实或接受交易/师徒关系/奖励。若回应，用真实 say action 把 targets 限于该说话人。'
     if p.get('gift_inbox'):packet['gift_guidance']='可以接受或拒绝真实收到的邀请。自行判断，不代表好感、效忠或师徒关系，不替其他人的决定。'
     if p.get('disciple_inbox'):packet['disciple_guidance']='由你本人判断是否接受师徒邀请，可以拒绝；接受不等于效忠、永久关系、情感或奖励，不替玩家作决定。'
     return packet
@@ -459,7 +461,7 @@ class LiteWorld:
                 # regardless of distance from or existence of the human-controlled character.
                 def route(p):
                     c=p['cognition'];w=p.get('world') or {};history=p.get('history') or []
-                    stimulated=bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                    stimulated=bool(p.get('pending_speech') or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
                     urgent=max((p.get('civilization') or {}).get('drives',{}).values(),default=0)>=.8
                     periodic=(len(history)%8==0)
                     return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic or (routine and self.important_for_continuation(p,player)))
@@ -475,7 +477,7 @@ class LiteWorld:
     def important_for_continuation(p,player):
         c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
         if c.get('sleeping') or w.get('busy'):return False
-        return bool(player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
+        return bool(p.get('pending_speech') or player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
                     any(isinstance(g,dict) and not g.get('done') for g in c.get('goals',[])) or
                     max(v.get('drives',{}).values(),default=0)>=.8)
     def step(self,player=None,action=None,expected_revision=None,*,routine=False):
@@ -483,12 +485,68 @@ class LiteWorld:
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         try:
-            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
+            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine),interactive_action=action)
         except Exception:
             # No fallback is silently substituted after an API error.
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
+    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None):
+        '''Experimental one-call scene proposal then transactional settlement.
+        Unlike normal NPC routing, the narrative and all exact due intents
+        are proposed together. The legacy engine still settles actual state.
+        '''
+        from engine.acwk import native_scene_index
+        from ane_engine.native_scene import create_proposal
+        before=len(self.kernel.records())
+        if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
+        if not isinstance(context,dict) or provider is None or not isinstance(action,dict):raise ValueError('native scene context unavailable')
+        stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
+        if stopped():raise ValueError('native scene cancelled')
+        past=native_scene_index(self.kernel.records());stored={}
+        def decide(packets):
+            by={p['actor']:p for p in packets}
+            if player not in by:raise ValueError('native player not due')
+            fixed=validate(by[player],{'action':deepcopy(action),'beliefs':[]})
+            _action_safe(by[player],fixed['action'])
+            others={k:v for k,v in by.items() if k!=player}
+            own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
+            current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
+                     'inventory':v.get('inventory',{}),'cash':v.get('cash'),
+                     'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
+            scoped={**context,'player':player,'public':{**context.get('public',{}),'current_player_state':current},
+                    'actors':{k:_model_packet(p) for k,p in others.items()},
+                    'established_facts':{**context.get('established_facts',{}),**past}}
+            def valid(aid,a,b):
+                if aid not in others:return False
+                try:
+                    normalized,stats=_normalize_model(others[aid],{'action':a,'beliefs':b})
+                    return not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')) and normalized['action']==a
+                except (ValueError,KeyError,TypeError):return False
+            proposal=create_proposal(provider,scoped,action=fixed['action'],validator=valid)
+            if proposal.get('status')!='candidate':raise ValueError('native scene rejected; world unchanged')
+            if stopped():raise ValueError('native scene cancelled')
+            if set(proposal['actors'])!=set(others):raise ValueError('native scene missing actual NPC decisions; world unchanged')
+            results={player:fixed}
+            for aid,reply in proposal['actors'].items():
+                normalized,stats=_normalize_model(others[aid],reply)
+                if any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')):raise ValueError('native actor decision invalid')
+                results[aid]=normalized
+            claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
+            stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
+                'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            return [results[p['actor']] for p in packets]
+        def finalize(event):
+            if stopped():raise ValueError('native scene cancelled')
+            return stored['meta']
+        results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,interactive_action=action,native_scene=finalize)
+        state=self.kernel.verify();rows=self.kernel.records()
+        meta=rows[-1]['native_scene'];proposal=stored['proposal']
+        return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(rows),
+                'results':results,'native_scene':deepcopy(meta),'provider_calls':proposal['provider_calls'],'provider_usage':proposal['provider_usage'],
+                'routes':{r['actor']:('player' if r['actor']==player else 'native-model') for r in results},
+                'calls':[{'route':'native-scene','status':'received','usage':proposal['provider_usage']}],
+                'decision_issues':{}}
     def player_turn(self,actor,action,expected_revision):
         report=self.step(actor,action,expected_revision=expected_revision)
         return {'revision':report['through'],'mode':report['mode'],'offline':report['offline'],'time':report['time'],'decision_issues':report.get('decision_issues',dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)),'own_results':[r for r in report['results'] if r['actor']==actor],'packet':self.view(actor),'chapter':self.story(actor,after=report['before'])}

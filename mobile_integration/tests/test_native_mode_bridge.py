@@ -35,4 +35,17 @@ class NativeModeBridge(unittest.TestCase):
     r=[x for x in w.kernel.records()[-1]['results'] if x['actor']=='a'][0]
     self.assertEqual(r['action'],{'kind':'say','targets':[target['id']],'text':'社区临时帮工安排？'})
     self.assertEqual(r['status'],'accepted');self.assertTrue(w.kernel.verify())
+ def test_empty_visible_interval_never_recaps_entire_story(self):
+  with tempfile.TemporaryDirectory() as root:
+   def call(op,**q):return mobile.handle({'root':root,'op':op,**q})
+   p=call('preview',config={'family':'都市日常','subgenre':'校园恋爱','seed':23,'character':{'name':'陆原'}},source='合成测试')
+   wid=call('create',token=p['token'],mode='ultra')['id']
+   with closing(LiteWorld(Path(root)/(wid+'.sqlite'),offline=True)) as w:
+    nearby=next(x for x in w.view('a')['world']['nearby'] if x!='a')
+    w.player_turn('a',{'kind':'say','targets':[nearby],'text':'先前唯一口令。'},len(w.kernel.records()))
+    w.player_turn('a',{'kind':'wait'},len(w.kernel.records()))
+    after=len(w.kernel.records())
+    short=mobile.brief_scene_fallback(w,after)
+    self.assertNotIn('先前唯一口令',short)
+    self.assertLess(len(short),80)
 if __name__=='__main__':unittest.main()
