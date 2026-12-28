@@ -4,7 +4,7 @@ from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(ROOT/'mobile_integration'/'assets'),str(ROOT/'lite_engine'),str(ROOT)]
+sys.path[:0]=[os.environ['TW_TEST_PACKAGE_ROOT']] if 'TW_TEST_PACKAGE_ROOT' in os.environ else [str(ROOT/'mobile_integration'/'assets'),str(ROOT/'lite_engine'),str(ROOT)]
 import mobile,mobile_episode
 from lite import LiteWorld
 from engine.civilization import conservation
