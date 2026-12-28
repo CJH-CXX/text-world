@@ -12,4 +12,4 @@
 
 ## 已完成的本机静态/离线核对
 `bash -n ci/android-smoke.sh` 通过；`python -B tests/test_v2_device_contract.py` 四项（IconButton XML locator、动作风险和身份、真实合成内核礼包和档案、CI 接线）通过；3份变更的 Android instrumentation 使用 SDK35/ECJ Java 8 对 V2 编译的真实 class 验证通过。
-本机没有 /dev/kvm，未运行真实 Android 仪器和 UIAutomator，不可宣称设备验收通过。必须在 GitHub Actions 的隔离 KVM 上运行后以实际日志、屏幕证据判断。没有在线 DeepSeek 调用，没有私人存档或密钥。
+首轮开发机没有 /dev/kvm。后续独立 Android KVM 运行请按提交区分，详见 [候选版验收](V2_RELEASE_CANDIDATE.md)。没有在线 DeepSeek 调用，没有私人存档或密钥。

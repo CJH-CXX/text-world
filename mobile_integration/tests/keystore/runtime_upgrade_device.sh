@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actual historical code10->current same disposable signature upgrade. Never
+# Actual historical code10 and code17 -> current same disposable signature upgrade. Never
 # run on a real user's device or install a production signing package.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -8,6 +8,17 @@ cd "$(dirname "$0")/../.."
 A=("$ADB" -P "${ANDROID_ADB_SERVER_PORT:-5037}" -s "$ANDROID_SERIAL")
 [[ "$("${A[@]}" shell getprop ro.kernel.qemu|tr -d '\r')" == 1 ]] || exit 1
 OLD="$1";NEW="$2";[[ -f "$OLD" && -f "$NEW" ]]||exit 1
+ORIGIN="$3"
+[[ "$ORIGIN" == 10 || "$ORIGIN" == 17 ]] || exit 1
+python -B - "$OLD" "$NEW" <<'PY_SIGNERS'
+from pathlib import Path
+import sys
+sys.path.insert(0,'scripts')
+from release_identity import check_signer,verify
+_,qa_cert=verify(Path(sys.argv[2]),qa=True,arm=False)
+if check_signer(Path(sys.argv[1]))!=qa_cert:
+    raise SystemExit('Refuse mismatched test signers.')
+PY_SIGNERS
 D=$(mktemp -d);trap 'rm -rf "$D"' EXIT
 mkdir -p "$D/class" "$D/dex"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" tests/keystore/RuntimeUpgradeInstrumentation.java
@@ -22,11 +33,18 @@ mkdir -p evidence
 "${A[@]}" install "$OLD"
 "${A[@]}" install -r "$D/signed.apk"
 target=com.lumen.textworld.next.runtimeupgradetest/com.lumen.textworld.RuntimeUpgradeInstrumentation
-"${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase before "$target" | tee evidence/runtime-upgrade-before.txt
-grep -q 'INSTRUMENTATION_CODE: -1' evidence/runtime-upgrade-before.txt
-# This is an actual package-manager replacement of versionCode10 by the
-# new version using the same ephemeral QA signature, no data clear.
+run_upgrade_phase(){
+ local phase="$1" report="evidence/runtime-upgrade-$ORIGIN-$1.txt"
+ "${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase "$phase" -e origin "$ORIGIN" "$target" | tee "$report"
+ grep -q 'INSTRUMENTATION_CODE: -1' "$report"
+ grep -q "actual_${phase}.*=PASS" "$report"
+}
+run_upgrade_phase before
+# PackageManager replacement with data retained. No downgrade flag.
 "${A[@]}" install -r "$NEW"
-"${A[@]}" shell am instrument -w -r -e disposable_emulator true -e phase after "$target" | tee evidence/runtime-upgrade-after.txt
-grep -q 'INSTRUMENTATION_CODE: -1' evidence/runtime-upgrade-after.txt
-echo 'PASS: real historical-version update and new engine selection (old worlds/key/prefs preserved).'
+run_upgrade_phase after
+if [[ "$ORIGIN" == 17 ]]; then
+ "${A[@]}" shell am force-stop com.lumen.textworld.next
+ run_upgrade_phase reopen
+fi
+echo "PASS: code$ORIGIN -> V2; actual same-QA-signer Android replacement, ledger, vault and preferences."

@@ -62,6 +62,18 @@ if [[ "${TW_URI_CONTROL_ONLY:-0}" == 1 ]];then
 fi
 python -B scripts/verify_apk.py
 python -B scripts/public_manifest.py --verify-only
+CANDIDATE="dist/$(python -B scripts/release_identity.py).apk"
+test -s "$CANDIDATE"
+# Even if someone forgets the QA environment flag, the production gate must
+# reject a perfectly valid test signature. Do not emit a release manifest.
+if TW_QA_ONLY=0 python -B scripts/public_manifest.py --verify-only > "$RUNNER_TEMP/tw-signature-test.txt" 2>&1; then
+ echo "QA signer incorrectly accepted as a production update";exit 1
+fi
+grep -F "Signer cannot update the production" "$RUNNER_TEMP/tw-signature-test.txt" | tail -1
+test ! -e dist/public/releases-next/latest.json
+python -B tests/test_runtime_upgrade_contract.py
+python -B tests/test_v2_coauthor.py
+python -B tests/test_v2_daily.py
 DECODER="$RUNNER_TEMP/tw-decoder-qa";mkdir -p "$DECODER"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$DECODER" tests/GameBackupInputTest.java
 java -cp "$DECODER:built/class:$ANDROID_JAR" com.lumen.textworld.GameBackupInputTest
@@ -133,6 +145,21 @@ ln -s "$ROOT/cache" "$OLD_BUILD/source/mobile_integration/cache"
 OLD_APK="$OLD_BUILD/source/mobile_integration/dist/TextWorld_M9_0.2.7.apk"
 "$BUILD_TOOLS/aapt2" dump badging "$OLD_APK"|grep 'versionCode=.10.'
 
+# Build the most recent public version independently, with the same temporary
+# QA key. Keep the V027 check above: V034 exercises a different runtime layout.
+STABLE_BUILD="$RUNNER_TEMP/tw-v034-actual-upgrade"
+mkdir -p "$STABLE_BUILD"
+curl --fail --location --proto '=https' --retry 3 --connect-timeout 15 --max-time 120 \
+ 'https://raw.githubusercontent.com/CJH-CXX/text-world/00bb6c9b1a873c02ac9d7097a483da16b47a47d1/releases-next/TextWorld_M9_0.3.4_src.zip' \
+ -o "$STABLE_BUILD/stable.zip"
+printf '%s  %s\n' 4febb7a0f759915bb025166e3493eb8cbe6998ebf4aece48938d5d2a2d483b18 "$STABLE_BUILD/stable.zip" | sha256sum -c -
+unzip -q "$STABLE_BUILD/stable.zip" -d "$STABLE_BUILD/source"
+ln -s "$ROOT/cache" "$STABLE_BUILD/source/mobile_integration/cache"
+(cd "$STABLE_BUILD/source/mobile_integration" && bash build.sh)
+STABLE_APK="$STABLE_BUILD/source/mobile_integration/dist/TextWorld_M9_0.3.4.apk"
+"$BUILD_TOOLS/aapt2" dump badging "$STABLE_APK" | grep "name='com.lumen.textworld.next' versionCode='17' versionName='0.3.4-m9'"
+python -B tests/v2_upgrade_replay.py "$STABLE_APK" "$CANDIDATE" | tee evidence/runtime-upgrade-replay.txt
+
 if ! test -r /dev/kvm || ! test -w /dev/kvm;then sudo setfacl -m "u:$(id -un):rw" /dev/kvm;fi
 test -r /dev/kvm && test -w /dev/kvm || { echo 'KVM unavailable: not a passing test';exit 1; }
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tw-avd"; mkdir -p "$ANDROID_AVD_HOME"
@@ -145,15 +172,31 @@ E=$!; trap 'kill "$E" 2>/dev/null||true; unset TW_KS_PASS; test ! -f "$TW_KEYSTO
 timeout 180 "$ADB" -s "$ANDROID_SERIAL" wait-for-device
 for i in {1..120};do [[ $("$ADB" shell getprop sys.boot_completed |tr -d '\r') == 1 ]]&&break;sleep 2;done
 "$ADB" shell getprop sys.boot_completed|grep 1
-# Start on real old package and replace it only inside disposable emulator.
-if ! bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" dist/TextWorld_M9_0.3.4.apk;then
- echo 'Actual historical V027 to V034 upgrade failed; no device success may be claimed.'
- exit 1
+# Only this newly created, initially empty test AVD may be recycled. Never
+# clear, uninstall or downgrade between the before/after halves of an upgrade.
+require_emulator(){
+ [[ "$TW_QA_ONLY" == 1 && "$ANDROID_SERIAL" == emulator-5554 &&
+    "$("$ADB" shell getprop ro.kernel.qemu | tr -d '\r')" == 1 &&
+    "$("$ADB" emu avd name | sed -n '1p' | tr -d '\r')" == tw-smoke ]] ||
+    { echo 'Expected the isolated tw-smoke AVD';return 1; }
+}
+require_emulator
+installed=$("$ADB" shell pm list packages | tr -d '\r')
+grep -Fxq 'package:android' <<<"$installed"
+if grep -Fxq 'package:com.lumen.textworld.next' <<<"$installed";then
+ echo 'Refuse existing installation';exit 1
 fi
+bash tests/keystore/runtime_upgrade_device.sh "$OLD_APK" "$CANDIDATE" 10
+# Recycle the two synthetic packages only after finishing the V027 test.
+require_emulator
+"$ADB" uninstall com.lumen.textworld.next.runtimeupgradetest | tr -d '\r' | grep -x Success
+"$ADB" uninstall com.lumen.textworld.next | tr -d '\r' | grep -x Success
+bash tests/keystore/runtime_upgrade_device.sh "$STABLE_APK" "$CANDIDATE" 17
+require_emulator
 # Separate fresh QA install for remaining independent core/URI groups.
 "$ADB" shell am force-stop com.lumen.textworld.next
 "$ADB" shell pm clear com.lumen.textworld.next | grep -q Success
-"$ADB" install -r dist/TextWorld_M9_0.3.4.apk
+"$ADB" install -r "$CANDIDATE"
 # These are independent real-device groups. Run both even when a UI locator
 # or an instrumentation assertion fails; preserve failure status, never mask it.
 QA_RESULT=0

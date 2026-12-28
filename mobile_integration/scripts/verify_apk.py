@@ -2,10 +2,26 @@ from pathlib import Path
 from zipfile import ZipFile
 import io,tempfile,re,hashlib,json,subprocess,sys,os
 p=Path(__file__).resolve().parents[1]
-with ZipFile(p/'dist/TextWorld_M9_0.3.4.apk') as apk:
+from release_identity import BASE,verify
+qa=os.environ.get('TW_QA_ONLY')=='1'
+universal=p/'dist'/(BASE+'.apk')
+arm=p/'dist'/(BASE+'_arm64.apk')
+digest,cert=verify(universal,qa=qa,arm=False)
+other,arm_cert=verify(arm,qa=qa)
+if arm_cert!=cert: raise SystemExit('Different signers in one Android build.')
+with ZipFile(universal) as apk,ZipFile(arm) as arm_apk:
+ if arm_apk.testzip() is not None: raise SystemExit('Corrupt arm64 APK.')
+ def payload(z):
+  return {n:hashlib.sha256(z.read(n)).digest() for n in z.namelist() if not n.endswith('/') and not n.startswith(('lib/x86_64/','META-INF/')) and n!='assets/x86_64.zip'}
+ if payload(arm_apk)!=payload(apk) or 'assets/x86_64.zip' in arm_apk.namelist():
+  raise SystemExit('Arm64 payload differs from tested universal APK.')
+ proof='\n'.join(('QA ONLY' if qa else 'PRODUCTION SIGNATURE',f'signer sha256 {cert}',f'{digest}  {universal.name}',f'{other}  {arm.name}'))
+ print(proof,flush=True)
+ (p/'evidence').mkdir(exist_ok=True)
+ (p/'evidence/runtime-upgrade-apk.txt').write_text(proof+'\n')
  assert apk.testzip() is None
  dex=apk.read('classes.dex')
- for k in ('OrganizationMigrationProtocol','OrganizationMigrationFlow','DiscipleProtocol','DiscipleFlow','AdvisorRuleProtocol','AdvisorRuleFlow','PracticeGoalFlow','PracticeGoalProtocol','GiftFlow','GiftProtocol','RuntimeBundle','SharedDocumentActivity','RuleConfigProtocol','RuleConfigSheet','SummonRuleProtocol','SummonRuleUi','ReaderSheet','RewriteSheet','RewriteTarget','WritingProfile','WritingStyleSheet','RewriteReceipt','ImportFlow','ArchiveReader','ImportedSceneUi','ReadingPolicy','ReadingActionSheet','UpdateDownloadService','GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape','ThemePalette','ThemeFlow','ChoiceSheet','PythonBridge','ShelfFlow','WorldDetailCard','CardRenderer','CardHistory','CardGallery'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
+ for k in ('ArchiveSections','AuthorDesk','SectionTabs','SceneMenu','ReaderLine','OrganizationMigrationProtocol','OrganizationMigrationFlow','DiscipleProtocol','DiscipleFlow','AdvisorRuleProtocol','AdvisorRuleFlow','PracticeGoalFlow','PracticeGoalProtocol','GiftFlow','GiftProtocol','RuntimeBundle','SharedDocumentActivity','RuleConfigProtocol','RuleConfigSheet','SummonRuleProtocol','SummonRuleUi','ReaderSheet','RewriteSheet','RewriteTarget','WritingProfile','WritingStyleSheet','RewriteReceipt','ImportFlow','ArchiveReader','ImportedSceneUi','ReadingPolicy','ReadingActionSheet','UpdateDownloadService','GameBackup','StoryFlow','WorldPanels','DeviceKeyStore','SettingsFlow','Landscape','ThemePalette','ThemeFlow','ChoiceSheet','PythonBridge','ShelfFlow','WorldDetailCard','CardRenderer','CardHistory','CardGallery'): assert ('Lcom/lumen/textworld/'+k+';').encode() in dex,k
  assert not [k for k in apk.namelist() if re.search(r'\.(db|sqlite|p12|jks|pem|keystore)$',k,re.I)]
  with ZipFile(io.BytesIO(apk.read('assets/game.zip'))) as game:
   for required in ('organization_migration.py','ane_engine/archive_org.py','ane_engine/archive_org_guard.py','domain_disciples.py','rule_config/discipleship.py','advisor_rule.py','ane_engine/disciple_facts.py','ane_engine/disciple_guard.py','ane_engine/scene_material.py','ane_engine/organization_facts.py','save_publish.py','portable_runtime_replay.py','domain_gifts.py','rule_config/commit.py','ane_engine/settlement_facts.py','actor_projection.py','domain_spawn.py','rule_config/preview.py','ane_engine/actor_views.py','portable_runtime.py','portable_projection.py','portable_engine/portable.py','portable_engine/archive.py','portable_engine/natural_import.py','domain_ledger.py','domain_rules_v2.py','engine/practice.py','ane_engine/portable_history.py','ane_engine/skills/v4/release.json','genesis_system/shop_catalog.py','presentation_units.py','ane_engine/skills/v3/release.json','auto_advance.py','ane_engine/style_presets.py','ane_engine/style_quality.py','ane_engine/episode_span.py','ane_engine/chapter_cards.py','mobile_episode.py','ane_engine/longform.py','ane_engine/streaming.py','genesis_system/genre_templates.py','world_delete.py','world_backup.py','performance.py','world_advisor.py','billing.py','engine/acwk.py','engine/narrative.py','lite.py','mobile.py','genesis_system/catalog.json','ane_engine/schema.sql','ane_engine/skills/perspective_control.md','notices/CPython-LICENSE.txt'):assert required in game.namelist(),required

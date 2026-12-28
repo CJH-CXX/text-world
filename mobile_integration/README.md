@@ -1,5 +1,5 @@
 # 文字世界 · Android M9 内嵌版
-应用名「文字世界 · 新版」，新应用包 `com.lumen.textworld.next`，versionCode 12 / 0.2.9-m9。Android 10+；手机版 arm64-v8a，通用测试包另含 x86_64。旧版 `com.lumen.textworld` 可同时保留，不能相互覆盖；两者分别拥有自己的存档、设置和凭据，**旧档不会自动出现，请勿卸载有存档的旧版**。新版只从独立的 releases-next 渠道更新。
+应用名「文字世界 · 新版」，新应用包 `com.lumen.textworld.next`，V2 候选版 versionCode 18 / 2.0.0-m9（未发布）。Android 10+；手机版 arm64-v8a，通用测试包另含 x86_64。旧版 `com.lumen.textworld` 可同时保留，不能相互覆盖；两者分别拥有自己的存档、设置和凭据，**旧档不会自动出现，请勿卸载有存档的旧版**。新版只从独立的 releases-next 渠道更新。
 ## 运行
 首次启动 APP 在私有目录解包 **Python 官方 CPython 3.14.11 Android runtime**、原 M9 Lite、创世与 ANE 模块。通过 JNI 同进程串行调用；不监听任何 TCP 端口。默认离线规则（真实计算与 SQLite，零模型请求）。从发现进入题材→预览开篇→明确确认，新档随后自动保存。不需要电脑、API、GitHub 登录。
 - 标准单总代理/真实按需独立 NPC 共享一份 SQLite；同一存档可切换；玩家不行动时选择等待，场外 NPC 可自行决定或执行规则。
@@ -12,13 +12,12 @@
 源树中 mobile_integration/ 与 lite_engine/、genesis_system/、ane_engine/ 并列。Linux x86_64、Java 21、python >=3.12、zip、unzip。Android SDK Platform 35（android.jar）、Android build-tools 35.0.0、ECJ 3.39.0。官方锁定运行库见 notices/ 和 evidence/runtime-sha256.txt。可用 scripts/fetch_runtime.py 获取 NDK r28c 和两个 PSF 分发包（约 0.8GB 下载，另需解包空间）；已有时可直接使用 cache/。将 SDK 设为实际位置：
 ```sh
 export BUILD_TOOLS=/path/to/sdk/build-tools/35.0.0 ANDROID_JAR=/path/to/sdk/platforms/android-35/android.jar
-export ECJ_JAR=/path/to/ecj-3.39.0.jar TW_KEYSTORE=/secure/path/signing.p12
-read -rs -p 'Signing password: ' TW_KS_PASS; echo; export TW_KS_PASS
+export ECJ_JAR=/path/to/ecj-3.39.0.jar
 python scripts/fetch_runtime.py
-./build.sh
-python tests/test_mobile.py
+bash build.sh --unsigned
+python -B tests/test_mobile.py
 ```
-签名密钥不在源码包，自己的新签名只能用于新安装（或自己签过的同包升级）。APK 在 dist/。发布工程只含运行代码、原创教学种子和可公开的合成回归测试；开发用原始试验输入、角色会话、设备日志均不分发。
+上述构建只在 dist/unsigned/ 生成待签名文件。原版覆盖安装要求同一正式证书。临时 QA 签名只供隔离模拟器使用。见 [候选版验收和签名要求](V2_RELEASE_CANDIDATE.md)。发布工程只含运行代码、原创教学种子和可公开的合成回归测试；开发用原始试验输入、角色会话、设备日志均不分发。
 ## 范围
 第一版游戏循环而非 M0–M6 全部完成。固定模板不等于无限制任意小说自动解析；17 类可选不代表所有职业、题材、境界和领地系统已真实实现。动作为用户主动或同回合内的 NPC 推演；APP 关闭后不会后台偷跑。源码保留内核自身审计、各视角和调用限制；不能将单总代理的组合私有封包说成与多代理相等的隔离。无 Key 的实际付费模型语义效果/响应、同机安装授权弹窗、小米实机 UI 需要用户检验。请以 evidence/ 下实际通过记录而非技术预期为准。
 
