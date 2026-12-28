@@ -114,24 +114,26 @@ def recall_topic(public,query):
     return query
 
 
-def focus_history(public,rows,player):
+def focus_history(public,rows,player,stage=None):
     """Rerank from the whole log. Dropping a recent private exchange must not
     crowd out an older, relevant exchange with the current addressee."""
     steps=public.get('local_steps') or []
     audience=set(public.get('focus_targets') or [])
+    sites={}
     if steps and steps[-1][0] in ('ask','meet'):
         audience={steps[-1][1]}
+        sites=(stage or {}).get('mentioned_sites',{})
     if not audience:return
     query=recall_topic(public,public.get('player_input',''))
-    selected=scene_memory(rows,player,query,audience=audience)
+    selected=scene_memory(rows,player,query,audience=audience,sites=sites)
     for k in ('recent_scenes','relevant_scenes'):
         public[k]=selected[k]
 
 
-def scene_memory(rows,player,query,visible_facts=(),*,audience=None):
+def scene_memory(rows,player,query,visible_facts=(),*,audience=None,sites=None):
     """Select narrator-only scene excerpts and actual legacy actor facts across
     the full verified chronicle. No event bodies, hidden queues or profiles."""
-    tokens=terms(query);scenes=[];native_seqs=set()
+    tokens=terms(query);scenes={};native_seqs=set()
     for seq,row in enumerate(rows,1):
         meta=row.get('native_scene')
         if not isinstance(meta,dict) or meta.get('schema')!='tw.native-scene/1' or meta.get('player')!=player:continue
@@ -141,12 +143,16 @@ def scene_memory(rows,player,query,visible_facts=(),*,audience=None):
             if audience:
                 prose=_shared_lines(meta,player,audience)
                 if not prose:continue
-            scenes.append((seq,prose))
+                if sites and seq in sites and sites[seq] in query:
+                    prose=sites[seq]+' '+prose
+            # Deduplicate before taking the top six, not after a repeated
+            # answer has already displaced every distinct conversation.
+            scenes[prose]=seq
     # Use the same window as the writer. Filtering by listener must not turn
     # a months-old conversation into the preceding paragraph.
     cutoff=len(rows)-RECENT_SCENES
-    recent=[(seq,text) for seq,text in scenes if seq>cutoff]
-    ranked=sorted(((_score(text,tokens),seq,text) for seq,text in scenes if seq<=cutoff),reverse=True)
+    recent=sorted((seq,text) for text,seq in scenes.items() if seq>cutoff)
+    ranked=sorted(((_score(text,tokens),seq,text) for text,seq in scenes.items() if seq<=cutoff),reverse=True)
     earlier=[(seq,text) for score,seq,text in ranked[:6] if score]
     # Legacy material comes exclusively from trusted actor-visible collector.
     past=[]

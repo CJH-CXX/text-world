@@ -5,8 +5,8 @@ receipts, conservation and generation count on every committed turn. Its
 subprocess restarts share no Python cache with the writer.
 """
 import json
-import unittest
 import sys
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +16,54 @@ from performance import FastKernel
 
 class Reunion(unittest.TestCase):
     asset_dir=None
+
+    def test_shared_place_and_repeated_words_survive_a_move(self):
+        game=play.Longplay('test_campus')
+        self.addCleanup(game.doCleanups)
+        game.setUp()
+        turn=game.turn
+
+        def ask(q,a):
+            return turn('问岑舟，'+q,'「'+q+'」岑舟说：「'+a+'」',speaker='岑舟')
+
+        turn('去附近的放映室，再问岑舟，今天放什么？',
+             '进放映室时，我悄悄收起私人收据。岑舟抬头。「今天放什么？」「旧片，叫《西窗》。」',
+             {'places':['放映室'],'people':['岑舟']},'岑舟')
+        ask('散场以后去哪儿？','我得去接妹妹。')
+        turn('往楼道里看','楼梯通往天台，岑舟已经沿着楼梯去了天台。',
+             {'places':['天台'],'leave':{'岑舟':'天台'}})
+        turn('问童薇，还记得在放映室的谈话吗？',
+             '「还记得在放映室的谈话吗？」童薇摇头。「我只看过《远山》。」',{'people':['童薇']},'童薇')
+        self.assertNotIn('西窗',str(game.messages[-1][1]))
+        turn('','我登上天台。岑舟倚在栏杆上。',option=['visit','天台'])
+        ask('雨停了吗？','快了。')
+        ask('晚点冷吗？','风大。')
+        here=ask('还记得在放映室的谈话吗？','记得。')
+        self.assertIn('西窗',str(here))
+        self.assertIn('接妹妹',str(here))
+        for other in ('私人收据','远山','楼梯通往','快了。'):
+            self.assertNotIn(other,str(here.get('读者见过')))
+        self.assertNotIn('私人收据',str(here))
+        # The host verifies each actual exchange, even if a provider repeats
+        # itself. They should not take every slot in a finite recall window.
+        q='蓝绳的暗号是什么？'
+        ask(q,'两短一长，打在铃上。')
+        for _ in range(10):
+            ask(q,'等我忙完再说。')
+        after=ask(q,'我这就来。')
+        self.assertIn('两短一长',str(after))
+        self.assertEqual(str(after).count('等我忙完再说。'),1)
+        self.assertNotIn('西窗',str(after))
+        self.assertEqual(len(game.documents),20)
+        self.assertEqual(game.documents.count('「'+q+'」岑舟说：「等我忙完再说。」'),10)
+        game.history(game.wid)
+        game.checkpoint()
+        self.assertEqual(game.q('usage')['calls'],20)
+        print('NATIVE SHARED PLACE '+json.dumps(dict(entry='mobile.dispatch',same_save_turns=len(game.documents),
+            fixture_calls=len(game.messages),paid_requests=0,answers=game.questions,cold_reopens=game.cold_starts,
+            backup_roundtrips=2,input_chars=[t[0] for t in game.tallies],
+            input_utf8_bytes=sum(t[1] for t in game.tallies),repeated_lines_in_request=str(after).count('等我忙完再说。')),
+            sort_keys=True),flush=True)
 
     def test_return_after_twenty_chapters(self):
         game=play.Longplay('test_campus')
@@ -102,7 +150,7 @@ class Reunion(unittest.TestCase):
             entry='mobile.dispatch',full_reads_at_return=full_reads,same_save_turns=len(game.documents),fixture_calls=len(sizes),
             paid_requests=0,answers=game.questions,cold_reopens=game.cold_starts,
             backup_roundtrips=2,shared_answer=[2,5,26],away_turns=19,closed_recall=31,
-            input_chars=sizes,input_utf8_bytes=sum(t[1] for t in game.tallies),
+            input_chars=sizes,total_chars=sum(sizes),input_utf8_bytes=sum(t[1] for t in game.tallies),
             mean_chars=round(sum(sizes)/len(sizes),1),max_chars=max(sizes)),sort_keys=True),flush=True)
 
 

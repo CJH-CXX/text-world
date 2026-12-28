@@ -240,7 +240,7 @@ def _apply(stage, envelope, prose, revision):
     return spoken
 
 
-def project(rows, player, at, now=None):
+def project(rows, player, at, now=None, *, query=''):
     """Only this viewer's accepted scenes. Leaving the parent place ends a visit."""
     root = rows[0]
     locations = (root.get('world') or {}).get('places', {})
@@ -264,6 +264,12 @@ def project(rows, player, at, now=None):
         scene = row.get('native_scene') or {}
         if scene.get('player')==player and 'continuity' in scene:
             _apply(stage,scene['continuity'],scene['prose'],seq)
+            # The final site is the site of the verified exchange, including
+            # a visit followed by a question. Never infer it from the prose
+            # or from the resident's current address after a move.
+            site=stage['site'] or stage['root']
+            if query and site and site in query:
+                stage.setdefault('mentioned_sites',{})[seq]=site
     if now is not None:
         _advance(stage,now,len(rows)+1)
     arrive(at)

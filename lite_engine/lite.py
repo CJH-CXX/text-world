@@ -558,7 +558,7 @@ class LiteWorld:
             current.update({'inventory':v.get('inventory',{}),'cash':v.get('cash'),
                             'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}})
         from ane_engine.native_continuity import project,visible
-        stage=project(rows,player,w.get('place'),own['time'])
+        stage=project(rows,player,w.get('place'),own['time'],query=query)
         public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
                                  and not (own.get('cognition') or {}).get('sleeping'))
         public['local_steps']=context.get('local_steps',[])
@@ -566,7 +566,7 @@ class LiteWorld:
             public['focus_targets']=action.get('targets',[])
         public['local_scene']=visible(stage,query,public['local_steps'],directed=bool(public.get('focus_targets')))
         from ane_engine.native_memory import focus_history
-        focus_history(public,rows,player)
+        focus_history(public,rows,player,stage)
         public['clock']=narrative._time(own['time'])
         locations=(state.get('world') or {}).get('places',{})
         public['location']=(locations.get(w.get('place')) or {}).get('label')
@@ -658,7 +658,7 @@ class LiteWorld:
         # Reuse the native fixed-action request compactor for relevant lore,
         # typed uncertainty and owner-only memory. No model call here.
         from ane_engine.native_memory import focus_history
-        focus_history(pre_scope['public'],before,player)
+        focus_history(pre_scope['public'],before,player,pre_scope['stage'])
         prepared,_=_prepare(pre_scope,{'kind':'wait'})
         public=pre_scope['public']
         payload={'schema':'tw.native-freeform/1','revision':expected_revision,'player':player,'request':words,

@@ -87,13 +87,20 @@ def _stories(public, known, query):
                 break
         return output
 
-    recent = public.get('recent_scenes', [])[-RECENT_SCENES:]
+    steps = public.get('local_steps') or []
+    talking = steps and steps[-1][0] in ('ask','meet')
+    if talking:
+        # The listener already carries the last actual question and reply.
+        people = (public.get('local_scene') or {}).get('相识', {})
+        lines = people.get(steps[-1][1], [])
+        if lines:
+            seen.add(''.join('「'+line+'」' for line in lines))
+    recent = [t for t in public.get('recent_scenes', [])[-RECENT_SCENES:] if t not in seen]
     seen.update(recent)
     prior = [x.get('excerpt') for x in public.get('relevant_scenes', [])]
     # Legacy narrator entries lack audience tags, even without quotes.
     # A resident's own verified speech recall still travels via _resident.
-    steps = public.get('local_steps') or []
-    if not public.get('focus_targets') and not (steps and steps[-1][0] in ('ask','meet')):
+    if not public.get('focus_targets') and not talking:
         prior.extend(x.get('text') for x in public.get('past_visible_events', [])
                      if not steps or not _QUOTES.search(str(x.get('text',''))))
     notes = public.get('confirmed_author_notes') or {}
