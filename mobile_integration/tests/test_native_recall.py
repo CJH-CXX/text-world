@@ -6,8 +6,10 @@ subprocess restarts share no Python cache with the writer.
 """
 import json
 import unittest
+from unittest.mock import patch
 
 import test_native_longplay as play
+from performance import FastKernel
 
 
 class Reunion(unittest.TestCase):
@@ -50,9 +52,19 @@ class Reunion(unittest.TestCase):
         self.assertEqual(len(game.documents),25)
         self.assertIn('last_check',game.local_stage()['events']['漏水声'])
         # Check what actually left the app before the fixture replied.
-        back=turn('回到放映室，再问岑舟，蓝绳的暗号呢？',
-                  '放映室里，岑舟已经洗净了手。「蓝绳的暗号呢？」「两短一长。你来敲吧。」',
-                  speaker='岑舟')
+        full_reads=[]
+        records=FastKernel.records
+        def count_read(kernel):
+            rows=records(kernel)
+            full_reads.append(len(rows))
+            return rows
+        with patch.object(FastKernel,'records',count_read):
+            back=turn('回到放映室，再问岑舟，蓝绳的暗号呢？',
+                      '放映室里，岑舟已经洗净了手。「蓝绳的暗号呢？」「两短一长。你来敲吧。」',
+                      speaker='岑舟')
+        # Count actual log materializations, not device-dependent wall time.
+        self.assertTrue(full_reads)
+        self.assertLessEqual(len(full_reads),7,full_reads)
         self.assertIn('两短一长',str(back.get('读者见过')))
         self.assertNotIn('上文',back)
         self.assertEqual(back['此处见闻']['此前查过'],{'岑舟':'漏水声'})
@@ -79,7 +91,7 @@ class Reunion(unittest.TestCase):
         game.checkpoint()
         sizes=[s[0] for s in game.tallies]
         print('NATIVE REUNION '+json.dumps(dict(
-            entry='mobile.dispatch',same_save_turns=len(game.documents),fixture_calls=len(sizes),
+            entry='mobile.dispatch',full_reads_at_return=full_reads,same_save_turns=len(game.documents),fixture_calls=len(sizes),
             paid_requests=0,answers=game.questions,cold_reopens=game.cold_starts,
             backup_roundtrips=2,shared_answer=[2,5,26],away_turns=19,closed_recall=31,
             input_chars=sizes,input_utf8_bytes=sum(t[1] for t in game.tallies),

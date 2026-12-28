@@ -528,14 +528,16 @@ class LiteWorld:
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
-    def _native_memory_scope(self,player,before,context,packets,action=None):
+    def _native_memory_scope(self,player,rows,context,packets,action=None):
         # Shared model request still carries strictly actor-owned decision
         # packets. The committed index is complete; prompt retrieval is bounded.
         from engine.acwk import native_scene_index
         from ane_engine.native_memory import typed_memory,actor_recall,scene_memory,select_status
         by={p['actor']:p for p in packets}
         if player not in by:raise ValueError('native player not due')
-        rows=self.kernel.records()[:before];state=self.kernel.state(through=before)
+        # The two proposal passes share one private snapshot. It never
+        # crosses the provider boundary or becomes a cache for another turn.
+        state=self.kernel.state(through=len(rows))
         own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
         public=deepcopy(context.get('public',{}));memory=typed_memory(rows,player)
         query=str(public.get('player_input',''))[:1000]
@@ -581,11 +583,12 @@ class LiteWorld:
         # Capture actual next decision packets and abort before settlement.
         class Probe(BaseException):
             def __init__(self,packets):self.packets=packets
-        before=len(self.kernel.records())
+        from performance import revision
+        before=revision(self.kernel)
         def capture(packets):raise Probe(deepcopy(packets))
         try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action)
         except Probe as result:
-            if len(self.kernel.records())!=before:raise ValueError('native probe changed world')
+            if revision(self.kernel)!=before:raise ValueError('native probe changed world')
             return result.packets
         raise ValueError('native probe did not return packets')
     def native_freeform_proposal(self,player,words,expected_revision,*,context,provider,cancel=None):
@@ -622,7 +625,7 @@ class LiteWorld:
             if conditional:
                 packet['if_selected_recipient']={k:v for k,v in conditional.items() if k not in ('text','speaker','condition')}
             probe_by_actor[aid]=packet
-        pre_scope,pre_actors,_=self._native_memory_scope(player,len(before),context,list(probe_by_actor.values()))
+        pre_scope,pre_actors,_=self._native_memory_scope(player,before,context,list(probe_by_actor.values()))
         # The host can bind named local actions to one ordinary, advancing
         # time event. No M9 holdings, permissions or route edges are created.
         from ane_engine.native_continuity import player_steps,addressed
@@ -712,7 +715,7 @@ class LiteWorld:
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
             if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
-            scoped,actual,_=self._native_memory_scope(player,len(before),context,exact)
+            scoped,actual,_=self._native_memory_scope(player,before,context,exact)
             try:scene=bind_voices(scene,scoped,action)
             except (ValueError,TypeError,KeyError) as exc:
                 return response('clarify','这段对话和在场的人对不上，本次没有推进。',native_diagnostic('actor_coverage',[str(exc)]))
@@ -771,7 +774,8 @@ class LiteWorld:
         are proposed together. The legacy engine still settles actual state.
         '''
         from ane_engine.native_scene import create_proposal,validate_proposal,NativeValidationError,proposal_diagnostic,settlement_diagnostic,native_repairs
-        before=len(self.kernel.records())
+        from performance import revision,record
+        before=revision(self.kernel)
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         if not isinstance(context,dict) or (provider is None and _prepared is None) or not isinstance(action,dict):raise ValueError('native scene context unavailable')
         stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
@@ -783,7 +787,11 @@ class LiteWorld:
             context={**context,'local_steps':[local_step]}
         stored={}
         def decide(packets):
-            scoped,others,own=self._native_memory_scope(player,before,context,packets,action=action)
+            # Settlement still sees a fresh verified prefix. Never accept
+            # caller-provided historical rows or the proposal's snapshot.
+            rows=self.kernel.records()
+            if len(rows)!=before:raise ValueError('native candidate stale; world unchanged')
+            scoped,others,own=self._native_memory_scope(player,rows,context,packets,action=action)
             if local_step is not None:
                 from ane_engine.native_continuity import options
                 if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'])]:
@@ -834,11 +842,12 @@ class LiteWorld:
         except NativeValidationError:raise
         except (ValueError,TypeError,KeyError) as exc:
             raise settlement_diagnostic(exc) from None
-        state=self.kernel.verify();rows=self.kernel.records()
-        meta=rows[-1]['native_scene'];proposal=stored['proposal']
+        state=self.kernel.verify()
+        through=before+1
+        meta=record(self.kernel,through)['native_scene'];proposal=stored['proposal']
         repairs=native_repairs(proposal['issues'])
         if _prepared is not None:repairs=sorted(set(repairs+native_repairs([{'code':c,'repaired':True} for c in _prepared.get('validation_repairs',[])])))
-        return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(rows),
+        return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':through,
                 'results':results,'native_scene':deepcopy(meta),'provider_calls':proposal['provider_calls'],'provider_usage':proposal['provider_usage'],
                 'routes':{r['actor']:('player' if r['actor']==player else 'native-model') for r in results},
                 'calls':[{'route':'native-scene','status':'received','usage':proposal['provider_usage']}] if proposal['provider_calls'] else [],
