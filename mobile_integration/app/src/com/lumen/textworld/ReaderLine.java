@@ -76,6 +76,17 @@ final class ReaderLine {
         }
         return changes.isEmpty()?fallback:String.join("　",changes);
     }
+    static String receipt(JSONObject event,Map<String,String> names){
+        String title=event.optString("title").trim();
+        String summary=delta(event.optJSONObject("delta"),"",names);
+        JSONObject effect=event.optJSONObject("effect");
+        if(effect!=null&&"knowledge".equals(effect.optString("kind"))){
+            String topic=effect.optString("topic"),label=CardRenderer.displayName(topic);
+            if(!topic.isEmpty()&&(!topic.equals(label)||localizedResourceKey(topic)))
+                summary+=(summary.isEmpty()?"":"　")+"研读 · "+label;
+        }
+        return summary.isEmpty()?title:summary;
+    }
     static void add(MainActivity a,LinearLayout parent,String summary,Supplier<View> details){
         if(summary==null||summary.trim().isEmpty())return;
         LinearLayout wrap=a.col();
