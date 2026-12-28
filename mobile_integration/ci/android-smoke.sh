@@ -62,6 +62,22 @@ if [[ "${TW_URI_CONTROL_ONLY:-0}" == 1 ]];then
 fi
 python -B scripts/verify_apk.py
 python -B scripts/public_manifest.py --verify-only
+python -B tests/test_release_recovery.py
+# The CI-signed APK is a real Android artifact but must not pass the production channel gate.
+python -B - <<'QA_RELEASE_GATE'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'scripts')
+from release_identity import BASE, VERSION, VERSION_NAME
+from release_recovery import verify_apk, RecoveryError
+try:
+    verify_apk(Path('dist') / (BASE + '_arm64.apk'), {'versionCode': VERSION, 'versionName': VERSION_NAME})
+except RecoveryError as exc:
+    assert str(exc) == 'Signer cannot update the production installation.', str(exc)
+    print('PASS: real QA APK refused by public production certificate gate.')
+else:
+    raise AssertionError('A temporary QA APK passed the production gate.')
+QA_RELEASE_GATE
 CANDIDATE="dist/$(python -B scripts/release_identity.py).apk"
 test -s "$CANDIDATE"
 # Even if someone forgets the QA environment flag, the production gate must
