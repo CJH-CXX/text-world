@@ -559,10 +559,10 @@ class LiteWorld:
         stage=project(rows,player,w.get('place'),own['time'])
         public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
                                  and not (own.get('cognition') or {}).get('sleeping'))
-        public['local_scene']=visible(stage,query,context.get('local_steps',[]))
         public['local_steps']=context.get('local_steps',[])
         if isinstance(action,dict) and action.get('kind')=='say':
             public['focus_targets']=action.get('targets',[])
+        public['local_scene']=visible(stage,query,public['local_steps'],directed=bool(public.get('focus_targets')))
         from ane_engine.native_memory import focus_history
         focus_history(public,rows,player)
         public['clock']=narrative._time(own['time'])
@@ -643,11 +643,12 @@ class LiteWorld:
                 if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
                 context={**context,'local_steps':steps}
                 pre_scope['local_steps']=steps
-                from ane_engine.native_continuity import visible
                 pre_scope['public']['local_steps']=steps
-                pre_scope['public']['local_scene']=visible(pre_scope['stage'],words,steps)
                 candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
                 by_id={c['id']:c for c in candidates}
+            if steps or request:
+                from ane_engine.native_continuity import visible
+                pre_scope['public']['local_scene']=visible(pre_scope['stage'],words,steps,directed=bool(request))
         except ValueError:
             return {'status':'clarify','clarification':'地点、人物或事情已经变了，请确认你要去哪里、找谁。','provider_calls':0,
                     'diagnostic':native_diagnostic('selection',['invalid_continuity'])}

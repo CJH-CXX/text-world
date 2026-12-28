@@ -270,7 +270,7 @@ def project(rows, player, at, now=None):
     return stage
 
 
-def visible(stage, query='', actions=()):
+def visible(stage, query='', actions=(), *, directed=False):
     """Bound the writing view independently from the complete local index."""
     if not stage or not stage['at']:
         return {}
@@ -303,16 +303,22 @@ def visible(stage, query='', actions=()):
                if n in stage['pending'] and stage['pending'][n]['kind']=='inspect'}
     absent = [n for n,r in stage['people'].items() if n in query and not here(r)][:4]
     target = actions[-1][1] if actions and actions[-1][0] in ('ask','meet') else None
+    # A name is visible, but its discovery clause can contain a thought or
+    # a private action. Keep prose excerpts in the reader's narrative only.
+    directed = directed or target is not None
     def shared(n,r):
-        # Do not put other people's private exchanges in a focused reply.
-        if n!=target and (target or n not in query):
-            return [r['first']]
-        return [r['first']]+[r[k] for k in ('heard','said') if k in r]
-    view = {'脚下':stage['site'], '眼前未见':absent, '本地去处':{n:r['first'] for n,r in sites},
+        lines=[r[k] for k in ('heard','said') if k in r]
+        if directed:
+            return lines if n==target else []
+        return [r['first']]+(lines if n in query else [])
+    def describe(rows,field):
+        if directed:return [n for n,r in rows]
+        return {n:r[field] for n,r in rows}
+    view = {'脚下':stage['site'], '眼前未见':absent, '本地去处':describe(sites,'first'),
             '相识':{n:shared(n,r) for n,r in residents},
             '去过已回':returns, '正在查看':working, '此前查过':checked,
-            '未完':{n:r['latest'] for n,r in incidents if not r['closed']},
-            '已结束':{n:r['latest'] for n,r in incidents if r['closed']}}
+            '未完':describe(((n,r) for n,r in incidents if not r['closed']),'latest'),
+            '已结束':describe(((n,r) for n,r in incidents if r['closed']),'latest')}
     return {k:v for k,v in view.items() if v}
 
 

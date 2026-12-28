@@ -81,6 +81,47 @@ class EvolutionTests(WorldCase):
         self.assertEqual(self.scene()['people']['商乔']['said'],'底下有个空洞。')
         self.assertEqual(len(self.messages),4)
 
+    def test_fixed_and_named_m9_speech_keep_only_public_landmarks(self):
+        self.local('看看四周','钟楼下，我暗自记下旧邮编。童薇走远前悄悄塞给我欠条。',
+                   {'places':['钟楼'],'people':['童薇']})
+        for mode in ('say','intent'):
+            q='钟楼的门开着吗？'
+            def reply(data):
+                value={'prose':'「'+q+'」许清望了一眼。「开着。」','voices':{'b':2}}
+                if mode=='intent':
+                    value['selection']=self.choose(data,'说话',targets=['b'],line=1)
+                return value
+            args={'say':q,'target':'b'} if mode=='say' else {'intent':'问许清，'+q}
+            before=len(self.rows())
+            result=self.act(reply,**args)
+            self.assertEqual(result['revision'],before+1)
+            packet=self.messages[-1][1]
+            self.assertEqual(set(packet['在场']),{'b'})
+            self.assertIn('钟楼',packet['此处见闻']['本地去处'])
+            self.assertNotIn('旧邮编',str(packet))
+            self.assertNotIn('欠条',str(packet))
+
+    def test_first_mentions_do_not_carry_private_clauses_into_another_exchange(self):
+        self.local('去附近的放映室，问岑舟，这里能借卡吗？',
+                   '走到放映室，我悄悄收起抵押单。趁岑舟背过身，我把遗嘱塞进内袋。「这里能借卡吗？」「要到门房去。」',
+                   {'places':['放映室'],'people':['岑舟']},{'岑舟':2})
+        reply=self.local('问岑舟，哪儿办手续？','「哪儿办手续？」岑舟摆手。「去门房问一声。」',voices={'岑舟':2})
+        self.assertNotIn('抵押单',str(reply))
+        self.assertNotIn('遗嘱',str(reply))
+        self.assertIn('要到门房去。',reply['此处见闻']['相识']['岑舟'])
+        self.local('看看楼梯在哪里','楼梯直通天台，我把未寄出的分手信压在袖子里。门铃失灵，我暗自想起旧约。',
+                   {'places':['天台'],'open':['门铃失灵']})
+        local=self.local('问岑舟，你听见了吗？','「你听见了吗？」岑舟摇头。「没有。」',voices={'岑舟':2})
+        self.assertIn('门铃失灵',local['此处见闻']['未完'])
+        self.assertNotIn('旧约',str(local))
+        self.restore()
+        new=self.local('走到天台，再问童薇，门还开着吗？','天台上，童薇踮起脚打开了小窗。「门还开着吗？」「快关了。」',
+                       {'people':['童薇']},{'童薇':2})
+        self.assertIn('放映室',new['此处见闻']['本地去处'])
+        self.assertNotIn('分手信',str(new))
+        self.assertNotIn('抵押单',str(new))
+        self.assertIn('分手信',str(self.q('history',id=self.wid)['lines']))
+
     def test_contact_acknowledges_an_errand_only_after_a_real_exchange(self):
         self.begin(1)
         self.local('等在院里','云缝里透出一点光。')
