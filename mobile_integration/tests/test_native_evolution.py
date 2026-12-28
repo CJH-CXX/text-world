@@ -81,6 +81,37 @@ class EvolutionTests(WorldCase):
         self.assertEqual(self.scene()['people']['商乔']['said'],'底下有个空洞。')
         self.assertEqual(len(self.messages),4)
 
+    def test_contact_acknowledges_an_errand_only_after_a_real_exchange(self):
+        self.begin(1)
+        self.local('等在院里','云缝里透出一点光。')
+        self.restore()
+        # A rejected reply, a read, or an unrelated bystander does not consume
+        # an encounter. A later explicit question may recall it after closure.
+        failed=self.local('问商乔，有什么发现？','商乔看了我一眼。「换个问题。」',rejected=True)
+        self.assertEqual(failed['此处见闻']['此前查过'],{'商乔':'石缝'})
+        self.q('read',id=self.wid)
+        first=self.local('问商乔，有什么发现？','「有什么发现？」商乔掸掸灰。「里面是空的。」',voices={'商乔':2})
+        self.assertEqual(first['此处见闻']['此前查过'],{'商乔':'石缝'})
+        next_one=self.local('问商乔，天快黑了吗？','「天快黑了吗？」商乔抬头。「早呢。」',voices={'商乔':2})
+        self.assertNotIn('此前查过',next_one['此处见闻'])
+        self.assertEqual(next_one['此处见闻']['去过已回'],{'纪禾':'东渠'})
+        first=self.local('问纪禾，你回来了？','「你回来了？」纪禾点头。「刚到。」',voices={'纪禾':2})
+        self.assertEqual(first['此处见闻']['去过已回'],{'纪禾':'东渠'})
+        self.local('探身去看','石缝已经被泥沙堵严了。',{'close':['石缝']})
+        self.assertIn('已结束',visible(self.scene()))
+        self.local('等风停','树梢不再摇动。')
+        self.restore()
+        unrelated=self.local('问纪禾，刚刚谁来过？','「刚刚谁来过？」纪禾侧耳听着。「没听见有人。」',voices={'纪禾':2})
+        view=unrelated['此处见闻']
+        for key in ('此前查过','去过已回','已结束'):
+            self.assertNotIn(key,view)
+        again=self.local('问纪禾，东渠那边怎么样？','「东渠那边怎么样？」纪禾摇头。「没见动静。」',voices={'纪禾':2})
+        self.assertEqual(again['此处见闻']['去过已回'],{'纪禾':'东渠'})
+        past=self.local('问商乔，石缝是什么时候堵上的？','「石缝是什么时候堵上的？」商乔摆手。「我没瞧见。」',voices={'商乔':2})
+        self.assertIn('石缝',past['此处见闻']['已结束'])
+        self.assertEqual(past['此处见闻']['此前查过'],{'商乔':'石缝'})
+        self.assertTrue(self.scene()['events']['石缝']['closed'])
+
     def test_stale_goal_cannot_complete_after_a_change_or_departure(self):
         self.begin(420)
         self.local('查看石缝','商乔起身去了东渠，石缝里已经不再渗水。',

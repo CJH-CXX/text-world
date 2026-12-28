@@ -103,6 +103,7 @@ def _follow(stage, name, plan, prose, revision):
         person['site'] = dest
         kind = 'visit'
     person.pop('activity', None)
+    person.pop('activity_seen', None)
     person.update(latest=evidence,revision=revision)
     stage['pending'][name] = dict(at=stage['at'], site=person['site'], origin=origin,
                                  kind=kind, target=target, until=stage['now']+minutes,
@@ -218,6 +219,10 @@ def _apply(stage, envelope, prose, revision):
         if listener != name:
             people[name].pop('heard',None)
         people[name].update(said=quotes[n-1],latest=_excerpt(prose,name),revision=revision)
+        # A committed response, never a read or failed draft, ends the
+        # reunion cue. This flag exists only in the replayed projection.
+        if 'activity' in people[name]:
+            people[name]['activity_seen']=True
     for name, to in leave.items():
         _require(name in people and _visible(people[name],stage))
         dest = _destination(stage,to)
@@ -225,6 +230,7 @@ def _apply(stage, envelope, prose, revision):
         _excerpt(prose,to)
         stage['pending'].pop(name,None)
         people[name].pop('activity',None)
+        people[name].pop('activity_seen',None)
         people[name].update(site=dest, latest=_excerpt(prose,name), revision=revision)
     follow = patch.get('follow',{})
     _require(isinstance(follow,dict) and len(follow)<=4 and not set(follow).intersection(leave))
@@ -279,11 +285,20 @@ def visible(stage, query='', actions=()):
     here = lambda r:_visible(r,stage)
     sites = pick(stage['places'],lambda r:r['at']==stage['at'])
     residents = pick(stage['people'],here)
-    incidents = pick(stage['events'],here)
+    # A closure matters immediately and when revisited by name. Old
+    # closures must not crowd still-open incidents out of the limited view.
+    incidents = pick({n:r for n,r in stage['events'].items()
+                      if not r['closed'] or r['revision']==stage['revision'] or n in query},here)
     # Only someone the reader can encounter now may reveal an earlier
     # errand. There is no map of absentees, timers or remote inspections.
-    returns = {n:r['activity'][1] for n,r in residents if r.get('activity',('',))[0]=='visit'}
-    checked = {n:r['activity'][1] for n,r in residents if r.get('activity',('',))[0]=='inspect'}
+    def cue(row,kind):
+        activity=row.get('activity')
+        if not activity or activity[0]!=kind:return False
+        if activity[1] in query:return True
+        if row.get('activity_seen'):return False
+        return kind=='visit' or 'last_check' in stage['events'][activity[1]]
+    returns = {n:r['activity'][1] for n,r in residents if cue(r,'visit')}
+    checked = {n:r['activity'][1] for n,r in residents if cue(r,'inspect')}
     working = {n:stage['pending'][n]['target'] for n,r in residents
                if n in stage['pending'] and stage['pending'][n]['kind']=='inspect'}
     absent = [n for n,r in stage['people'].items() if n in query and not here(r)][:4]
