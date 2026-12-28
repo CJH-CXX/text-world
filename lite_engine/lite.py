@@ -554,7 +554,7 @@ class LiteWorld:
             current.update({'inventory':v.get('inventory',{}),'cash':v.get('cash'),
                             'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}})
         from ane_engine.native_continuity import project,visible
-        stage=project(rows,player,w.get('place'))
+        stage=project(rows,player,w.get('place'),own['time'])
         public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
                                  and not (own.get('cognition') or {}).get('sleeping'))
         public['local_scene']=visible(stage,query,context.get('local_steps',[]))

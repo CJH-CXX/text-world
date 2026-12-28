@@ -338,6 +338,10 @@ def validate_proposal(raw,context,*,action,validator=None):
             extra=verify(stage,envelope(stage,steps,patch),prose,packet['action'])
         except (ValueError,TypeError,KeyError,AttributeError):
             fail('invalid_continuity','patch')
+    elif context.get('stage'):
+        from .native_continuity import check_presence
+        try:check_presence(context['stage'],prose)
+        except ValueError:fail('invalid_continuity','prose')
     prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues,extra)
     if isinstance(prose,str) and len(prose)>12000:fail('invalid_prose','prose')
     if isinstance(prose,str) and any(t in prose for t in privacy['reader_hidden']-disclosed):

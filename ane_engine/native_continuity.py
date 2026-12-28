@@ -8,7 +8,8 @@ incident. The identical verifier runs on settlement and backup import.
 import re
 from copy import deepcopy
 
-_SCHEMA = 'tw.local-scene/1'
+_LEGACY = 'tw.local-scene/1'
+_SCHEMA = 'tw.local-scene/2'
 _FIELDS = ('people','places','open','advance','close')
 _NAME = re.compile(r'[\u3400-\u9fffA-Za-z0-9][\u3400-\u9fffA-Za-z0-9· ]{1,31}\Z')
 _QUOTE = re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』')
@@ -44,13 +45,95 @@ def _visible(entry, stage):
     return entry['at'] == stage['at'] and entry['site'] == stage['site']
 
 
+def _destination(stage, name):
+    if name == stage['root'] and name:
+        return ''
+    _require(isinstance(name,str) and name in stage['places'] and stage['places'][name]['at']==stage['at'])
+    return name
+
+
+def _advance(stage, now, revision):
+    """Advance only on M9 simulation time. No read clock, background write
+    or speculative dialogue. Replaying a verified prefix yields the same
+    positions and observations even on a machine with a different clock.
+    """
+    _require(type(now) is int and now >= stage['now'])
+    stage['now'] = now
+    for name, task in list(stage['pending'].items()):
+        if task['until'] > now:
+            continue
+        del stage['pending'][name]
+        person = stage['people'][name]
+        # An interruption or changed incident supersedes the old task.
+        if (person['at'], person['site']) != (task['at'], task['site']):
+            continue
+        target = task['target']
+        if task['kind']=='visit':
+            person['site'] = task['origin']
+        else:
+            event = stage['events'][target]
+            if event['closed'] or event['revision'] != task['version']:
+                continue
+            # The resident inspected the scene. No solution, economic
+            # receipt, truth of a rumour or player's knowledge is implied.
+            event['last_check'] = (name, task['until'])
+        person.update(activity=(task['kind'],target), revision=revision)
+
+
+def _follow(stage, name, plan, prose, revision):
+    """A visible person chose one bounded errand. Never an arbitrary future
+    action, future prose, or an order from the player's own action list.
+    """
+    person = stage['people'].get(name)
+    _require(person and _visible(person,stage) and name not in stage['pending'])
+    _require(isinstance(plan,list) and len(plan)==2)
+    target, minutes = plan
+    _require(isinstance(target,str) and type(minutes) is int and 1<=minutes<=1440)
+    evidence = _excerpt(prose,name)
+    _excerpt(prose,target)
+    origin = stage['site']
+    event = stage['events'].get(target)
+    if event:
+        _require(_visible(event,stage) and not event['closed'])
+        _require(event.get('last_check',(None,))[0] != name)
+        kind = 'inspect'
+    else:
+        dest = _destination(stage,target)
+        _require(dest != origin)
+        person['site'] = dest
+        kind = 'visit'
+    person.pop('activity', None)
+    person.update(latest=evidence,revision=revision)
+    stage['pending'][name] = dict(at=stage['at'], site=person['site'], origin=origin,
+                                 kind=kind, target=target, until=stage['now']+minutes,
+                                 version=event['revision'] if event else None)
+
+
+def check_presence(stage, prose):
+    """Only guard explicit direct scene attribution. An absent name may
+    occur in testimony, as the object of a search or in a recollection.
+    Do not promote a past name to a physically present speaker.
+    """
+    if not stage or not stage.get('people') or not isinstance(prose,str):
+        return
+    bare = _QUOTE.sub('\n',prose)
+    for name, person in stage['people'].items():
+        if _visible(person,stage) or name not in bare:
+            continue
+        # Subject at a clause boundary. Leave indirect references such
+        # as "地上有纪禾的脚印" alone; never synthesize alternative prose.
+        if re.search(r'(?:^|[，。！？；：\n])\s*'+re.escape(name)+r'(?!的|不在)', bare):
+            raise ValueError('invalid_continuity')
+
+
 def _apply(stage, envelope, prose, revision):
     """Validate and fold a small, ordered change set. Stage is throwaway."""
     _require(isinstance(envelope,dict) and set(envelope)=={'schema','at','actions','patch'}
-             and envelope['schema']==_SCHEMA and stage['at'] and envelope['at']==stage['at'])
+             and envelope['schema'] in (_LEGACY,_SCHEMA) and stage['at'] and envelope['at']==stage['at'])
     actions, patch = envelope['actions'], envelope['patch']
     _require(isinstance(actions,list) and len(actions)<=4 and isinstance(patch,dict)
-             and not set(patch)-set(_FIELDS)-{'lines','leave'} and (actions or patch))
+             and not set(patch)-set(_FIELDS)-{'lines','leave','follow'} and (actions or patch))
+    _require(envelope['schema']==_SCHEMA or 'follow' not in patch)
     people, places, events = stage['people'],stage['places'],stage['events']
     player_line = None
     listener = None
@@ -63,8 +146,7 @@ def _apply(stage, envelope, prose, revision):
         used.add((kind,name))
         _excerpt(prose, name)
         if kind=='visit':
-            _require(name==stage['root'] or name in places and places[name]['at']==stage['at'])
-            dest = '' if name==stage['root'] else name
+            dest = _destination(stage,name)
             _require(dest != stage['site'])
             stage['site'] = dest
         elif kind=='inspect':
@@ -74,10 +156,14 @@ def _apply(stage, envelope, prose, revision):
             player_line = step[2]
             _require(0<len(player_line.strip())<=500 and all(ord(c)>=32 or c in '\n\t\r' for c in player_line))
             listener = name
-            people[name]['heard'] = player_line
+            # Do not pair a fresh question with an earlier reply after silence.
+            people[name].update(heard=player_line,revision=revision)
+            people[name].pop('said',None)
         else:
             raise ValueError('invalid_continuity')
 
+    if envelope['schema']==_SCHEMA:
+        check_presence(stage,prose)
     seen = set()
     for field in _FIELDS:
         values = patch.get(field, [])
@@ -90,6 +176,10 @@ def _apply(stage, envelope, prose, revision):
             if field in ('advance','close'):
                 _require(name in events and not events[name]['closed'] and _visible(events[name],stage))
                 events[name].update(latest=evidence, revision=revision, closed=field=='close')
+                events[name].pop('last_check',None)
+                for who,task in list(stage['pending'].items()):
+                    if task['kind']=='inspect' and task['target']==name:
+                        del stage['pending'][who]
                 continue
             _require(name not in stage['reserved'] and name not in people and name not in places and name not in events)
             row = dict(at=stage['at'], site=stage['site'], first=evidence, revision=revision)
@@ -114,19 +204,26 @@ def _apply(stage, envelope, prose, revision):
         _require(0<len(quotes[n-1].strip())<=1000)
         indices.add(n)
         spoken.append(quotes[n-1])
+        if listener != name:
+            people[name].pop('heard',None)
         people[name].update(said=quotes[n-1],latest=_excerpt(prose,name),revision=revision)
     for name, to in leave.items():
-        _require(name in people and _visible(people[name],stage) and isinstance(to,str)
-                 and (to==stage['root'] or to in places and places[to]['at']==stage['at']))
-        dest = '' if to==stage['root'] else to
+        _require(name in people and _visible(people[name],stage))
+        dest = _destination(stage,to)
         _require(dest!=stage['site'])
         _excerpt(prose,to)
+        stage['pending'].pop(name,None)
+        people[name].pop('activity',None)
         people[name].update(site=dest, latest=_excerpt(prose,name), revision=revision)
-    _require(actions or seen or spoken or leave)
+    follow = patch.get('follow',{})
+    _require(isinstance(follow,dict) and len(follow)<=4 and not set(follow).intersection(leave))
+    for name, plan in follow.items():
+        _follow(stage,name,plan,prose,revision)
+    _require(actions or seen or spoken or leave or follow)
     return spoken
 
 
-def project(rows, player, at):
+def project(rows, player, at, now=None):
     """Only this viewer's accepted scenes. Leaving the parent place ends a visit."""
     root = rows[0]
     locations = (root.get('world') or {}).get('places', {})
@@ -135,7 +232,7 @@ def project(rows, player, at):
     reserved.update(root.get('actors',{}))
     reserved.update(locations)
     stage = {'at':None,'root':None,'site':'','people':{},'events':{},'places':{},
-             'reserved':reserved, 'revision':len(rows)}
+             'reserved':reserved, 'revision':len(rows), 'pending':{}, 'now':0}
     def arrive(place):
         if stage['at']!=place:
             stage.update(at=place,site='',root=locations.get(place,{}).get('label'))
@@ -145,10 +242,13 @@ def project(rows, player, at):
             reserved.update((person['id'],person['profile']['name']))
         if row.get('kind')!='batch':
             continue
+        _advance(stage,row['time'],seq)
         arrive(_place(row.get('world') or {},player))
         scene = row.get('native_scene') or {}
         if scene.get('player')==player and 'continuity' in scene:
             _apply(stage,scene['continuity'],scene['prose'],seq)
+    if now is not None:
+        _advance(stage,now,len(rows)+1)
     arrive(at)
     return stage
 
@@ -169,9 +269,17 @@ def visible(stage, query='', actions=()):
     sites = pick(stage['places'],lambda r:r['at']==stage['at'])
     residents = pick(stage['people'],here)
     incidents = pick(stage['events'],here)
-    view = {'脚下':stage['site'], '本地去处':{n:r['first'] for n,r in sites},
+    # Only someone the reader can encounter now may reveal an earlier
+    # errand. There is no map of absentees, timers or remote inspections.
+    returns = {n:r['activity'][1] for n,r in residents if r.get('activity',('',))[0]=='visit'}
+    checked = {n:r['activity'][1] for n,r in residents if r.get('activity',('',))[0]=='inspect'}
+    working = {n:stage['pending'][n]['target'] for n,r in residents
+               if n in stage['pending'] and stage['pending'][n]['kind']=='inspect'}
+    absent = [n for n,r in stage['people'].items() if n in query and not here(r)][:4]
+    view = {'脚下':stage['site'], '眼前未见':absent, '本地去处':{n:r['first'] for n,r in sites},
             '相识':{n:[r['first'], *([r['heard']] if 'heard' in r else []),
                       *([r['said']] if 'said' in r else [])] for n,r in residents},
+            '去过已回':returns, '正在查看':working, '此前查过':checked,
             '未完':{n:r['latest'] for n,r in incidents if not r['closed']},
             '已结束':{n:r['latest'] for n,r in incidents if r['closed']}}
     return {k:v for k,v in view.items() if v}
@@ -249,7 +357,7 @@ def settled_lines(meta, prior, event, player):
     action = next(r['action'] for r in event['results'] if r['actor']==player)
     at = _place(event.get('world') or {},player)
     _require(at is not None)
-    stage = project(prior,player,at)
+    stage = project(prior,player,at,event['time'])
     return verify(stage,record,meta['prose'],action)
 
 def options(stage):
