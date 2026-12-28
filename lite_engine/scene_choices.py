@@ -388,6 +388,31 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
     return {'schema':SCHEMA,'actor':actor,'revision':revision,'primary':primary,'more':more}
 
 
+def local_choices(bundle, packet, stage):
+    """Ordinary M9 time still passes while walking to a discovered landmark
+    or following an incident. Bind that intent separately from plain wait.
+    """
+    from ane_engine.native_continuity import options
+    if not stage or (packet.get('cognition') or {}).get('sleeping') or (packet.get('civilization') or {}).get('practice_session'):
+        return bundle
+    wait=next((r for r in action_catalogue(packet) if r['action']=={'kind':'wait'}),None)
+    if not wait:
+        return bundle
+    extra=[]
+    for kind,name,label in options(stage):
+        local=[kind,name]
+        binding={'actor':bundle['actor'],'revision':bundle['revision'],'candidate':wait['id'],'args':{},'local':local}
+        item={'id':digest(binding),'candidate_id':wait['id'],'args':{},'action':{'kind':'wait'},
+              'local_step':local,'label':label,'category':'现场','detail':'','risk':'ordinary',
+              'requires_confirmation':False,'plan_policy':'stop_after'}
+        item['guard']=digest({'local':local,'at':stage['at'],'site':stage['site']})
+        extra.append(item)
+    if not extra:
+        return bundle
+    ranked=extra+bundle['primary']
+    return {**bundle,'primary':ranked[:5],'more':ranked[5:]+bundle['more']}
+
+
 def validate_scene_choice(packet,bundle,choice_id,revision):
     """Server re-creates bundle. Its presentation is not authority to edit an
     action, reuse an old revision, or execute a missing private candidate."""
@@ -399,8 +424,11 @@ def validate_scene_choice(packet,bundle,choice_id,revision):
     cat={x['id']:x for x in action_catalogue(packet)}
     require(isinstance(selected.get('candidate_id'),str) and selected['candidate_id'] in cat,'scene action no longer available')
     row=cat[selected['candidate_id']];action=materialize(packet,row,selected['args'])
-    require(action==selected.get('action') and digest({'actor':packet['actor'],'revision':revision,
-            'candidate':row['id'],'args':selected['args']})==choice_id,'scene choice modified')
+    binding={'actor':packet['actor'],'revision':revision,'candidate':row['id'],'args':selected['args']}
+    if 'local_step' in selected:
+        binding['local']=selected['local_step']
+        require(action=={'kind':'wait'},'invalid local action')
+    require(action==selected.get('action') and digest(binding)==choice_id,'scene choice modified')
     return action
 
 

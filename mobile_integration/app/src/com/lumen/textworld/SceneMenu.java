@@ -16,6 +16,11 @@ final class SceneMenu {
     }
     private static boolean routine(JSONObject row){
         String kind=kind(row);
+        // Local discoveries spend a normal time interval, but their
+        // destination or active lead is a distinct, server-bound choice.
+        JSONArray step=row.optJSONArray("local_step");
+        if("wait".equals(kind)&&step!=null&&step.length()==2&&!step.optString(1).isEmpty()
+                &&("visit".equals(step.optString(0))||"inspect".equals(step.optString(0))))return false;
         if(ROUTINE.contains(kind))return true;
         JSONObject x=row.optJSONObject("action");
         if("civ_harvest".equals(kind)||"civ_buy".equals(kind)){

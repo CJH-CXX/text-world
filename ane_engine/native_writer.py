@@ -11,9 +11,10 @@ from copy import deepcopy
 from .native_memory import terms
 
 CORE_PROMPT = """接着上文写一段自然的现代白话小说，依照指定文风和视角。先让读者看到这次行动带来的具体变化。对话简短，有问就由当事人按所知和意愿回答，可以回绝、反问或离开。只写眼前能感知的事。沿着玩家已表达的意思写完连贯过程，遇到需要玩家取舍的事才停。尊重既有事实，不代作承诺或发放财物。
-返回 JSON，先完整写 prose，再标注本场 voices。原话用「」逐句写一次，有玩家发言就将其原话放在第一句。voices 的键是本场人物代号，值是该人物对玩家说的第几句引语（从 1 起，连玩家的话一起数），或该人物可选的动作代号。只列应行动的人。无人在场也写空对象。"""
+返回 JSON，先完整写 prose，再标注本场 voices。原话用「」逐句写一次，有玩家发言就将其原话放在第一句。voices 的键是本场人物代号，值是该人物对玩家说的第几句引语（从 1 起，连玩家的话一起数），或该人物可选的动作代号。只列应行动的人。无人在场也写空对象。
+需要延续的现场变化，才在正文后给 patch。people、places、open 分别是新遇见的人、附近新地点、新事件的名称数组。advance、close 填推进或结束的已有事件名数组。名称需在引语外原样出现。现场相识的人说话也在 voices 用姓名标引语序号，离开用 patch.leave 按姓名标本地去处。"""
 FREE_PROMPT = CORE_PROMPT + """
-最后给 selection，id 为玩家动作序号，args 只填列明的参数。说话填 targets 数组和玩家原话的引语序号 line。受话人中能应答者也要列入 voices，旁人不知道这次私谈。意图不明只回 {"status":"clarify"}，无法做到只回 {"status":"unsupported"}。"""
+最后给 selection，id 为玩家动作序号，args 只填列明的参数。说话填 targets 数组和玩家原话的引语序号 line。受话人中能应答者也要列入 voices，旁人不知道这次私谈。意图不明只回 {"status":"clarify"}，观察、探访或本地交谈选停留，按已指明的次序写完。无法做到只回 {"status":"unsupported"}。"""
 
 _QUOTES = re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』')
 _RESOURCES = {'food':'食物','water':'水','herbs':'药草','wood':'木材','materials':'材料',
@@ -56,6 +57,8 @@ def _bindings(candidates, public):
     rows = []
     for n, c in enumerate(candidates, 1):
         label = _label(c['action'], public, c['label'])
+        if c['action']['kind']=='wait' and public.get('can_visit'):
+            label = '停留或在此地行动'
         args = {k: _slot(v) for k, v in c['slots'].items()}
         if c['action']['kind'] == 'say':
             args = {'targets': args['targets'], 'line': '引语序号'}
@@ -132,6 +135,8 @@ def writing_view(packet):
     story['写法'] = [prefs[k] for k in ('style','perspective','custom_style','pace','dialogue','detail','psychology')
                      if prefs.get(k) and prefs[k] not in ('均衡', '适中')]
     story.update(_stories(public, packet.get('established_facts', {}), request or action.get('text', '')))
+    story['此处见闻'] = public.get('local_scene')
+    story['依次进行'] = public.get('local_steps')
     actors = {a: p for a,p in packet['actors'].items() if _onsite(p, player)}
     story['在场'] = {a: _resident(p, public, player) for a,p in actors.items()}
     if 'candidates' in packet:
@@ -140,7 +145,8 @@ def writing_view(packet):
         story['能应答'] = [a for a in packet['eligible_speech_recipients'] if a in actors]
         story['玩家动作'] = _bindings(packet['candidates'], public)
     else:
-        story['玩家行动'] = _label(action, public, public.get('player_input') or action['kind'])
+        if not public.get('local_steps'):
+            story['玩家行动'] = _label(action, public, public.get('player_input') or action['kind'])
         if action.get('kind') == 'say':
             story['受话人'] = action['targets']
             story['玩家原话'] = action['text']
@@ -192,11 +198,32 @@ def bind_voices(raw, scope, action):
         raise ValueError('invalid_actor_map')
     player, packets = scope['player'], scope['actors']
     local = {k for k,p in packets.items() if _onsite(p, player)}
-    if set(voices) - local:
+    patch = deepcopy(raw.get('patch', {}))
+    if not isinstance(patch,dict) or 'lines' in patch:
+        raise ValueError('invalid_continuity')
+    named = set(voices) - local
+    known = (scope.get('stage') or {}).get('people', {})
+    added = patch.get('people', [])
+    if not isinstance(added,list) or any(name not in known and name not in added for name in named):
         raise ValueError('unknown_actor')
+    steps = scope.get('local_steps') or []
+    line = steps[-1][2] if steps and steps[-1][0]=='ask' else None
+    if action.get('kind') == 'say':
+        line = action['text']
     if local - set(voices):
         raise ValueError('missing_actual_npc')
     actors, used = {}, set()
+    if line is not None:
+        if _quote(raw.get('prose'), 1) != line:
+            raise ValueError('unverified_dialogue')
+        used.add(1)
+    for name in sorted(named):
+        n = voices[name]
+        _quote(raw.get('prose'), n)
+        if n in used:
+            raise ValueError('unverified_dialogue')
+        used.add(n)
+        patch.setdefault('lines', {})[name] = n
     for aid, p in packets.items():
         if aid not in local:
             # The host computes these actions from the private packet alone.
@@ -207,7 +234,7 @@ def bind_voices(raw, scope, action):
             if action.get('kind') == 'say' and aid not in action.get('targets', []):
                 raise ValueError('unverified_dialogue')
             text = _quote(raw.get('prose'), value)
-            if value in used or (action.get('kind') == 'say' and value == 1):
+            if value in used or steps and steps[-1][0]=='ask':
                 raise ValueError('unverified_dialogue')
             used.add(value)
             if (p.get('cognition') or {}).get('sleeping') or (p.get('civilization') or {}).get('practice_session'):
@@ -219,10 +246,9 @@ def bind_voices(raw, scope, action):
                 raise ValueError('invalid_actor_decision')
             chosen = choices[value][1]
         actors[aid] = {'action':chosen, 'beliefs':[]}
-    if action.get('kind') == 'say':
-        if _quote(raw.get('prose'), 1) != action['text']:
-            raise ValueError('unverified_dialogue')
-        used.add(1)
     if not isinstance(raw.get('prose'), str) or len(used) != len(_QUOTES.findall(raw['prose'])):
         raise ValueError('unverified_dialogue')
-    return {**{k:v for k,v in raw.items() if k != 'voices'}, 'actors':actors}
+    result = {**{k:v for k,v in raw.items() if k != 'voices'}, 'actors':actors}
+    if patch:
+        result['patch'] = patch
+    return result

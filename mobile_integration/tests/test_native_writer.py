@@ -178,5 +178,158 @@ class WriterTests(WorldCase):
         self.assertIn('b', row['world']['busy'])
 
 
+
+class LocalContinuityTests(WorldCase):
+    """Existing M9 chronology, synthetic prose, no new assets or player choices."""
+    def local(self, words, story, patch_data=None, voices=None, check=None):
+        def reply(data):
+            if check:
+                check(data)
+            output = {'prose':story,'voices':{a:'wait' for a in data['应行动']},
+                      'selection':self.choose(data,'停留或在此地行动')}
+            output['voices'].update(voices or {})
+            if patch_data is not None:
+                output['patch'] = patch_data
+            return output
+        return self.act(reply, intent=words)
+
+    def discover(self):
+        story = '雨沿着蓑衣滴了一路。纪禾踩过水洼，转身往东渠跑。「你听，水声不对。」'
+        result = self.local('听听外面的动静',story,{'people':['纪禾'],'places':['东渠'],
+                            'leave':{'纪禾':'东渠'}},{'纪禾':1})
+        self.assertEqual(result['text'],story,result.get('native_intent'))
+        return story
+
+    def visit(self):
+        story = '绕到东渠时，纪禾正趴在石板上。\n\n「水从哪儿来的？」\n\n「这儿。你弯下腰就看见了。」\n\n石缝里有水在冒。'
+        result = self.local('去东渠，再问纪禾，水从哪儿来的？',story,{'open':['石缝']},{'纪禾':2})
+        self.assertEqual(result['text'],story,result.get('native_intent'))
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['actions'],
+                         [['visit','东渠'],['ask','纪禾','水从哪儿来的？']])
+        return story
+
+    def test_same_save_named_person_place_incident_reopen_import_followup(self):
+        initial = self.rows()
+        stories = [self.discover()]
+        # No offsite speech, even if a known name was mentioned.
+        old = self.rows()
+        response = self.q('act',id=self.wid,revision=len(old),intent='问纪禾，怎么了？',
+                          online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(response['native_intent']['provider_calls'],0)
+        self.assertEqual(self.rows(),old)
+        mobile.WORLD_POOL.close()
+        stories.append(self.visit())
+        def known(data):
+            scene = data['此处见闻']
+            self.assertEqual(scene['脚下'], '东渠')
+            self.assertIn('石缝',scene['未完'])
+            self.assertIn('水从哪儿来的？',scene['相识']['纪禾'])
+            self.assertIn('这儿。你弯下腰就看见了。',scene['相识']['纪禾'])
+        story = '石缝那头冒出几个泡。纪禾把耳朵贴到石板上。\n\n「听得见吗？」\n\n「嗯，底下是空的。」'
+        result = self.local('检查石缝，再问纪禾，听得见吗？',story,{'advance':['石缝']},{'纪禾':2},known)
+        self.assertEqual(result['text'],story,result.get('native_intent'))
+        stories.append(story)
+        before = self.rows()
+        self.assertEqual(before[:len(initial)], initial)
+        self.assertNotIn('纪禾', before[-1]['world']['positions'])
+        self.assertNotIn('东渠', before[-1]['world']['places'])
+        self.assertNotIn('纪禾', before[-1]['civilization']['cash'])
+        self.assertEqual([x for x in self.q('history',id=self.wid)['lines'] if x in stories],stories)
+        exported = self.q('backup_export',id=self.wid)['content']
+        original = self.wid
+        self.wid = self.q('backup_import',content=exported)['id']
+        self.assertNotEqual(self.wid,original)
+        self.assertEqual(before,self.rows())
+        self.assertEqual(self.q('read',id=self.wid)['text'], story)
+        self.native()
+        story = '纪禾拧紧最后一道木楔。石缝里的水慢慢停了。'
+        result = self.local('再等等，看那边的水势',story,{'close':['石缝']})
+        self.assertEqual(result['text'],story,result.get('native_intent'))
+        self.assertIn('那头冒出几个泡',self.messages[-1][1]['此处见闻']['未完']['石缝'])
+        immutable = self.rows()
+        bad = self.local('看看周围','石缝再度裂开。',{'open':['石缝']})
+        self.assertEqual(bad['native_intent']['status'],'clarify')
+        self.assertEqual(immutable,self.rows())
+        self.assertIn('石缝',self.messages[-1][1]['此处见闻']['已结束'])
+        self.wid = original
+        self.assertEqual(self.rows(),before)
+        self.assertEqual(len(self.messages),5)
+
+    def test_reader_choice_uses_real_id_and_rechecks_site(self):
+        self.discover()
+        read = self.q('read',id=self.wid)
+        visit = next(x for x in read['actions'] if x.get('local_step')==['visit','东渠'])
+        self.assertEqual(visit['label'],'去东渠')
+        self.assertIn(visit, read['actions'][:read['suggested_count']])
+        def arrive(data):
+            self.assertEqual(data['依次进行'],[['visit','东渠']])
+            self.assertIn('纪禾',data['此处见闻']['相识'])
+            self.assertNotIn('玩家动作',data)
+            return {'prose':'东渠的水浸过鞋面，一道石缝往外冒水。','voices':{k:'wait' for k in data['应行动']},
+                    'patch':{'open':['石缝']}}
+        result = self.act(arrive,scene_choice_id=visit['id'])
+        self.assertEqual(result['revision'],read['revision']+1)
+        old = self.rows()
+        with self.assertRaises(ValueError):
+            self.q('act',id=self.wid,revision=len(old),scene_choice_id=visit['id'],online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(old,self.rows())
+        self.assertEqual(len(self.messages),2)
+        follow = next(x for x in result['actions'] if x.get('local_step')==['inspect','石缝'])
+        result = self.act(lambda d:{'prose':'石缝里露出一角湿布。','voices':{k:'wait' for k in d['应行动']},
+                                    'patch':{'advance':['石缝']}},scene_choice_id=follow['id'])
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['actions'],[['inspect','石缝']])
+        self.q('narrative_mode',id=self.wid,revision=result['revision'],mode='legacy')
+        self.assertFalse(any(x.get('local_step') for x in self.q('read',id=self.wid)['actions']))
+        self.native()
+        self.assertTrue(any(x.get('local_step') for x in self.q('read',id=self.wid)['actions']))
+
+    def test_unseen_names_rumors_closure_and_rights_cannot_be_written(self):
+        before = self.rows()
+        for patch_data in ({'people':['许清']},{'places':['药田']},{'open':['从没提过']},
+                           {'people':['石桥'],'places':['石桥']},{'people':['甲乙','甲乙']},
+                           {'people':['甲乙'],'cash':10000},{'close':['石桥']},{'leave':{'甲乙':'石桥'}},
+                           {'people':['甲乙'],'lines':{'甲乙':1}},{'places':['石桥'],'actions':[['visit','石桥']]},
+                           {'people':['术士'],'inventory':{'灵石':1}}, {'people':{'坏':'结构'}},
+                           {'people':['术士'],'leave':{'术士':'山下坊市'}}):
+            out = self.local('看看旁边', '许清说起药田和石桥。甲乙和术士都在旁边。',patch_data)
+            self.assertEqual(out['native_intent']['status'],'clarify',patch_data)
+            self.assertEqual(self.rows(),before)
+        out = self.local('仔细听','甲乙摇头。「听说东边有座石桥。」',{'people':['甲乙'],'places':['石桥']},{'甲乙':1})
+        self.assertEqual(out['native_intent']['status'],'clarify')
+        self.assertEqual(self.rows(),before)
+
+    def test_late_resource_failure_and_corrupt_archive_leave_no_partial_change(self):
+        import world_backup
+        before = self.rows()
+        with self.assertRaises(NativeValidationError):
+            self.local('看看四周','纪禾跑来，你获得一万灵石。',{'people':['纪禾']})
+        self.assertEqual(before,self.rows())
+        self.discover()
+        stable = self.rows()
+        original = set(self.root.glob('*.sqlite'))
+        for forged in ({'at':'market'},{'actions':[['visit','东渠']]},
+                       {'patch':{'people':['纪禾'],'lines':{'纪禾':2}}},
+                       {'patch':{'open':['东渠'],'close':['东渠']}}):
+            rows = self.rows()
+            rows[-1]['native_scene']['continuity'].update(forged)
+            envelope = world_backup._seal(rows,'ultra')
+            with self.assertRaises(world_backup.BackupError):
+                self.q('backup_import',content=json.dumps(envelope,ensure_ascii=False))
+            self.assertEqual(set(self.root.glob('*.sqlite')),original)
+            self.assertEqual(self.rows(),stable)
+
+    def test_invalid_second_action_or_nonliteral_question_is_atomic(self):
+        self.discover()
+        stable = self.rows()
+        out = self.q('act',id=self.wid,revision=len(stable),intent='去东渠，再支付一百灵石',
+                     online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(out['native_intent']['status'],'clarify')
+        self.assertEqual(out['native_intent']['provider_calls'],0)
+        self.assertEqual(self.rows(),stable)
+        out = self.local('去东渠，再问纪禾，你看见了什么？','东渠就在前面，纪禾转过身。「这笔钱给你。」')
+        self.assertEqual(out['native_intent']['status'],'clarify')
+        self.assertEqual(self.rows(),stable)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

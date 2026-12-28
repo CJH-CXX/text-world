@@ -523,6 +523,12 @@ class LiteWorld:
         current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[]),
                  'inventory':v.get('inventory',{}),'cash':v.get('cash'),
                  'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}}
+        from ane_engine.native_continuity import project,visible
+        stage=project(rows,player,w.get('place'))
+        public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
+                                 and not (own.get('cognition') or {}).get('sleeping'))
+        public['local_scene']=visible(stage,query,context.get('local_steps',[]))
+        public['local_steps']=context.get('local_steps',[])
         public['clock']=narrative._time(own['time'])
         locations=(state.get('world') or {}).get('places',{})
         public['location']=(locations.get(w.get('place')) or {}).get('label')
@@ -530,7 +536,7 @@ class LiteWorld:
                                      if (locations.get(r['to']) or {}).get('label')}
         public['action_labels']={k:x['label'] for kind in ('jobs','practice_courses','recipes')
                                  for k,x in v.get(kind,{}).items() if x.get('label')}
-        scoped={**context,'player':player,'public':{**public,'current_player_state':current},
+        scoped={**context,'stage':stage,'player':player,'public':{**public,'current_player_state':current},
                 'offstage':lambda aid:RuleAgent()(deepcopy(others[aid])),
                 'actors':{k:_model_packet(p) for k,p in others.items()},
                 'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
@@ -581,6 +587,23 @@ class LiteWorld:
                 packet['if_selected_recipient']={k:v for k,v in conditional.items() if k not in ('text','speaker','condition')}
             probe_by_actor[aid]=packet
         pre_scope,pre_actors,_=self._native_memory_scope(player,len(before),context,list(probe_by_actor.values()))
+        # The host can bind named local actions to one ordinary, advancing
+        # time event. No M9 holdings, permissions or route edges are created.
+        from ane_engine.native_continuity import player_steps
+        try:
+            steps=player_steps(pre_scope['stage'],words)
+            if steps:
+                if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
+                context={**context,'local_steps':steps}
+                pre_scope['local_steps']=steps
+                from ane_engine.native_continuity import visible
+                pre_scope['public']['local_steps']=steps
+                pre_scope['public']['local_scene']=visible(pre_scope['stage'],words,steps)
+                candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
+                by_id={c['id']:c for c in candidates}
+        except ValueError:
+            return {'status':'clarify','clarification':'地点、人物或事情已经变了，请确认你要去哪里、找谁。','provider_calls':0,
+                    'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
         # Reuse the native fixed-action request compactor for relevant lore,
         # typed uncertainty and owner-only memory. No model call here.
         prepared,_=_prepare(pre_scope,{'kind':'wait'})
@@ -620,7 +643,7 @@ class LiteWorld:
         try:
             normalization=[]
             scene=normalize_scene_fields({k:v for k,v in raw.items() if k not in ('status','selection')},normalization)
-            if set(scene)-{'prose','actors','new_facts','assertions','voices'} or 'prose' not in scene:
+            if set(scene)-{'prose','actors','new_facts','assertions','voices','patch'} or 'prose' not in scene:
                 raise ValueError('invalid scene envelope')
             scene.setdefault('new_facts',[]);scene.setdefault('assertions',[])
             if not isinstance(selected,dict) or set(selected)!={'id','args'} or selected['id'] not in by_id:raise ValueError('unknown candidate')
@@ -671,6 +694,7 @@ class LiteWorld:
             if proposal.get('status')!='candidate':
                 diagnostic=proposal_diagnostic(proposal);raise ValueError('invalid scene')
             scene={'prose':proposal['draft_prose'],'actors':proposal['actors'],'new_facts':proposal['new_facts'],'assertions':proposal['assertions']}
+            if 'patch' in proposal:scene['patch']=proposal['patch']
         except (ValueError,TypeError,KeyError,StopIteration):
             return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
         return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
@@ -689,7 +713,7 @@ class LiteWorld:
         if any(prepared.get(k)!=v for k,v in safety.items()) or safety['requires_confirmation'] and confirmed is not True:
             raise ValueError('native candidate requires explicit confirmation')
         return self.native_step(player,action,expected_revision,context=prepared['context'],provider=None,cancel=cancel,_prepared=prepared)
-    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None,_prepared=None):
+    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None,_prepared=None,local_step=None):
         '''Experimental one-call scene proposal then transactional settlement.
         Unlike normal NPC routing, the narrative and all exact due intents
         are proposed together. The legacy engine still settles actual state.
@@ -700,9 +724,18 @@ class LiteWorld:
         if not isinstance(context,dict) or (provider is None and _prepared is None) or not isinstance(action,dict):raise ValueError('native scene context unavailable')
         stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
         if stopped():raise ValueError('native scene cancelled')
+        if _prepared is None and context.get('local_steps'):
+            raise ValueError('local actions require a player request')
+        if local_step is not None:
+            if _prepared is not None or action!={'kind':'wait'}:raise ValueError('invalid_continuity')
+            context={**context,'local_steps':[local_step]}
         stored={}
         def decide(packets):
             scoped,others,own=self._native_memory_scope(player,before,context,packets)
+            if local_step is not None:
+                from ane_engine.native_continuity import options
+                if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'])]:
+                    raise ValueError('invalid_continuity')
             fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
             _action_safe(own,fixed['action'])
             def valid(aid,a,b):
@@ -713,6 +746,9 @@ class LiteWorld:
                 except (ValueError,KeyError,TypeError):return False
             if _prepared is not None:
                 from intent import action_catalogue,materialize
+                from ane_engine.native_continuity import player_steps
+                if player_steps(scoped['stage'],_prepared['words'])!=context.get('local_steps',[]):
+                    raise ValueError('invalid_continuity')
                 selected=_prepared['selection']
                 candidate=next((c for c in action_catalogue(own) if c['id']==selected['id']),None)
                 if candidate is None or materialize(own,candidate,selected['args'])!=fixed['action']:
@@ -735,6 +771,9 @@ class LiteWorld:
             claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
             stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
                 'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            if proposal.get('patch') or scoped.get('local_steps'):
+                from ane_engine.native_continuity import envelope
+                stored['meta']['continuity']=envelope(scoped['stage'],scoped.get('local_steps',[]),proposal.get('patch',{}))
             return [results[p['actor']] for p in packets]
         def finalize(event):
             if stopped():raise ValueError('native scene cancelled')
