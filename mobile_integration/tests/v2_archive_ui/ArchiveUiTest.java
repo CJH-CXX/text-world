@@ -103,6 +103,10 @@ public class ArchiveUiTest {
         assertTrue(delta.contains("Moonstone +6"));assertTrue(delta.contains("物品 +3"));assertTrue(delta.contains("物品 +5"));
         assertFalse(delta.contains("unknown_sku"));assertFalse(delta.contains("private_灵石"));
         assertTrue(ReaderLine.shopNames(a.view,"not-current-world").isEmpty());
+        JSONObject studied=new JSONObject().put("title","已使用物品")
+            .put("delta",new JSONObject().put("coded_item",-1))
+            .put("effect",new JSONObject().put("kind","knowledge").put("topic","herbal_knowledge"));
+        assertEquals("Moonstone -1　研读 · 药草知识",ReaderLine.receipt(studied,names));
         System.out.println("PASS actual reader keeps eight-card catalogue out of prose, separate archive shortcut, masked internal receipt labels");
     }
     @Test public void realArchive()throws Exception{
