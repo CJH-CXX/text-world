@@ -170,6 +170,12 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             return true;
         }),"icon count, label or tap area");
         await(()->show(last),"prose did not render");
+        need(nativeRead.getBoolean("scene_focus")&&nativeRead.getInt("suggested_count")==0,
+             "routine chapter unexpectedly promoted an action");
+        await(()->show("全部行动"),"full action catalogue missing");
+        need(ui(()->find(activity.root,"下一步")==null&&find(activity.root,"多选")==null),
+             "ordinary reply opened a choice list");
+        click("全部行动");
         await(()->show(choice),"real scene option did not render");
         capture(name,report);
         phase=name+"_select";

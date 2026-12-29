@@ -179,7 +179,8 @@ def scene(w,panel=None,cards=None):
  if narrative_mode(w)=='native':
   from ane_engine.native_continuity import reader_stage
   from scene_choices import local_choices
-  bundle=local_choices(bundle,packet,reader_stage(w.kernel,'a',(packet.get('world') or {}).get('place')))
+  chapter=record(w.kernel,bundle['revision']).get('native_scene')
+  bundle=local_choices(bundle,packet,reader_stage(w.kernel,'a',(packet.get('world') or {}).get('place')),chapter)
  return bundle
 def card_catalogue(w,panel=None,cards=None):
  # All rows originate from the same current server-bound reader projection.
@@ -417,7 +418,7 @@ def read(w,id,root,client=None,events=None):
  if continuity and seq<=imported.get('portable_anchor',0):
   text=continuity['text'];source='已确认接续档案' if continuity['can_continue_import'] else '已知事件回顾'
   output={'text':text,'passage_id':''};ep={'literary_status':'imported_continuation','literary_reason':'portable_archive_no_new_opening','provider_calls':0}
- return {**imported,**book(w,id,root),'survival':m.get('daily_life')=='survival-v1','narrative_mode':narrative_mode(w),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
+ return {**imported,**book(w,id,root),'survival':m.get('daily_life')=='survival-v1','narrative_mode':narrative_mode(w),'revision':total,'text':text,'source':source,'passage':output.get('passage_id',''),'episode':episodes.summary(ep),'episode_options':options,'chapter_after':span,'chapter_through':seq,'chapter_source':episodes.source(w.kernel,seq),'chapter_card_refs':chapter_refs,'settlement_notices':settlement_notices_for(w,span if seq==total else seq,total) if imported.get('domain') else [],'advance':progress,'practice_goals':pg,'currency_name':coin,'worldtime':w.view('a')['time'],'actions':aa,'suggested_count':len(choices['primary']),'scene_focus':choices.get('scene_focus',False),'people':people,'panel':panel,'system_cards':cards,'display_cards':display,'actor_card_refs':actor_card_refs(people,display),'card_refs':card_refs(cards,display),'submission':_read_submission(root,id,total),'usage':totals(root)}
 
 def brief(m):
  """Only author-facing public names, confirmed/suggested settings and pending rules. No NPC private profiles in UI DTO."""

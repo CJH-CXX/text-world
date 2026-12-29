@@ -35,6 +35,15 @@ public final class SceneMenuTest {
         SceneMenu places=new SceneMenu(mixed);
         check(places.primary==4&&places.order.subList(0,4).containsAll(Arrays.asList(4,5)),"local choices hidden behind routine wait");
         check(places.order.get(4)==0,"routine choice index changed");
-        System.out.println("PASS 7 SceneMenu assertions including local routes, incident follow-up and stable indices.");
+        JSONObject view=new JSONObject().put("narrative_mode","native").put("scene_focus",true).put("suggested_count",0);
+        SceneMenu quiet=new SceneMenu(mixed,view);
+        check(quiet.primary==0,"generic actions reappeared after a self-contained reply");
+        check(quiet.order.equals(Arrays.asList(0,1,2,4,5)),"lost an expandable action");
+        JSONArray fork=new JSONArray().put(follow).put(visit).put(mixed.get(1)).put(mixed.get(2));
+        SceneMenu current=new SceneMenu(fork,view.put("suggested_count",2));
+        check(current.primary==2&&current.order.equals(Arrays.asList(0,1,2,3)),"local fork displaced by unrelated suggestions");
+        SceneMenu old=new SceneMenu(fork,view.put("narrative_mode","legacy"));
+        check(old.primary==4,"legacy presentation changed");
+        System.out.println("PASS 11 SceneMenu assertions including quiet chapters, local choices and stable indices.");
     }
 }

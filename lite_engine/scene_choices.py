@@ -388,7 +388,29 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
     return {'schema':SCHEMA,'actor':actor,'revision':revision,'primary':primary,'more':more}
 
 
-def local_choices(bundle, packet, stage):
+def _decision_steps(chapter):
+    """Fresh, witnessed opportunities, never the actor's whole world map.
+
+    Use the accepted patch, not prose matching, hidden facts or predictions.
+    Actual options are still intersected with the current executable list.
+    """
+    local=chapter.get('continuity') or {}
+    patch=local.get('patch') or {}
+    done={tuple(step[:2]) for step in local.get('actions',[])}
+    incidents=set(patch.get('open',())) | set(patch.get('advance',()))
+    sites=patch.get('places',[])
+    leads={('inspect',name) for name in incidents}
+    # One background landmark on its own is not a fork. A departure gives
+    # the player a concrete reason to take even a previously known route.
+    if incidents or len(sites)>1:
+        leads.update(('visit',name) for name in sites)
+    leads.update(('visit',dest) for dest in patch.get('leave',{}).values())
+    for target,_ in patch.get('follow',{}).values():
+        leads.update((('visit',target),('inspect',target)))
+    return leads-done
+
+
+def local_choices(bundle, packet, stage, chapter=None):
     """Ordinary M9 time still passes while walking to a discovered landmark
     or following an incident. Bind that intent separately from plain wait.
     """
@@ -407,6 +429,14 @@ def local_choices(bundle, packet, stage):
               'requires_confirmation':False,'plan_policy':'stop_after'}
         item['guard']=digest({'local':local,'at':stage['at'],'site':stage['site']})
         extra.append(item)
+    if (chapter and chapter.get('player')==bundle['actor'] and chapter.get('schema')=='tw.native-scene/1'
+            and not (packet.get('world') or {}).get('busy')):
+        # Empty is intentional after a self-contained reply. Keep *every*
+        # bound action available on demand, including a repeat inspection.
+        leads=_decision_steps(chapter)
+        primary=[x for x in extra if tuple(x['local_step']) in leads]
+        more=[x for x in extra if x not in primary]+bundle['primary']+bundle['more']
+        return {**bundle,'primary':primary,'more':more,'scene_focus':True}
     if not extra:
         return bundle
     ranked=extra+bundle['primary']

@@ -547,6 +547,8 @@ final class StoryFlow {
         actions.removeAllViews();confirm.removeAllViews();
         if(actionPending!=null||rewritePending!=null||a.busy)return;
         JSONArray items=a.view.optJSONArray("actions");if(items==null)items=new JSONArray();
+        SceneMenu menu=new SceneMenu(items,a.view);
+        boolean quiet=menu.primary==0&&!menu.order.isEmpty()&&selected.isEmpty()&&extraShown==0;
         LinearLayout tools=a.row();
         JSONObject continuation=a.view.optJSONObject("portable_continuation");
         if(continuation==null||!continuation.optBoolean("can_continue_import")){
@@ -554,6 +556,12 @@ final class StoryFlow {
             tools.addView(a.space(12));
         }
         tools.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
+        if(quiet){
+            tools.addView(smallLink("全部行动",a.ACCENT,()->{
+                showChoices=true;extraShown=5;refreshOptions();
+            }),-2,-2);
+            tools.addView(a.space(12));
+        }
         tools.addView(smallLink("世界档案",a.MUTED,()->a.screen("panel")),-2,-2);
         a.margin(actions,tools,2,5);a.line(actions);
         ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
@@ -561,19 +569,19 @@ final class StoryFlow {
         if(!practiceEntry.isEmpty())
             a.margin(actions,smallLink(practiceEntry,a.ACCENT,()->PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal)),1,2);
         if(items.length()==0)return;
+        if(quiet)return;
         if(!showChoices&&selected.isEmpty()){
             a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
         }
         LinearLayout head=a.row();
-        a.flex(head,a.label("下一步",16,a.TEXT));
+        a.flex(head,a.label(menu.primary==0?"全部行动":"下一步",16,a.TEXT));
         head.addView(smallLink(multiMode?"退出多选":"多选",a.MUTED,()->{
             multiMode=!multiMode;selected.clear();planWarning="";refreshOptions();
         }),-2,-2);
         head.addView(a.space(8));
         head.addView(smallLink("收起",a.MUTED,()->{
-            selected.clear();multiMode=false;planWarning="";showChoices=false;refreshOptions();
+            selected.clear();multiMode=false;planWarning="";extraShown=0;showChoices=false;refreshOptions();
         }),-2,-2);a.margin(actions,head,4,1);
-        SceneMenu menu=new SceneMenu(items);
         int suggested=menu.primary;
         int shown=Math.min(menu.order.size(),suggested+extraShown);
         for(int position=0;position<shown;position++){
@@ -617,7 +625,7 @@ final class StoryFlow {
         if(menu.order.size()>shown){
             a.margin(actions,smallLink("更多行动",a.MUTED,()->{extraShown+=5;refreshOptions();}),2,1);
         }
-        if(extraShown>0&&menu.order.subList(0,suggested).containsAll(selected.keySet())){
+        if(suggested>0&&extraShown>0&&menu.order.subList(0,suggested).containsAll(selected.keySet())){
             a.margin(actions,smallLink("收起更多行动",a.MUTED,()->{extraShown=0;refreshOptions();}),2,1);
         }
         if(!planWarning.isEmpty())a.margin(actions,a.text(planWarning,13,a.WARNING),4,3);

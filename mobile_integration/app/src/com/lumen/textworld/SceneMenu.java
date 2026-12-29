@@ -38,7 +38,8 @@ final class SceneMenu {
         if("civ_socialize".equals(kind))return "talk:"+action.optString("target");
         return kind+":"+row.optString("label");
     }
-    SceneMenu(JSONArray rows){
+    SceneMenu(JSONArray rows){this(rows,null);}
+    SceneMenu(JSONArray rows,JSONObject view){
         Set<String> seenIds=new HashSet<>(),intents=new HashSet<>(),labels=new HashSet<>();
         Map<String,Integer> categories=new HashMap<>();
         List<Integer> all=new ArrayList<>();
@@ -47,6 +48,16 @@ final class SceneMenu {
             if(item==null||kind(item).isEmpty()||item.optString("label").trim().isEmpty())continue;
             String id=item.optString("id");
             if(id.isEmpty()||seenIds.add(id))all.add(i);
+        }
+        // A native chapter can legitimately end without a decision. Never
+        // backfill a quiet scene from the full catalogue, even if it is long.
+        if(view!=null&&view.optBoolean("scene_focus",false)&&"native".equals(view.optString("narrative_mode"))){
+            int count=Math.max(0,Math.min(5,view.optInt("suggested_count",0)));
+            order.addAll(all);
+            int n=0;
+            for(int index:all)if(index<count)n++;
+            primary=n;
+            return;
         }
         // Respect the engine's actor-scoped ranking within a category. Show breadth
         // before another similar interaction. Never invent options to fill a quota.
