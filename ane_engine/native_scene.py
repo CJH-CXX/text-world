@@ -275,7 +275,7 @@ def normalize_visible_dialogue(prose,action,actors,player,issues,extra=()):
     if repaired:issues.append(_issue('P1','exact_dialogue_restored','prose',True))
     return prose
 
-def validate_proposal(raw,context,*,action,validator=None):
+def validate_proposal(raw,context,*,action,validator=None,voice_parts=None):
     """Classify proposal only; no player/NPC actions or new facts are executed here.
 
     P0 is a state/agency/privacy/schema violation. P1 optional omissions may
@@ -293,6 +293,7 @@ def validate_proposal(raw,context,*,action,validator=None):
         diagnostic=native_diagnostic('envelope',[str(exc)])
         code=diagnostic['codes'][0]
         return _result('rejected',[_issue('P0',code if code!='unknown_validation_failure' else 'invalid_envelope','root')])
+    voice_parts=raw.pop('voice_parts',voice_parts)
     if set(raw)-{'prose','actors','new_facts','assertions','patch'}:
         return _result('rejected',[_issue('P0','unknown_top_level_fields','root')])
     prose=raw.get('prose')
@@ -348,7 +349,16 @@ def validate_proposal(raw,context,*,action,validator=None):
         from .native_continuity import check_presence
         try:check_presence(context['stage'],prose)
         except ValueError:fail('invalid_continuity','prose')
-    prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues,extra)
+    if voice_parts is None:
+        prose=normalize_visible_dialogue(prose,packet['action'],actors,packet['player'],issues,extra)
+    else:
+        from .native_continuity import verify_voice_parts
+        try:
+            actions={k:v['action'] for k,v in actors.items()}
+            actions[packet['player']]=packet['action']
+            verify_voice_parts(prose,packet['player'],actions,voice_parts,extra)
+        except (TypeError,ValueError,KeyError):
+            fail('unverified_dialogue','prose')
     if isinstance(prose,str) and len(prose)>12000:fail('invalid_prose','prose')
     if isinstance(prose,str) and any(t in prose for t in privacy['reader_hidden']-disclosed):
         fail('private_text_in_public_prose','prose')
@@ -397,6 +407,7 @@ def validate_proposal(raw,context,*,action,validator=None):
             seen.add(claim['key']);assertions.append(deepcopy(claim))
     if any(x['level']=='P0' or x['level']=='P1' and not x['repaired'] for x in issues):return _result('rejected',issues)
     result=_result('candidate',issues,prose=prose.strip(),actors=actors,new_facts=facts,assertions=assertions)
+    if voice_parts:result['voice_parts']=deepcopy(voice_parts)
     if patch:result['patch']=deepcopy(patch)
     return result
 

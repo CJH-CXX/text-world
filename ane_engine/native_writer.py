@@ -11,7 +11,7 @@ from copy import deepcopy
 from .native_memory import RECENT_SCENES, recall_topic, terms
 
 CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
-返回 JSON：prose 是完整小说。每人本轮对话合在一个「」内，玩家发言排第一。voices 的键用「在场」人物代号（如 b），值用一个整数引语序号（从1起，含玩家的话）或可选动作代号；只有「此处见闻」中新遇见的本地人物才用姓名，无人填 {}。
+返回 JSON：prose 是完整小说。玩家原话用第一句「」。voices 用在场代号或本地姓名，值为引语序号（从1起，含玩家）或可选动作代号。同一人分开说的各句按序列全，如 [2,3]。无人填 {}。
 有变化才给 patch，名称须在引语外原样出现。people、places、open 是新遇见的人、附近地点、事件名数组，advance、close 为推进、结束的事件名数组。leave 按人名记本地去处。自行往返或留下查事用 follow 按人名记 [地点或事件名,所需分钟]，不预写结果。"""
 FREE_PROMPT = CORE_PROMPT + """
 最后给 selection，id 为当前动作的数字序号，args 只填列明参数；说话时 targets 用人物代号数组，line 是玩家引语序号，受话人也列入 voices。格式例（代号与序号换成当前列表的值）：{"prose":"「问题？」「回答。」","voices":{"b":2},"selection":{"id":1,"args":{"targets":["b"],"line":1}}}。探访、观察和本地交谈选停留。discover 和 meet 分别在 places 和 people 核实，见不到就停。意图不明只回 {"status":"clarify"}，做不到只回 {"status":"unsupported"}。"""
@@ -248,6 +248,8 @@ def bind_voices(raw, scope, action):
     Legacy full packets still require exact actor coverage. Neither protocol
     permits the writer to speak for a hidden resident in the compact view.
     """
+    if 'voice_parts' in raw:
+        raise ValueError('invalid_actor_map')
     if 'voices' not in raw:
         return raw
     voices = raw['voices']
@@ -289,7 +291,12 @@ def bind_voices(raw, scope, action):
         line = action['text']
     if local - set(voices):
         raise ValueError('missing_actual_npc')
-    actors, used = {}, set()
+    from .native_continuity import _voice_lines
+    prose=raw.get('prose')
+    if not isinstance(prose,str):
+        raise ValueError('unverified_dialogue')
+    quotes=[next(x for x in m.groups() if x is not None) for m in _QUOTES.finditer(prose)]
+    actors, used, parts = {}, set(), {}
     if line is not None:
         if _quote(raw.get('prose'), 1) != line:
             raise ValueError('unverified_dialogue')
@@ -307,13 +314,15 @@ def bind_voices(raw, scope, action):
             actors[aid] = scope['offstage'](aid)
             continue
         value = voices[aid]
-        if type(value) is int:
+        if type(value) is int or isinstance(value,list):
             if action.get('kind') == 'say' and aid not in action.get('targets', []):
                 raise ValueError('unverified_dialogue')
-            text = _quote(raw.get('prose'), value)
-            if value in used or steps and steps[-1][0] in ('ask','meet'):
+            if steps and steps[-1][0] in ('ask','meet'):
                 raise ValueError('unverified_dialogue')
-            used.add(value)
+            lines=_voice_lines(quotes,value,used)
+            text='\n'.join(lines)
+            if len(lines)>1:
+                parts[aid]=list(value)
             if (p.get('cognition') or {}).get('sleeping') or (p.get('civilization') or {}).get('practice_session'):
                 raise ValueError('invalid_actor_decision')
             chosen = {'kind':'say','text':text,'targets':[player]}
@@ -323,9 +332,11 @@ def bind_voices(raw, scope, action):
                 raise ValueError('invalid_actor_decision')
             chosen = choices[value][1]
         actors[aid] = {'action':chosen, 'beliefs':[]}
-    if not isinstance(raw.get('prose'), str) or len(used) != len(_QUOTES.findall(raw['prose'])):
+    if len(used)!=len(quotes):
         raise ValueError('unverified_dialogue')
     result = {**{k:v for k,v in raw.items() if k != 'voices'}, 'actors':actors}
+    if parts:
+        result['voice_parts']=parts
     if patch:
         result['patch'] = patch
     return result

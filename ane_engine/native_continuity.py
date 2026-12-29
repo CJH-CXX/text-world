@@ -110,6 +110,51 @@ def _follow(stage, name, plan, prose, revision):
                                  version=event['revision'] if event else None)
 
 
+def _voice_lines(quotes, value, used, limit=2000):
+    """Resolve only ordered, explicitly listed quotations. No inferred gaps."""
+    ids = value if isinstance(value, list) else [value]
+    if not ids or len(ids)>len(quotes):
+        raise ValueError('unverified_dialogue')
+    lines=[]
+    previous=0
+    for n in ids:
+        if type(n) is not int or not previous<n<=len(quotes) or n in used or not quotes[n-1].strip():
+            raise ValueError('unverified_dialogue')
+        used.add(n)
+        previous=n
+        lines.append(quotes[n-1])
+    if len('\n'.join(lines))>limit:
+        raise ValueError('unverified_dialogue')
+    return lines
+
+
+def verify_voice_parts(prose, player, actions, parts, extra=()):
+    """Rebind a split reply to its one settled speech, on preview and replay."""
+    if not isinstance(prose,str) or not isinstance(parts,dict) or not parts:
+        raise ValueError('unverified_dialogue')
+    quotes=[next(x for x in m.groups() if x is not None) for m in _QUOTE.finditer(prose)]
+    if re.search(r'"[^"\n]*"',_QUOTE.sub('',prose)):
+        raise ValueError('unverified_dialogue')
+    used=set()
+    own=actions[player]
+    if own.get('kind')=='say':
+        if not quotes or quotes[0]!=own.get('text'):
+            raise ValueError('unverified_dialogue')
+        used.add(1)
+    audible={a:act for a,act in actions.items() if a!=player and act.get('kind')=='say'
+             and player in act.get('targets',[])}
+    for aid,ids in parts.items():
+        act=audible.pop(aid,None)
+        if (not act or act['targets']!=[player] or not isinstance(ids,list) or len(ids)<2
+                or own.get('kind')=='say' and aid not in own.get('targets',[])):
+            raise ValueError('unverified_dialogue')
+        if '\n'.join(_voice_lines(quotes,ids,used))!=act.get('text'):
+            raise ValueError('unverified_dialogue')
+    remaining=[line for i,line in enumerate(quotes,1) if i not in used]
+    if sorted(remaining)!=sorted([act['text'] for act in audible.values()]+list(extra)):
+        raise ValueError('unverified_dialogue')
+
+
 def check_presence(stage, prose):
     """Only guard explicit direct scene attribution. An absent name may
     occur in testimony, as the object of a search or in a recollection.

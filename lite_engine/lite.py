@@ -731,7 +731,8 @@ class LiteWorld:
                 return normalized['action']==a and not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes'))
             # Check privacy for every packet the model actually saw, even a
             # possible recipient who was not selected in the final action.
-            pre=validate_proposal(scene,pre_scope,action=action)
+            voice_parts=scene.pop('voice_parts',None)
+            pre=validate_proposal(scene,pre_scope,action=action,voice_parts=voice_parts)
             if pre.get('status')!='candidate':
                 diagnostic=proposal_diagnostic(pre)
                 raise ValueError('invalid preselection scope')
@@ -745,7 +746,7 @@ class LiteWorld:
                     if not isinstance(belief,dict) or not isinstance(belief.get('evidence'),list) or not all(isinstance(e,str) for e in belief['evidence']):
                         raise ValueError('invalid proposed evidence')
                     belief['evidence']=[aliases.get(e,e) for e in belief['evidence']]
-            proposal=validate_proposal(scene,scoped,action=action,validator=valid)
+            proposal=validate_proposal(scene,scoped,action=action,validator=valid,voice_parts=voice_parts)
             if proposal.get('status')!='candidate':
                 diagnostic=proposal_diagnostic(proposal);raise ValueError('invalid scene')
             scene={'prose':proposal['draft_prose'],'actors':proposal['actors'],'new_facts':proposal['new_facts'],'assertions':proposal['assertions']}
@@ -754,7 +755,7 @@ class LiteWorld:
             return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
         return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
                 'source':narrative.digest(before),'selection':deepcopy(selected),'candidate_label':candidate['label'],'action':deepcopy(action),
-                'scene':deepcopy(scene),'context':deepcopy(context),'words':words,
+                'scene':deepcopy(scene),'context':deepcopy(context),'words':words,'voice_parts':voice_parts,
                 **native_freeform_safety(action,words),'provider_calls':1,'provider_usage':usage,
                 'validation_repairs':native_repairs(normalization+pre['issues']+proposal['issues'])}
     def native_commit_prepared(self,player,prepared,expected_revision,*,confirmed=False,cancel=None):
@@ -814,7 +815,8 @@ class LiteWorld:
                 candidate=next((c for c in action_catalogue(own) if c['id']==selected['id']),None)
                 if candidate is None or materialize(own,candidate,selected['args'])!=fixed['action']:
                     raise ValueError('native candidate conditions changed')
-                proposal=validate_proposal(_prepared['scene'],scoped,action=fixed['action'],validator=valid)
+                proposal=validate_proposal(_prepared['scene'],scoped,action=fixed['action'],validator=valid,
+                                           voice_parts=_prepared.get('voice_parts'))
                 proposal.update(provider_calls=0,provider_usage={})
             else:
                 proposal=create_proposal(provider,scoped,action=fixed['action'],validator=valid)
@@ -832,6 +834,8 @@ class LiteWorld:
             claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
             stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
                 'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            if proposal.get('voice_parts'):
+                stored['meta']['voice_parts']=deepcopy(proposal['voice_parts'])
             if proposal.get('patch') or scoped.get('local_steps'):
                 from ane_engine.native_continuity import envelope
                 stored['meta']['continuity']=envelope(scoped['stage'],scoped.get('local_steps',[]),proposal.get('patch',{}))

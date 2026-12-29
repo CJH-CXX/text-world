@@ -92,6 +92,79 @@ class LiveProtocol(WorldCase):
         self.assertEqual(len(self.messages),n)
         self.assertEqual(self.rows(),before)
 
+    def test_explicit_split_reply_preserves_actual_diagnostic_prose_and_one_action(self):
+        before=self.rows()
+        payload={**RAW_INVALID,'voices':{'许宁':[2,3]}}
+        out=self.act(payload,intent='问许宁，'+QUESTION)
+        self.assertEqual(out['revision'],len(before)+1,out.get('native_intent'))
+        self.assertEqual(out['text'],RAW_INVALID['prose'])
+        event=self.rows()[-1]
+        player,=[r['action'] for r in event['results'] if r['actor']=='a']
+        reply,=[r['action'] for r in event['results'] if r['actor']=='b']
+        self.assertEqual(player,{'kind':'say','text':QUESTION,'targets':['b']})
+        self.assertEqual(reply,{'kind':'say','text':'今晚的活儿是扫小区东边那片落叶，两个小时，现结。\n现在去，四点前就能完。你干不干？','targets':['a']})
+        self.assertEqual(event['native_scene']['voice_parts'],{'b':[2,3]})
+        self.assertEqual(event['civilization']['cash']['a'],before[-1]['civilization']['cash']['a'])
+        self.assertEqual(len(self.messages),1)
+        self.assertFalse(out['suggested_count'])
+        self.assertEqual(self.q('history',id=self.wid,end=len(before)+1)['lines'][-1],RAW_INVALID['prose'])
+        content=self.q('backup_export',id=self.wid)['content']
+        restored=self.q('backup_import',content=content)['id']
+        self.assertEqual(self.q('backup_export',id=restored)['content'],content)
+
+    def test_split_reply_does_not_own_player_line_or_guess_a_quote(self):
+        before=self.rows()
+        for value in ([2],[3,2],[2,2],[1,3],[2,4],[2,True],['2',3],[2,3,4],[],[2,[3]]):
+            with self.subTest(value=value):
+                out=self.act({**RAW_INVALID,'voices':{'许宁':value}},intent='问许宁，'+QUESTION)
+                self.assertEqual(out['native_intent']['status'],'clarify')
+                self.assertEqual(self.rows(),before)
+        invalid={**RAW_INVALID,'voice_parts':{'b':[2,3]}}
+        out=self.act(invalid,intent='问许宁，'+QUESTION)
+        self.assertIn('native_intent',out)
+        self.assertEqual(self.rows(),before)
+
+    def test_split_reply_in_fixed_action_and_resealed_archive(self):
+        import world_backup
+        out=self.act({'prose':RAW_INVALID['prose'],'voices':{'b':[2,3]}},say=QUESTION,target='b')
+        self.assertEqual(out['text'],RAW_INVALID['prose'])
+        stable=self.rows()
+        previous=set(self.root.glob('*.sqlite'))
+        for forged in ({'b':[3,2]},{'b':[1,2,3]},{'b':[2,2]},{'a':[2,3]},{'c':[2,3]}, {},None,'remove'):
+            with self.subTest(forged=forged):
+                rows=self.rows()
+                meta=rows[-1]['native_scene']
+                if forged=='remove':
+                    del meta['voice_parts']
+                else:
+                    meta['voice_parts']=forged
+                backup=world_backup._seal(rows,'ultra')
+                result=json.loads(mobile.dispatch(json.dumps(dict(root=str(self.root),op='backup_import',
+                    content=json.dumps(backup,ensure_ascii=False)),ensure_ascii=False)))
+                self.assertFalse(result['ok'])
+                self.assertEqual(set(self.root.glob('*.sqlite')),previous)
+                self.assertEqual(self.rows(),stable)
+
+    def test_rewritten_player_line_still_requires_one_time_review(self):
+        before=self.rows()
+        changed={**RAW_INVALID,'prose':RAW_INVALID['prose'].replace(QUESTION,'我愿意接这份工。'),
+                 'voices':{'许宁':[2,3]}}
+        result=self.act(changed,intent='继续问许宁，'+QUESTION)
+        review=result['native_intent']
+        self.assertEqual(review['status'],'confirmation_required')
+        self.assertEqual(before,self.rows())
+        self.assertEqual(len(self.messages),1)
+        done=self.q('act',id=self.wid,revision=review['revision'],native_intent_token=review['token'],confirmed=True)
+        self.assertEqual(done['text'],changed['prose'])
+        self.assertEqual(done['revision'],len(before)+1)
+        stable=self.rows()
+        self.assertEqual(stable[-1]['civilization']['cash'],before[-1]['civilization']['cash'])
+        again=json.loads(mobile.dispatch(json.dumps(dict(root=str(self.root),op='act',id=self.wid,
+            revision=done['revision'],native_intent_token=review['token'],confirmed=True))))
+        self.assertFalse(again['ok'])
+        self.assertEqual(len(self.messages),1)
+        self.assertEqual(stable,self.rows())
+
     def test_twenty_turns_alias_replay_archive_and_reopen(self):
         start=self.rows()
         for i in range(20):

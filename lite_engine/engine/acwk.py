@@ -94,20 +94,25 @@ def _native_number(s):
         else:raise ValueError('unknown numeric form')
     return total+section+part
 
-def _native_prose_guard(text, event, prior, player, lore=False, local_lines=()):
+def _native_prose_guard(text, event, prior, player, lore=False, local_lines=(), voice_parts=None):
     """Conservative explicit-claim checks, not general language entailment.
     Quoted testimony is allowed only as exact, currently observable speech.
     Major uncovered effects must stay hypotheses; numeric gains are checked
     against actual resource deltas, not merely model-supplied assertions.
     """
-    visible=[r['action']['text'] for r in event['results'] if r['status']=='accepted' and r['action']['kind']=='say' and (r['actor']==player or player in r['action']['targets'])]
-    visible.extend(local_lines)
-    matches=[next(v for v in m.groups() if v is not None) for m in _NATIVE_QUOTE.finditer(text)]
-    if local_lines:
-        check(sorted(matches)==sorted(visible),'native prose invented dialogue')
-    check(all(t in visible for t in matches),'native prose invented dialogue')
-    if not lore:
-        check(all(q in matches for q in visible),'native prose omitted actual dialogue')
+    if voice_parts is not None:
+        from ane_engine.native_continuity import verify_voice_parts
+        actions={r['actor']:r['action'] for r in event['results'] if r['status']=='accepted'}
+        verify_voice_parts(text,player,actions,voice_parts,local_lines)
+    else:
+        visible=[r['action']['text'] for r in event['results'] if r['status']=='accepted' and r['action']['kind']=='say' and (r['actor']==player or player in r['action']['targets'])]
+        visible.extend(local_lines)
+        matches=[next(v for v in m.groups() if v is not None) for m in _NATIVE_QUOTE.finditer(text)]
+        if local_lines:
+            check(sorted(matches)==sorted(visible),'native prose invented dialogue')
+        check(all(t in visible for t in matches),'native prose invented dialogue')
+        if not lore:
+            check(all(q in matches for q in visible),'native prose omitted actual dialogue')
     bare=_NATIVE_QUOTE.sub('',text)
     check(not _NATIVE_PLAYER_CONTROL.search(bare),'native prose invents player decision')
     check(not _NATIVE_REALM.search(bare),'native prose claims unsupported realm or major relationship change')
@@ -144,7 +149,7 @@ def validated_native_scene(meta,event,prior,player):
     before append, including on native backup replay. Prose/lore have no
     executable rights: unknown or subjective facts remain non-objective.
     """
-    check(isinstance(meta,dict) and set(meta)-{'continuity'}=={'schema','player','prose','new_facts','assertions','claims'} and meta['schema']=='tw.native-scene/1' and meta['player']==player,'invalid native scene envelope')
+    check(isinstance(meta,dict) and set(meta)-{'continuity','voice_parts'}=={'schema','player','prose','new_facts','assertions','claims'} and meta['schema']=='tw.native-scene/1' and meta['player']==player,'invalid native scene envelope')
     text=meta['prose']
     check(isinstance(text,str) and 0<len(text.strip())<=12000 and not re.search(r'</?(?:think|analysis|reasoning)\b',text,re.I) and all(ord(c)>=32 or c in '\r\n\t' for c in text),'invalid native prose')
     # A native chapter must match real action outcomes, not promise effects of
@@ -170,7 +175,9 @@ def validated_native_scene(meta,event,prior,player):
     if 'continuity' in meta:
         from ane_engine.native_continuity import settled_lines
         local_lines=settled_lines(meta,prior,event,player)
-    _native_prose_guard(text,event,prior,player,local_lines=local_lines)
+    if 'voice_parts' in meta:
+        check(isinstance(meta['voice_parts'],dict) and meta['voice_parts'],'invalid native voice bindings')
+    _native_prose_guard(text,event,prior,player,local_lines=local_lines,voice_parts=meta.get('voice_parts'))
     facts=meta['new_facts'];seen=set();established=native_scene_index(prior)
     check(isinstance(facts,list) and len(facts)<=32,'invalid native facts')
     for f in facts:
