@@ -46,3 +46,37 @@ def label_panel(panel,currency):
             if ident=='status' and row.get('label')=='资产':row['label']='资产（'+unit+'）'
             if ident in ('jobs','trades','loans') and any(k in row for k in ('wage','unit_price','price','repayment','outstanding')):row['currency']=unit
     return p
+
+# Only presentation: no new container, weight, conversion or ledger effect.
+_RESOURCE_NAMES={'food':'食物','water':'饮水','水':'饮水','herbs':'药草',
+ 'wood':'木材','materials':'材料','parts':'零件','tw_merit':'贡献点'}
+def resource_quantity(label,amount,currency=None):
+    label=_RESOURCE_NAMES.get(label,label)
+    if label=='贡献点':return str(amount)+'贡献点'
+    if label=='食物' and currency in ('灵石','铜钱','银两'):label='口粮'
+    # An abstract inventory count is a portion, not a bottle, cup, gram or
+    # physical item. For water/loose material in narrative simply omit count.
+    return label+' ×'+str(amount)
+
+def resource_prose(sentence,kind,*,fact_mode=False):
+    """Only the collector's controlled amount slots. Never rewrite quotes,
+    author prose, arbitrary IDs or stored event text."""
+    if kind not in ('civ_buy','civ_offer','civ_harvest','civ_consume','civ_deposit','civ_withdraw','environment','resource_shock','routine_summary'):return sentence
+    def replace(m):
+        count,label=m.group(1),m.group(2)
+        label=_RESOURCE_NAMES.get(label,label)
+        if label=='贡献点':return count+'贡献点'
+        if not fact_mode and kind in ('civ_harvest','civ_consume','routine_summary') and label in ('饮水','食物','药草','木材','材料'):
+            return '一些'+label
+        if label=='饮水':return count+'份饮水'
+        return count+'份'+label
+    sentence=re.sub(r'(\d+)单位([^。；，、：]+)',replace,sentence)
+    if not fact_mode and kind in ('civ_harvest','civ_consume'):
+        sentence=sentence.replace('收集了一些饮水','取了些水').replace('用掉了一些饮水','喝了些水').replace('用掉了一些食物','吃了些东西')
+    # A stock shock is a real change, but its abstract balance is not prose.
+    if kind=='resource_shock':
+        sentence=re.sub(r'库存明确减少了\d+单位','存量有所减少',sentence)
+    if kind=='routine_summary':
+        sentence=re.sub(r'在这段时间共有(\d+)次同类已结算日常记录[：:]','这段时间反复',sentence)
+        sentence=re.sub(r'这段时间已有(\d+)次同类日常行为记录[：:]','这段时间反复',sentence)
+    return sentence

@@ -21,14 +21,16 @@ final class StoryFlow {
     final MainActivity a;
     final LogBook log;
     private final AdvisorRuleFlow advisorRules;
-    private String world="", draft="", question="";
+    private final AuthorDesk author;
+    private int desk;
+    private String world="", draft="", question="", nativeNotice="";
     private final ArrayList<JSONObject> turns=new ArrayList<>();
     private final LinkedHashMap<Integer,JSONObject> selected=new LinkedHashMap<>();
     private final ArrayList<TextView> prose=new ArrayList<>();
     private EditText input;
     private LinearLayout transcript, actions, confirm;
     private View focus;
-    private boolean expanded, earlier, logFailed, ready, showChoices=true, multiMode, detailsVisible;
+    private boolean expanded, earlier, logFailed, ready, showChoices=true, multiMode;
     private int offset=-1, advisorOffset=-1, extraShown=0;
     private final LinkedHashMap<String,Integer> readerPositions=new LinkedHashMap<>();
     private String planWarning="";
@@ -42,7 +44,7 @@ final class StoryFlow {
         final String words; final JSONObject args; final int revision;
         final int historySize; boolean active=true; String error="",phase="等待请求",reason="";
         String bubble; StringBuilder live=new StringBuilder();int nextParagraph=0,committedRevision=0;
-        PythonBridge.StreamSession session;
+        PythonBridge.StreamSession session; boolean nativeDraft;
         Pending(String w,JSONObject q,int r,int n){words=w;bubble=w;args=q;revision=r;historySize=n;}
         boolean stopped(){return session!=null&&session.cancelled();}
     }
@@ -65,6 +67,7 @@ final class StoryFlow {
     }
     private void onStream(Pending p,JSONObject e){
         if(!p.active||a.isDestroyed()||a.isFinishing())return;
+        if(p.nativeDraft&&p.committedRevision<=p.revision&&!"phase".equals(e.optString("type")))return;
         String type=e.optString("type");
         if("phase".equals(type)){
             switch(e.optString("stage")){
@@ -113,7 +116,7 @@ final class StoryFlow {
     private void redrawGame(){if(!a.isFinishing()&&!a.isDestroyed())a.screen(a.page);}
 
 
-    StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext());advisorRules=new AdvisorRuleFlow(a); }
+    StoryFlow(MainActivity activity) { a=activity;log=new LogBook(a.getApplicationContext());advisorRules=new AdvisorRuleFlow(a);author=new AuthorDesk(a,this); }
 
     static final class LogBook extends SQLiteOpenHelper {
         LogBook(Context context){super(context,"story-transcript.db",null,4);}
@@ -259,8 +262,8 @@ final class StoryFlow {
                 readerPositions.put(world,Math.max(0,offset));
                 while(readerPositions.size()>24)readerPositions.remove(readerPositions.keySet().iterator().next());
             }
-            draft="";question="";advisorOffset=0;offset=readerPositions.getOrDefault(id,0);advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
-            detailsVisible=false;
+            draft="";question="";nativeNotice="";advisorOffset=0;offset=readerPositions.getOrDefault(id,0);advisorData=null;editorData=null;actionPending=null;advicePending=null;rewritePending=null;
+            desk=0;
         }
         world=id;selected.clear();expanded=false;showChoices=true;multiMode=false;extraShown=0;planWarning="";input=null;
     }
@@ -301,12 +304,13 @@ final class StoryFlow {
         return true;
     }
     void restore(Bundle state){
-        world=state.getString("world","");
+        world=state.getString("world","");desk=Math.max(0,Math.min(2,state.getInt("author_section",0)));
         draft=state.getString("input","");question=state.getString("question","");
         offset=Math.max(0,state.getInt("reader_scroll",0));advisorOffset=Math.max(0,state.getInt("advisor_scroll",0));
     }
     void save(Bundle state){
         remember();
+        state.putInt("author_section",desk);
         state.putString("input",draft);state.putString("question",question);
         state.putInt("reader_scroll",Math.max(offset,0));state.putInt("advisor_scroll",Math.max(advisorOffset,0));
     }
@@ -335,20 +339,31 @@ final class StoryFlow {
         ScrollView parent=a.scroll;
         parent.post(()->{if(parent==a.scroll)parent.scrollTo(0,Math.max(0,y));});
     }
+    // Sending is an explicit navigation gesture: reveal the start of the
+    // newly submitted turn once, not its end. Streaming never moves the viewport.
+    private void revealSubmittedTurn(View anchor,String page){
+        if(anchor==null)return;
+        final ScrollView viewport=a.scroll;
+        final String scopedWorld=world;
+        viewport.post(()->{
+            if(viewport!=a.scroll||!page.equals(a.page)||!scopedWorld.equals(world)
+                    ||!anchor.isAttachedToWindow()||a.isFinishing()||a.isDestroyed())return;
+            int[] top=new int[2],window=new int[2];
+            anchor.getLocationInWindow(top);viewport.getLocationInWindow(window);
+            int y=viewport.getScrollY()+top[1]-window[1]-a.dp(8);
+            viewport.scrollTo(0,Math.max(0,y));
+        });
+    }
     private void drawTurns() {
         transcript.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
         ImportedSceneUi.header(a,transcript);
-        if(earlier)a.margin(transcript,smallLink("查看更早的对话",a.MUTED,this::older),2,7);
-        if(logFailed)transcript.addView(a.text("对话记录暂时不可用，请从人物与世界查看已知事件。",13,a.WARNING));
+        if(earlier)a.margin(transcript,smallLink("阅读更早的剧情",a.MUTED,this::older),2,7);
+        if(logFailed)transcript.addView(a.text("本机历史暂时不可用，可从世界档案查看已知事件。",13,a.WARNING));
         ArrayList<JSONObject> cards=systemItems();int next=0;
-        ArrayList<WorldDetailCard> currentCards=new ArrayList<>();
-        if(a.view!=null)try{currentCards.addAll(CardGallery.parsed(a.view.optJSONObject("display_cards"),a.view.optInt("revision")));}catch(RuntimeException ignored){}
-        HashSet<String> systemRefs=new HashSet<>();
-        JSONObject map=a.view==null?null:a.view.optJSONObject("card_refs");
-        if(map!=null){Iterator<String> i=map.keys();while(i.hasNext())systemRefs.add(map.optString(i.next()));}
+        Map<String,String> resourceNames=ReaderLine.shopNames(a.view,world);
+        JSONObject map=a.view==null||!world.equals(a.view.optString("id"))?null:a.view.optJSONObject("card_refs");
         HashSet<String> shownSystemRefs=new HashSet<>();
         if(map!=null)for(JSONObject system:cards){String ref=map.optString(system.optString("id"));if(!ref.isEmpty())shownSystemRefs.add(ref);}
-        CardRenderer renderer=new CardRenderer(a,a.palette);
         int lastChapter=-1;String lastText="";
         for(JSONObject t:turns){
             int chapter=ReadingPolicy.chapterThrough(t);String words=t.optString("player");
@@ -360,20 +375,25 @@ final class StoryFlow {
             if(snapshot!=null){
                 try{
                     List<WorldDetailCard> now=CardGallery.parsed(snapshot,revision);
-                    // Only chapter-scoped deterministic references enter the
-                    // novel. Unannotated legacy snapshots are details only.
+                    // Exact chapter events only, never expand the snapshot into a gallery.
                     List<WorldDetailCard> picks=ReadingPolicy.referenced(t.optJSONArray("chapter_card_refs"),now,shownSystemRefs);
-                    if(!duplicate)for(int i=0;i<Math.min(availableSlots,picks.size());i++)
-                        a.margin(transcript,renderer.renderCompact(picks.get(i),null),5,7);
-                    if(detailsVisible)CardGallery.add(a,transcript,snapshot,revision,false,systemRefs,"本回合详情");
-                }catch(RuntimeException failure){
-                    a.margin(transcript,a.text("此回合详情未通过校验，未显示。",12,a.WARNING),2,5);
-                }
+                    int shown=0;
+                    if(!duplicate)for(WorldDetailCard card:picks){
+                        if(shown>=availableSlots)break;
+                        if(!ReadingPolicy.readerEvent(card))continue;
+                        String label=CardRenderer.displayName(card.title);
+                        if(card.status==WorldDetailCard.Status.KNOWN)label="已掌握 · "+label;
+                        else if(card.status==WorldDetailCard.Status.HELD)label="已获得 · "+label;
+                        else label=card.kind.label+" · "+label;
+                        // Details stay in the separate archive even when this row is tapped.
+                        a.margin(transcript,smallLink(label,a.ACCENT,()->a.screen("panel")),1,2);
+                        shown++;
+                    }
+                }catch(RuntimeException ignored){/* invalid/legacy refs are not presented */}
             }
-            if(!t.optString("cards_warning").isEmpty())a.margin(transcript,a.text(t.optString("cards_warning"),12,a.WARNING),2,5);
-            renderSystemSlice(cards,next,systemEnd,currentCards);next=systemEnd;
+            renderSystemSlice(cards,next,systemEnd,resourceNames);next=systemEnd;
         }
-        renderSystemSlice(cards,next,cards.size(),currentCards);
+        renderSystemSlice(cards,next,cards.size(),resourceNames);
         if(a.view!=null&&world.equals(a.view.optString("id"))){
             JSONArray notices=a.view.optJSONArray("settlement_notices");
             java.util.HashSet<String> seen=new java.util.HashSet<>();int shown=0;long rev=a.view.optLong("revision");
@@ -392,18 +412,16 @@ final class StoryFlow {
                 boolean realReward=java.util.Arrays.asList("returned","rewarded","credited").contains(state);
                 if(!valid||!ref.matches("E[1-9][0-9]*\\.[1-9][0-9]*")||n.optLong("revision")<=0||n.optLong("revision")>rev
                     ||n.optBoolean("reward")!=realReward||title.isEmpty()||title.length()>100||text.isEmpty()||text.length()>600||!seen.add(ref))continue;
-                LinearLayout info=a.col();a.pad(info,11,8);info.setBackground(a.bg(a.CARD,10));
-                info.addView(a.label(title,14,realReward?a.ACCENT:a.TEXT));
-                a.margin(info,a.text(text,13,a.MUTED),4,0);a.margin(transcript,info,4,4);shown++;
+                ReaderLine.add(a,transcript,title,()->a.text(text,14,a.MUTED));shown++;
             }
         }
-        if(detailsVisible&&a.view!=null&&actionPending==null&&rewritePending==null&&(turns.isEmpty()||turns.get(turns.size()-1).optInt("revision")!=a.view.optInt("revision")))
-            CardGallery.add(a,transcript,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),false,systemRefs,"当前已知详情");
         if(actionPending!=null){
             LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;
-            pendingBubble(waiting,actionPending,true);
+            pendingBubble(waiting,actionPending,!actionPending.nativeDraft);
             if(!actionPending.active){
-                if(actionPending.args.has("practice_goal_token"))
+                if(actionPending.nativeDraft)
+                    a.margin(waiting,smallLink("核对世界，不重复发送",a.ACCENT,()->checkAction(false)),2,6);
+                else if(actionPending.args.has("practice_goal_token"))
                     a.margin(waiting,smallLink("刷新世界，重新预览阶段",a.ACCENT,()->checkAction(false)),2,6);
                 else{
                     a.margin(waiting,smallLink(a.useApi?"核对后重试（可能再次计费）":"核对后重试",a.ACCENT,()->checkAction(true)),2,1);
@@ -413,16 +431,20 @@ final class StoryFlow {
         }
         if(rewritePending!=null){LinearLayout waiting=a.col();transcript.addView(waiting);focus=waiting;pendingBubble(waiting,rewritePending,false);}
     }
-    private void renderSystemSlice(ArrayList<JSONObject> items,int start,int end,List<WorldDetailCard> directory){
-        int shown=0;
-        // Actual settled rewards take priority over a currently claimable card.
-        for(int i=start;i<end&&shown<2;i++)if("receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),directory);shown++;}
-        for(int i=start;i<end&&shown<2;i++)if(!"receipt".equals(items.get(i).optString("kind"))){systemBubble(items.get(i),directory);shown++;}
-        if(end-start>shown)a.margin(transcript,smallLink("更多系统记录",a.MUTED,()->a.screen("system")),1,2);
+    private void renderSystemSlice(ArrayList<JSONObject> items,int start,int end,Map<String,String> names){
+        ArrayList<Integer> selectedRows=new ArrayList<>();
+        // Recent actual changes are more meaningful than an old starter receipt.
+        for(int i=end-1;i>=start&&selectedRows.size()<2;i--)
+            if("receipt".equals(items.get(i).optString("kind")))selectedRows.add(i);
+        for(int i=end-1;i>=start&&selectedRows.size()<2;i--)
+            if(!"receipt".equals(items.get(i).optString("kind")))selectedRows.add(i);
+        Collections.sort(selectedRows);
+        for(int i:selectedRows)systemBubble(items.get(i),names);
+        if(end-start>selectedRows.size())a.margin(transcript,smallLink("更多系统记录",a.MUTED,()->a.screen("system")),1,2);
     }
     private ArrayList<JSONObject> systemItems(){
         ArrayList<JSONObject> list=new ArrayList<>();
-        if(a.view==null||!a.systemEnabled())return list;
+        if(a.view==null||!world.equals(a.view.optString("id"))||!a.systemEnabled())return list;
         JSONObject dto=a.view.optJSONObject("system_cards");if(dto==null||dto.optInt("revision")!=a.view.optInt("revision"))return list;
         JSONArray cards=dto.optJSONArray("cards"),events=dto.optJSONArray("events");
         int earliest=turns.isEmpty()?a.view.optInt("revision"):turns.get(0).optInt("revision"),readyCount=0;
@@ -440,50 +462,32 @@ final class StoryFlow {
         list.sort(Comparator.comparingInt(x->x.optInt("seq")));
         return list;
     }
-    private String resource(String k){
-        switch(k){case "tw_merit":return "贡献点";case "food":return "食物";case "water":return "水";case "herbs":return "药草";case "parts":return "零件";default:return CardRenderer.displayName(k);}
-    }
-    private void systemBubble(JSONObject c,List<WorldDetailCard> directory){
-        JSONObject map=a.view==null?null:a.view.optJSONObject("card_refs");
-        String ref=map==null?"":map.optString(c.optString("id"));
-        for(WorldDetailCard d:directory)if(!ref.isEmpty()&&ref.equals(d.ref)){
-            CardRenderer.ActionBinding action=null;
-            if(c.optBoolean("available")&&"claim".equals(c.optString("operation"))){
-                String id=world,item=c.optString("item");int rev=a.view.optInt("revision");
-                action=new CardRenderer.ActionBinding("领取"+("gift".equals(c.optString("kind"))?"新手礼包":"奖励"),!a.busy,()->claimSystem(id,item,rev));
+    private void systemBubble(JSONObject c,Map<String,String> names){
+        boolean receipt="receipt".equals(c.optString("kind"));
+        String title=c.optString("title").trim();
+        String summary=receipt?ReaderLine.receipt(c,names):title+" · 可领取";
+        if(summary.isEmpty())return;
+        final String id=world,item=c.optString("item");final int rev=a.view.optInt("revision");
+        ReaderLine.add(a,transcript,summary,()->{
+            boolean claim=!receipt&&c.optBoolean("available")&&"claim".equals(c.optString("operation"));
+            LinearLayout detail=a.col();
+            detail.addView(a.label(title,15,a.TEXT));
+            // Show a confirmed claim's description only; receipts already show
+            // actual deltas. Technical/raw card fields belong in the archive.
+            if(claim){
+                String text=c.optString("text");
+                if(!text.isEmpty())a.margin(detail,a.text(text,14,a.MUTED),4,4);
+                if(!c.optString("reward_text").isEmpty())detail.addView(a.text(c.optString("reward_text"),14,a.MUTED));
+                a.margin(detail,a.btn("领取奖励",()->claimSystem(id,item,rev)),5,0);
             }
-            LinearLayout box=new CardRenderer(a,a.palette).renderCompact(d,action);a.margin(transcript,box,7,7);return;
-        }
-        // Binding notification / deterministic fallback if catalogue cannot
-        // include this real task. Never a model-derived button or phantom reward.
-
-        LinearLayout box=a.col();a.pad(box,14,12);box.setBackground(a.bg(a.TINT,14));
-        a.margin(box,a.text("receipt".equals(c.optString("kind"))?"结算回执":"系统任务",12,a.ACCENT),0,5);
-        box.addView(a.label(c.optString("title"),17,a.TEXT));
-        if("receipt".equals(c.optString("kind"))){
-            JSONObject delta=c.optJSONObject("delta");StringBuilder change=new StringBuilder();
-            if(delta!=null){java.util.Iterator<String> it=delta.keys();while(it.hasNext()){String k=it.next();int n=delta.optInt(k);if(n!=0){if(change.length()>0)change.append("  ·  ");change.append(resource(k)).append(n>0?" +":" ").append(n);}}}
-            a.margin(box,a.text(change.length()==0?"已按世界账本结算。":change.toString(),14,a.TEXT),6,1);
-        }else{
-            a.margin(box,a.text(c.optString("text"),14,a.TEXT),5,2);
-            JSONObject progress=c.optJSONObject("progress");String details=c.optString("status");
-            if(progress!=null&&!progress.optString("detail").isEmpty())details+=" · "+progress.optString("detail");
-            if(!c.optString("reward_text").isEmpty())details+="\n规则奖励（领取后才入库）："+c.optString("reward_text");
-            a.margin(box,a.text(details,13,a.MUTED),6,3);
-            if(c.optBoolean("available")&&"claim".equals(c.optString("operation"))){
-                final String id=world,item=c.optString("item");final int rev=a.view.optInt("revision");
-                a.margin(box,a.primary("领取"+("gift".equals(c.optString("kind"))?"新手礼包":"奖励"),()->{
-claimSystem(id,item,rev);
-                }),7,0);
-            }
-        }
-        a.margin(transcript,box,7,7);
+            return detail;
+        });
     }
     private void claimSystem(String id,String item,int rev){
         if(a.busy||!id.equals(a.current)||a.view==null||rev!=a.view.optInt("revision")||!a.systemEnabled()){a.toast("世界已经变化，请刷新任务。");return;}
         a.req(obj("op","system","id",id,"revision",rev,"request",UUID.randomUUID().toString(),"operation","claim","item",item),r->{
             if(!id.equals(r.optString("id")))throw new IllegalStateException("响应世界不一致");
-            a.view=r;updated(r);jumpReader=true;a.screen("reader");a.toast("奖励已真实入账");
+            a.view=r;updated(r);jumpReader=true;a.screen("reader");a.toast("已领取奖励");
         });
     }
     private void older() {
@@ -502,7 +506,13 @@ claimSystem(id,item,rev);
         LinearLayout end=a.row();end.setGravity(Gravity.END);
         end.setPadding(a.dp(38),0,0,0);
         TextView t=a.text(words,16,a.TEXT);t.setTextIsSelectable(true);
-        t.setBackground(a.bg(a.TINT,18));a.pad(t,15,10);
+        if("advisor".equals(a.page)){
+            t.setBackground(a.bg(a.TINT,10));a.pad(t,13,9);
+        }else{
+            t.setTextColor(a.ACCENT);t.setGravity(Gravity.END);t.setTextSize(15);
+            t.setCompoundDrawablesWithIntrinsicBounds(null,null,new Marks("story",a.MUTED,a.dp(17)),null);
+            t.setCompoundDrawablePadding(a.dp(8));a.pad(t,1,5);
+        }
         end.addView(t,-2,-2);a.margin(parent,end,16,10);
     }
     private TextView smallLink(String label,int color,Runnable action){
@@ -513,7 +523,7 @@ claimSystem(id,item,rev);
         for(String block:ReadingPolicy.blocks(text)){
             TextView v=a.text(block,a.readSize,a.TEXT);v.setLineSpacing(0,a.readingScale());
             v.setTextIsSelectable(true);v.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
-            a.margin(parent,v,0,8);prose.add(v);
+            a.margin(parent,v,0,11);prose.add(v);
         }
     }
     private void append(JSONObject t) {
@@ -523,11 +533,6 @@ claimSystem(id,item,rev);
         String outcome=t.optString("outcome"),editorial=t.optString("editorial");
         String notice=ReadingPolicy.failureNotice(outcome,editorial);
         if(!notice.isEmpty())a.margin(entry,a.text(notice,12,notice.startsWith(PracticeGoalProtocol.NOTICE_PREFIX)?a.MUTED:a.WARNING),2,8);
-        if(detailsVisible){
-            a.margin(entry,a.text(a.clockTime(t.optInt("worldtime")),12,a.MUTED),2,2);
-            if(!editorial.isEmpty()&&!editorial.equals(notice))a.margin(entry,a.text(editorial,12,a.MUTED),0,4);
-            if(!outcome.isEmpty()&&!outcome.equals(notice))a.margin(entry,a.text(outcome,12,a.MUTED),0,6);
-        }
     }
     void restyle(){
         for(TextView p:prose){p.setTextSize(ReadingPolicy.fontSize(a.readSize));p.setLineSpacing(0,a.readingScale());}
@@ -538,46 +543,56 @@ claimSystem(id,item,rev);
         if(viewport!=null)viewport.post(()->{if(viewport==a.scroll)viewport.fullScroll(View.FOCUS_DOWN);});
     }
     private String letter(int index){return index<26?String.valueOf((char)('A'+index)):Integer.toString(index+1);}
-    private void options()throws JSONException {
+    // Render or reopen a chapter without moving the reading position.
+    private void options() throws JSONException {options(-1);}
+    private void options(int reveal) throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
         if(actionPending!=null||rewritePending!=null||a.busy)return;
         JSONArray items=a.view.optJSONArray("actions");if(items==null)items=new JSONArray();
+        SceneMenu menu=new SceneMenu(items,a.view);
+        boolean quiet=menu.primary==0&&!menu.order.isEmpty()&&selected.isEmpty()&&extraShown==0;
         LinearLayout tools=a.row();
         JSONObject continuation=a.view.optJSONObject("portable_continuation");
         if(continuation==null||!continuation.optBoolean("can_continue_import")){
             tools.addView(smallLink("重写",a.MUTED,a.panels::literary),-2,-2);
             tools.addView(a.space(12));
         }
-        tools.addView(smallLink("人物与世界",a.MUTED,()->a.screen("panel")),-2,-2);
         tools.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
-        tools.addView(smallLink(detailsVisible?"收起详情":"详情",a.MUTED,()->{
-            int pos=a.scroll.getScrollY();detailsVisible=!detailsVisible;drawTurns();refreshOptions();a.scroll.post(()->a.scroll.scrollTo(0,pos));
-        }),-2,-2);
-        a.margin(actions,tools,2,1);
+        if(quiet){
+            tools.addView(smallLink("全部行动",a.ACCENT,()->{
+                showChoices=true;extraShown=5;refreshOptions(0);
+            }),-2,-2);
+            tools.addView(a.space(12));
+        }
+        tools.addView(smallLink("世界档案",a.MUTED,()->a.screen("panel")),-2,-2);
+        a.margin(actions,tools,2,5);a.line(actions);
         ImportedSceneUi.suggestions(a,actions,this::fillImportedChoice);
-        PracticeGoalFlow.render(a,actions,this::practiceAllowed,this::startPracticeGoal);
+        String practiceEntry=PracticeGoalFlow.entryLabel(a);
+        if(!practiceEntry.isEmpty())
+            a.margin(actions,smallLink(practiceEntry,a.ACCENT,()->PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal)),1,2);
         if(items.length()==0)return;
+        if(quiet)return;
         if(!showChoices&&selected.isEmpty()){
-            a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
+            a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions(0);}),2,1);return;
         }
         LinearLayout head=a.row();
-        a.flex(head,a.label("接下来",15,a.TEXT));
+        a.flex(head,a.label(menu.primary==0?"全部行动":"下一步",16,a.TEXT));
         head.addView(smallLink(multiMode?"退出多选":"多选",a.MUTED,()->{
             multiMode=!multiMode;selected.clear();planWarning="";refreshOptions();
         }),-2,-2);
         head.addView(a.space(8));
         head.addView(smallLink("收起",a.MUTED,()->{
-            selected.clear();multiMode=false;planWarning="";showChoices=false;refreshOptions();
+            selected.clear();multiMode=false;planWarning="";extraShown=0;showChoices=false;refreshOptions();
         }),-2,-2);a.margin(actions,head,4,1);
-        if(a.useApi)a.margin(actions,a.text("联网行动与必要正文可能计费",11,a.MUTED),0,3);
-        int suggested=ReadingPolicy.suggested(items.length(),a.view.optInt("suggested_count",4));
-        int shown=Math.min(items.length(),suggested+extraShown);
-        for(int i=0;i<shown;i++){
+        int suggested=menu.primary;
+        int shown=Math.min(menu.order.size(),suggested+extraShown);
+        for(int position=0;position<shown;position++){
+            final int i=menu.order.get(position);
             final int index=i;JSONObject item=items.getJSONObject(i);
             boolean on=selected.containsKey(i);boolean risky=ReadingPolicy.needsConfirmation(item);
-            LinearLayout row=a.row();a.pad(row,7,5);row.setMinimumHeight(a.dp(46));
+            LinearLayout row=a.row();a.pad(row,2,6);row.setMinimumHeight(a.dp(48));
             row.setBackground(a.ripple(on?a.TINT:Color.TRANSPARENT,9));
-            TextView mark=a.label(letter(i)+".",14,on?a.ACCENT:a.MUTED);
+            TextView mark=a.label(letter(position)+".",14,on?a.ACCENT:a.MUTED);
             mark.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);row.addView(mark,a.dp(28),-2);
             LinearLayout copy=a.col();
             copy.addView(a.text(item.optString("label"),15,a.TEXT));
@@ -585,6 +600,7 @@ claimSystem(id,item,rev);
             if(act!=null&&"say".equals(act.optString("kind"))&&!act.optString("text").isEmpty())
                 a.margin(copy,a.text("「"+act.optString("text")+"」",13,a.MUTED),2,0);
             String charge=item.optString("charge");
+            if(item.optString("label").replace(" ","").contains(charge.replace(" ","")))charge="";
             if(!charge.isEmpty()||risky)a.margin(copy,a.text((charge.isEmpty()?"":charge)+(risky?(charge.isEmpty()?"":" · ")+"需确认":""),12,risky?a.WARNING:a.MUTED),2,0);
             a.flex(row,copy);
             if(multiMode){
@@ -594,21 +610,39 @@ claimSystem(id,item,rev);
                 order.setBackground(dot);row.addView(a.space(6));row.addView(order,a.dp(21),a.dp(21));
             }
             row.setSelected(on);
-            row.setContentDescription(letter(i)+"，"+item.optString("label")+(risky?"，需确认":"")+(multiMode?(on?"，已选":"，未选"):"，执行"));
+            row.setContentDescription(letter(position)+"，"+item.optString("label")+(risky?"，需确认":"")+(multiMode?(on?"，已选":"，未选"):"，执行"));
             a.click(row,()->{
                 if(!multiMode){chooseSingle(item,index,false);return;}
                 if(on)selected.remove(index);
-                else if(selected.size()<8)selected.put(index,item);
-                else{a.toast("一次最多预检 8 项，请分开行动");return;}
+                else{
+                    String conflict=SceneMenu.conflict(selected.values(),item);
+                    if(!conflict.isEmpty()){a.toast(conflict);return;}
+                    selected.put(index,item);
+                }
                 planWarning="";refreshOptions();
             });
+            if(position==reveal){
+                // The old reading position may be at the bottom of the
+                // footer. Reveal only the first row the reader just opened.
+                final int ticket=optionsEpoch;
+                row.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+                    public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                        v.removeOnLayoutChangeListener(this);
+                        v.post(()->{
+                            if(ticket==optionsEpoch&&v.isAttachedToWindow()&&"reader".equals(a.page))
+                                v.requestRectangleOnScreen(new android.graphics.Rect(0,0,v.getWidth(),v.getHeight()),true);
+                        });
+                    }
+                });
+            }
             a.margin(actions,row,1,1);
-            if(i<shown-1)a.line(actions);
+            if(position<shown-1)a.line(actions);
         }
-        if(items.length()>shown){
-            a.margin(actions,smallLink("展开其余 "+(items.length()-shown)+" 项",a.MUTED,()->{extraShown+=8;refreshOptions();}),2,1);
-        }else if(extraShown>0&&selected.keySet().stream().allMatch(i->i<suggested)){
-            a.margin(actions,smallLink("收起扩展行动",a.MUTED,()->{extraShown=0;refreshOptions();}),2,1);
+        if(menu.order.size()>shown){
+            a.margin(actions,smallLink("更多行动",a.MUTED,()->{extraShown+=5;refreshOptions(shown);}),2,1);
+        }
+        if(suggested>0&&extraShown>0&&menu.order.subList(0,suggested).containsAll(selected.keySet())){
+            a.margin(actions,smallLink("收起更多行动",a.MUTED,()->{extraShown=0;refreshOptions();}),2,1);
         }
         if(!planWarning.isEmpty())a.margin(actions,a.text(planWarning,13,a.WARNING),4,3);
         if(multiMode&&!selected.isEmpty()){
@@ -631,15 +665,16 @@ claimSystem(id,item,rev);
         a.toast("已填写原档待选，发送后按当前场景核对。");
     }
     private int optionsEpoch=0;
-    private void refreshOptions(){
+    private void refreshOptions(){refreshOptions(-1);}
+    private void refreshOptions(int reveal){
         final android.widget.ScrollView viewport=a.scroll;
         final LinearLayout section=actions;
         final int position=viewport==null?0:viewport.getScrollY();
         final String scopedWorld=world;
         final int ticket=++optionsEpoch;
         try{
-            options();
-            if(viewport!=null)viewport.post(()->{
+            options(reveal);
+            if(reveal<0&&viewport!=null)viewport.post(()->{
                 if(ticket==optionsEpoch&&viewport==a.scroll&&section==actions&&scopedWorld.equals(world)
                         &&"reader".equals(a.page)&&viewport.isAttachedToWindow()&&!a.isFinishing()&&!a.isDestroyed()
                         &&actionPending==null&&rewritePending==null)viewport.scrollTo(0,position);
@@ -667,7 +702,7 @@ claimSystem(id,item,rev);
         };
         if(ReadingPolicy.needsConfirmation(item)){
             ReadingActionSheet.confirm(a,"确认这项行动",Collections.singletonList(confirmationLine(item)),
-                a.useApi?"世界会真实结算此项；联网请求可能计费。":"世界会真实结算此项。","执行行动",()->{
+                "请核对这项行动的条件与消耗。","执行行动",()->{
                     try{args.put("confirmed",true);}catch(JSONException ignored){}
                     send.run();
                 });
@@ -715,7 +750,7 @@ claimSystem(id,item,rev);
                 approved.add(displayStep);lines.add((i+1)+". "+confirmationLine(displayStep));
             }
             ReadingActionSheet.confirm(a,"确认 "+approved.size()+" 项行动",lines,
-                    "按顺序逐项真实结算；新场景、失败、条件变化或停止将结束剩余计划。"+(a.useApi?"每次联网请求均可能计费。":""),
+                    "将按顺序行动。场景或条件变化、行动失败或手动停止时，剩余计划暂停。",
                     "执行计划",()->{if(a.view==null||a.view.optInt("revision")!=rev||!id.equals(world)){a.toast("场景已变化，未执行");return;}
                 Plan plan=new Plan(approved,token);selected.clear();multiMode=false;planWarning="";refreshOptions();advance(plan);
             });
@@ -765,6 +800,7 @@ claimSystem(id,item,rev);
         if(typed&&input!=null&&"reader".equals(inputChannel)){input.setText("");draft="";}
         int position=a.scroll==null?Math.max(0,offset):a.scroll.getScrollY();
         a.hideKeyboard();drawTurns();refreshOptions();restoreOffset(position);
+        revealSubmittedTurn(focus,"reader");
         final String save=world;
         a.runStreamJob("正在结算行动…",pending.session,()->{
             JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,pending.session);
@@ -780,7 +816,6 @@ claimSystem(id,item,rev);
             actionPending=null;a.view=r;expanded=false;showChoices=true;selected.clear();multiMode=false;extraShown=0;planWarning="";
             turns.add(turn(r,bubble));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
             jumpReader=true;boolean onReader="reader".equals(a.page);redrawGame();
-            if(detailsVisible&&!r.optString("decision_notice").isEmpty())a.toast(r.optString("decision_notice"));
             JSONObject advance=r.optJSONObject("advance");
             boolean ok=advance!=null?advance.optBoolean("committed"):r.optString("outcome").startsWith("行动已结算");
             if(ok&&plan!=null&&!plan.queue.isEmpty()){
@@ -790,12 +825,70 @@ claimSystem(id,item,rev);
             }else if(logFailed)a.toast("行动已结算，但本机对话记录保存失败");
         },msg->{pending.active=false;pending.error=msg+(plan!=null&&!plan.queue.isEmpty()?"；后续行动已停止。":"");jumpReader=true;redrawGame();});
     }
+    private void submitNative(String words,NativeIntentProtocol.Result preview){
+        if(a.busy||a.view==null||actionPending!=null||!selected.isEmpty()||
+                !world.equals(a.current)||!"reader".equals(a.page)||!NativeIntentProtocol.enabled(a.view))return;
+        final int revision=a.view.optInt("revision");final String save=world;
+        final String bubble=preview==null?words:words+"\n→ "+preview.display;
+        final JSONObject request;
+        if(preview==null){
+            request=obj("op","act","id",save,"revision",revision,"intent",words,"display_words",bubble);
+            if(!a.online(request))return;
+        }else{
+            if(!preview.matches(a.view,world)){a.toast("场景已变化，请重新输入行动。");return;}
+            // No a.online() here. The exact token settles offline, once.
+            request=preview.confirmRequest(a.view,world,bubble);
+        }
+        nativeNotice="";draft=words;
+        final Pending p=streamPending(new Pending(words,obj("intent",words),revision,0));
+        p.nativeDraft=true;p.bubble=bubble;p.phase=preview==null?"正在理解行动…":"正在核对已确认的行动…";actionPending=p;
+        a.hideKeyboard();
+        // Until a revision actually commits, retain the draft and the
+        // unchanged chapter. Do not add a player bubble or reveal a turn.
+        a.runStreamJob(p.phase,p.session,()->{
+            JSONObject r=PythonBridge.invoke(a.getApplicationContext(),request,p.session);
+            NativeIntentProtocol.Result result=new NativeIntentProtocol.Result(r,save,revision);
+            if(preview!=null&&!result.committed)throw new IllegalStateException("确认结果未结算，请核对世界。");
+            if(result.committed)try{log.record(save,turn(r,bubble));}catch(SQLiteException e){logFailed=true;}
+            return r;
+        },r->{
+            NativeIntentProtocol.Result result=new NativeIntentProtocol.Result(r,save,revision);
+            actionPending=null;
+            if(!result.committed){
+                // These responses are proposals or clarification, not read
+                // updates. Never assign a.view, append prose, or clear input.
+                nativeNotice=p.stopped()?"已停止，世界未推进。":result.confirmation?"尚未执行。可确认，或修改输入后再发。":result.notice();
+                redrawGame();
+                if(result.confirmation&&!p.stopped()&&preview==null&&"reader".equals(a.page)&&result.matches(a.view,world)){
+                    ReadingActionSheet.confirm(a,"确认解析出的行动",Collections.singletonList(result.display),
+                        result.riskNotice()+"\n确认后只结算，不再请求模型；取消不会推进世界。","确认执行",()->submitNative(words,result));
+                }else if(!nativeNotice.isEmpty())a.toast(nativeNotice);
+                return;
+            }
+            nativeNotice="";
+            // The submitter may have edited a different draft while waiting;
+            // only clear the exact submitted text.
+            if(input!=null&&"reader".equals(inputChannel)&&input.getText().toString().trim().equals(words))input.setText("");
+            if(draft.trim().equals(words))draft="";
+            a.view=r;expanded=false;showChoices=true;selected.clear();multiMode=false;extraShown=0;planWarning="";
+            turns.add(turn(r,bubble));if(turns.size()>PAGE*2){turns.subList(0,turns.size()-PAGE).clear();earlier=true;}
+            redrawGame();
+            if(logFailed)a.toast("行动已结算，但本机对话记录保存失败");
+        },msg->{
+            // Failure may be a dropped response after settlement; reconcile
+            // by reading the world. Never repeat paid inference or token.
+            p.active=false;p.error=msg;nativeNotice="行动结果未确认；请先核对世界。";redrawGame();
+        });
+    }
+
     private void checkAction(boolean retry){
         Pending p=actionPending;if(p==null||p.active||a.busy)return;
         a.runJob("核对真实存档版本…",()->PythonBridge.invoke(a.getApplicationContext(),obj("op","read","id",world)),r->{
             if(r.optInt("revision")!=p.revision){
+                if(p.nativeDraft){nativeNotice="";if(input!=null&&"reader".equals(inputChannel)&&input.getText().toString().trim().equals(p.words))input.setText("");if(draft.trim().equals(p.words))draft="";}
                 actionPending=null;a.open(world);a.toast("存档已经变化，未重复执行这次行动。");return;
             }
+            if(p.nativeDraft){actionPending=null;nativeNotice="世界未推进，可以修改原输入后重新发送。";redrawGame();return;}
             if(p.args.has("practice_goal_token")){
                 actionPending=null;a.view=r;jumpReader=true;redrawGame();a.toast("旧阶段授权不再发送。请按当前已付进度重新预览。");return;
             }
@@ -809,12 +902,12 @@ claimSystem(id,item,rev);
 
     private void compose(boolean advisor) {
         inputChannel=advisor?"advisor":"reader";
-        LinearLayout row=a.row();row.setBackground(a.bg(a.CARD,25));a.pad(row,4,3);
-        if(!advisor)row.addView(a.icon("plus","对身边的人说话或用 AI 解析",a.TEXT,this::extras));
+        LinearLayout row=a.row();row.setBackground(a.bg(a.CARD,15));a.pad(row,4,3);
+        if(!advisor)row.addView(a.icon("plus","更多行动与对话",a.TEXT,this::extras));
         input=new EditText(a);input.setBackground(null);input.setSaveEnabled(false);input.setTextColor(a.TEXT);
         input.setTextSize(16);input.setHintTextColor(a.MUTED);input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setHint(advisor?"询问世界意识…":"写下你的行动…");
+        input.setHint(advisor?"讨论你的世界设定……":"描述你的行动……");
         input.setText(advisor?question:draft);input.setSelection(input.length());
         input.setPadding(a.dp(advisor?13:2),a.dp(9),a.dp(4),a.dp(9));
         input.setMinimumHeight(a.dp(48));input.setGravity(Gravity.CENTER_VERTICAL);a.flex(row,input);
@@ -826,6 +919,7 @@ claimSystem(id,item,rev);
             if(advisor){if(advicePending!=null){a.toast("请先核对上一条问答状态。");return;}ask(words);}
             else if(actionPending!=null)a.toast("请先核对上一条行动状态。");
             else if(!selected.isEmpty())a.toast("已选择行动。请先确认或清空选项，再发送文字。");
+            else if(NativeIntentProtocol.enabled(a.view))submitNative(words,null);
             else{
                 JSONArray choices=a.view.optJSONArray("actions");boolean matched=false;
                 if(choices!=null)for(int i=0;i<choices.length();i++){
@@ -837,6 +931,7 @@ claimSystem(id,item,rev);
         });
         send.setBackground(a.ripple(a.ACCENT,24));row.addView(send,a.dp(48),a.dp(48));
         LinearLayout box=a.col();a.pad(box,12,4);
+        if(!advisor&&!nativeNotice.isEmpty()){TextView hint=a.text(nativeNotice,12,a.MUTED);hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);a.margin(box,hint,1,2);}
         box.addView(row);a.dock.addView(box);
         // Focusing the editor (including IME resize) does not move the reading position.
     }
@@ -845,12 +940,9 @@ claimSystem(id,item,rev);
         JSONArray visible=a.view.optJSONArray("people");final JSONArray nearby=visible==null?new JSONArray():visible;
         ArrayList<String> labels=new ArrayList<>();
         for(int i=0;i<nearby.length();i++)labels.add("对"+nearby.optJSONObject(i).optString("name")+"说话");
-        labels.add("让 AI 解析输入 · 1 次请求");
-        labels.add("查看近期已知事件");labels.add("叙事篇幅与节奏");
-        ReadingActionSheet.pick(a,"更多操作",labels,"选择当前要做的事",i->{
+        labels.add("解析我的自由输入");
+        ReadingActionSheet.pick(a,"更多操作",labels,"",i->{
             if(i==nearby.length())propose();
-            else if(i==nearby.length()+1)a.screen("history");
-            else if(i==nearby.length()+2)a.settings.narrativeSettings();
             else{
                 JSONObject target=nearby.optJSONObject(i);
                 String prefix="对"+target.optString("name")+"说：";
@@ -862,8 +954,10 @@ claimSystem(id,item,rev);
         });
     }
     private void propose(){
+        if(a.busy||actionPending!=null||input==null||a.view==null)return;
         String t=input.getText().toString().trim();
         if(t.isEmpty()){input.setError("请先输入想做的事");return;}
+        if(NativeIntentProtocol.enabled(a.view)){if(t.codePointCount(0,t.length())>500){input.setError("最多 500 字");return;}submitNative(t,null);return;}
         JSONObject q=obj("op","propose_action","revision",a.view.optInt("revision"),"id",world,"intent",t);
         if(!a.online(q))return;
         a.req(q,r->{
@@ -885,70 +979,90 @@ claimSystem(id,item,rev);
     }
 
     // Ordinary questions are read-only. No answer is displayed before the real reply.
+    void showDesk(int dest){
+        if(!"advisor".equals(a.page)||dest<0||dest>2||a.busy&&!chatPending())return;
+        remember();desk=dest;a.screen("advisor");
+    }
+    void authorResult(JSONObject r,int dest)throws JSONException{
+        editorData=r.getJSONObject("editor");
+        if(advisorData!=null)advisorData.put("editor",editorData);
+        if(!r.optString("title").isEmpty())a.view.put("title",r.optString("title"));
+        showDesk(dest);
+    }
+    void discuss(String note){
+        if(a.busy)return;
+        remember();
+        if(question.trim().isEmpty())question="请一起推敲这项设定，检查与现有事实的矛盾。\n"+note;
+        else a.toast("保留了你尚未发出的讨论内容。");
+        showDesk(0);
+        if(input!=null)input.requestFocus();
+    }
     void advisor(){
         ready=advisorData!=null;
+        SectionTabs.show(a,new String[]{"自由讨论","世界设定","变更记录"},desk,this::showDesk);
         if(advisorData!=null||chatPending()){
-            try{advisorContent(advisorData==null?obj("messages",new JSONArray()):advisorData);compose(true);}catch(JSONException e){a.caption("暂时无法显示对话。");}
-            if(chatPending())return;
+            try{
+                advisorContent(advisorData==null?obj("messages",new JSONArray()):advisorData);
+                if(desk==0)compose(true);
+            }catch(JSONException e){a.caption("暂时无法显示对话。");}
+            return;
         }
-        if(advisorData!=null)return;
-        a.runJob("正在读取世界意识对话…",()->PythonBridge.invoke(a.getApplicationContext(),obj("op","advisor_history","id",world)),r->{
-            advisorData=r;ready=true;
-            if("advisor".equals(a.page)){advisorContent(r);a.dock.removeAllViews();compose(true);}
-        },reason->{a.caption("暂时无法读取真实问答记录。"+reason);a.add("重新读取",()->{advisorData=null;a.screen("advisor");});});
+        final String id=world;
+        a.runJob("正在读取世界意识…",()->PythonBridge.invoke(a.getApplicationContext(),obj("op","advisor_history","id",id)),r->{
+            if(!id.equals(world)||!"advisor".equals(a.page))return;
+            advisorData=r;ready=true;advisorContent(r);a.dock.removeAllViews();
+            if(desk==0)compose(true);
+        },reason->{a.caption("暂时无法读取记录。"+reason);a.add("重新读取",()->{advisorData=null;a.screen("advisor");});});
     }
     private void advisorContent(JSONObject data)throws JSONException{
         a.body.removeAllViews();prose.clear();shownPending=null;pendingText=null;pendingLabel=null;
-        JSONArray messages=data.getJSONArray("messages");a.heading("世界意识");
-        a.caption("普通问答仅建议；世界或叙事修改须独立预览并确认。");
-        if("partial".equals(data.optString("status"))&&!data.optString("warning").isEmpty())a.caption(data.optString("warning"));
         if(data.optJSONObject("editor")!=null)editorData=data.optJSONObject("editor");
-        a.add("修改世界或剧情",this::editMenu);
-        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
-            a.add("核对原文规则与作者建议",()->RuleConfigSheet.open(a));
-        if(AdvisorRuleFlow.supported(a.view))
-            a.margin(a.body,smallLink("按原话提出规则",a.ACCENT,advisorRules::open),2,4);
-        if(OrganizationMigrationFlow.supported(a.view))
-            a.margin(a.body,smallLink("原档组织映射",a.ACCENT,()->OrganizationMigrationFlow.open(a)),2,4);
-        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
-            a.add("赠礼邀约与已回应记录",()->GiftFlow.open(a));
-        if(a.view!=null&&a.view.optBoolean("portable_world")&&a.view.optJSONObject("domain")!=null)
-            a.margin(a.body,smallLink(DiscipleProtocol.enabled(a.view.optJSONObject("domain").optString("schema"))?
-                "自主收徒与真实关系":"核对真实收徒许可",a.ACCENT,()->DiscipleFlow.open(a)),2,4);
-        if(advisorData==null)a.caption("真实对话尚未载入。");
-        else if(messages.length()==0)a.caption("想了解或讨论这个世界的什么？");
-        if(messages.length()>0){
-            if(data.optBoolean("truncated"))a.caption("仅显示最近的对话");
-            a.add("清空本世界的问答",()->new AlertDialog.Builder(a).setTitle("清空这里的问答？")
-              .setMessage("只移除当前世界的世界意识问答，剧情和存档会保留。")
-              .setNegativeButton("取消",null).setPositiveButton("清空",(d,w)->a.req(obj("op","advisor_clear","id",world),r->{advisorData=r;advisorOffset=-1;advisorContent(r);})).show());
+        if(desk!=0){
+            author.render(editorData,desk==2);
+            if(desk==1&&AdvisorRuleFlow.supported(a.view)){
+                a.section("可执行规则");
+                a.caption("规则单独核对与确认。讨论和设定文字不会发放物品或改变数值。");
+                a.margin(a.body,smallLink("按原话提出规则",a.ACCENT,advisorRules::open),2,4);
+                a.margin(a.body,smallLink("核对原文与配置规则",a.MUTED,()->RuleConfigSheet.open(a)),2,4);
+            }
+            return;
         }
-        if(!a.useApi)a.add("前往设置验证 DeepSeek",()->a.screen("settings"));
+        JSONArray messages=data.getJSONArray("messages");
+        a.margin(a.body,a.text("一起完善这个世界。讨论不推进剧情，采纳后才生效。",13,a.MUTED),8,7);
+        if(advisorData==null)a.caption("本次生成结束后会载入讨论记录。");
+        else if(messages.length()==0){
+            a.section("还想补充什么？");
+            a.caption("可以从一个地方、一段历史或一条规则谈起。也可以到世界设定直接起草。");
+        }
+        if(!a.useApi)a.margin(a.body,smallLink("设置讨论用的 DeepSeek",a.ACCENT,()->a.screen("settings")),1,4);
+        if(data.optBoolean("truncated"))a.caption("仅显示最近的讨论");
         for(int i=0;i<messages.length();i++){
             JSONObject m=messages.getJSONObject(i);
             if("user".equals(m.optString("role")))player(a.body,m.optString("text"));
-            else{
-                passage(a.body,m.getString("text"));
-                if(Arrays.asList("partial","interrupted","streaming").contains(m.optString("state")))a.margin(a.body,a.text("未完整结束 · 保留实际收到的文本，未执行任何变更",12,a.WARNING),0,7);
+            else if("advisor".equals(m.optString("role"))){
+                TextView reply=a.text(m.getString("text"),16,a.TEXT);
+                reply.setTextIsSelectable(true);reply.setLineSpacing(0,1.35f);
+                a.margin(a.body,reply,4,12);
+                if(Arrays.asList("partial","interrupted","streaming").contains(m.optString("state")))
+                    a.margin(a.body,a.text("回复中断，已保留收到的部分，未应用变更。",12,a.WARNING),0,7);
             }
         }
-        renderEditor();
         if(advicePending!=null){
-            pendingBubble(a.body,advicePending,true);
+            LinearLayout waiting=a.col();a.body.addView(waiting);
+            pendingBubble(waiting,advicePending,true);
             if(!advicePending.active){
                 a.add("核对问答记录",this::checkAdvice);
                 a.add("放弃这条待确认消息",()->{advicePending=null;redrawGame();});
             }
+        }else{
+            author.pending(editorData,true);
+            if(messages.length()>0)a.margin(a.body,smallLink("清空讨论",a.MUTED,()->
+                ReadingActionSheet.confirm(a,"清空讨论？",Collections.singletonList("只清空本世界的讨论，保留设定、剧情和存档。"),
+                        "清空后无法找回。","清空讨论",()->a.req(obj("op","advisor_clear","id",world),r->{
+                            advisorData=r;advisorOffset=0;redrawGame();
+                        }))),10,2);
         }
-        if(rewritePending!=null)pendingBubble(a.body,rewritePending,false);
         restoreOffset(Math.max(0,advisorOffset));jumpAdvisor=false;
-    }
-    void editMenu(){
-        if(a.busy)return;
-        boolean mayRewrite=RewriteTarget.canRewrite(a.view);
-        String[] names=mayRewrite?new String[]{"后续叙事方向","补充作者设定","更改世界名称","重写当前正文"}:new String[]{"后续叙事方向","补充作者设定","更改世界名称"};
-        String[] kinds=mayRewrite?new String[]{"direction","setting","title","rewrite"}:new String[]{"direction","setting","title"};
-        new AlertDialog.Builder(a).setTitle("明确修改哪一项？").setItems(names,(d,i)->editText(kinds[i],names[i])).setNegativeButton("取消",null).show();
     }
     private void openRewrite(JSONObject pending){
         if(a.busy||chatPending())return;
@@ -963,80 +1077,7 @@ claimSystem(id,item,rev);
         });
     }
     void editText(String kind,String label){
-        if("rewrite".equals(kind)){openRewrite(null);return;}
-        EditText editor=new EditText(a);editor.setSaveEnabled(false);editor.setMinLines("title".equals(kind)?1:3);
-        LinearLayout box=a.col();a.pad(box,15,10);box.addView(editor,-1,-2);
-        new AlertDialog.Builder(a).setTitle(label).setMessage("title".equals(kind)?"更改显示名称，可在编辑记录撤销。":"作者设定影响后续表达，不直接更改人物、资源或世界事实。")
-          .setView(box).setNegativeButton("取消",null).setPositiveButton("预览",(d,i)->previewEdit(kind,editor.getText().toString().trim())).show();
-    }
-    void previewEdit(String kind,String text){
-        if("rewrite".equals(kind)){openRewrite(null);return;}
-        if(text.isEmpty()){a.toast("请填写具体内容");return;}
-        a.req(obj("op","advisor_preview","id",world,"proposal",obj("kind",kind,"text",text)),r->{
-            editorData=r.optJSONObject("editor");confirmEditPrompt(r);
-        });
-    }
-    private void confirmEditPrompt(JSONObject card){
-        String kind=card.optString("kind");String detail=card.optString("display");
-        if("rewrite".equals(kind)){openRewrite(card);return;}
-        new AlertDialog.Builder(a).setTitle("确认应用这项变更？").setMessage(detail+("act".equals(kind)?"\n将真实结算一个玩家行动，不能由编辑器撤销。":"\n只写入可撤销的作者设定或显示名称，不改历史世界事实。"))
-            .setNegativeButton("稍后",null).setPositiveButton("确认应用",(d,i)->confirmEdit(card)).show();
-    }
-    private void confirmEdit(JSONObject card){
-        JSONObject q=obj("op","advisor_confirm","id",world,"token",card.optString("token"),"revision",card.optInt("revision"));
-        String kind=card.optString("kind");
-        if("rewrite".equals(kind)){openRewrite(card);return;}
-        if("act".equals(kind)&&a.useApi&&!a.online(q))return;
-        final boolean streamed=("act".equals(kind)&&a.useApi);
-        MainActivity.Done done=r->{
-            rewritePending=null;
-            editorData=r.optJSONObject("editor");
-            if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
-            JSONObject view=r.optJSONObject("view");if(view!=null)a.view=view;
-            if(r.optBoolean("action_executed")){advisorData=null;a.open(world);}
-            else redrawGame();
-            a.toast(r.optString("message","已应用"));
-        };
-        if(streamed){
-            Pending p=streamPending(new Pending("",obj(),a.view.optInt("revision"),0));p.phase="正在准备正文改写…";rewritePending=p;
-            // Keep the original passage visible until the final verified edit result.
-            jumpReader=true;jumpAdvisor=true;redrawGame();
-            a.runStreamJob(p.phase,p.session,()->PythonBridge.invoke(a.getApplicationContext(),q,p.session),done,msg->{rewritePending=null;redrawGame();a.problem(p.reason.isEmpty()?msg:a.literaryReason(p.reason)+"\n"+msg);});
-        }else a.req(q,done);
-    }
-    private void renderEditor(){
-        if(editorData==null)return;JSONArray pending=editorData.optJSONArray("pending"),edits=editorData.optJSONArray("edits");
-        if(pending!=null)for(int i=0;i<pending.length();i++){
-            JSONObject c=pending.optJSONObject(i);if(c==null)continue;
-            LinearLayout box=a.col();box.setBackground(a.bg(a.TINT,14));a.pad(box,13,10);
-            box.addView(a.label("待确认 · 世界编辑",15,a.ACCENT));a.margin(box,a.text(c.optString("display"),14,a.TEXT),5,8);
-            a.margin(box,a.primary("查看并确认",()->confirmEditPrompt(c)),4,0);a.margin(a.body,box,7,6);
-        }
-        if(edits!=null&&edits.length()>0){a.section("编辑记录（可撤销）");for(int i=Math.max(0,edits.length()-8);i<edits.length();i++){
-            JSONObject c=edits.optJSONObject(i);if(c==null)continue;
-            LinearLayout box=a.col();box.setBackground(a.bg(a.CARD,12));a.pad(box,12,10);
-            box.addView(a.text(c.optString("status_label")+" · "+c.optString("display"),14,a.TEXT));
-            boolean rewriteEdit="rewrite".equals(c.optString("kind"));
-            if(c.optBoolean("undoable")&&rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){
-                a.margin(box,a.text("旧章节改写暂不能在当前页撤销；保留原有历史记录。",12,a.MUTED),6,0);
-            }else if(c.optBoolean("undoable")&&rewriteEdit){
-                RewriteTarget target=a.view==null?null:new RewriteTarget(a.view);
-                JSONObject last=target==null||!target.matches(a.current,a.view)?null:target.lastUndoable(editorData);
-                if(last!=null&&c.optString("id").equals(last.optString("id")))
-                    a.margin(box,a.btn("核对当前改写",()->openRewrite(null)),6,0);
-                else a.margin(box,a.text("当前章之前的版本，可在重写面板逐次恢复。",12,a.MUTED),4,0);
-            }else if(c.optBoolean("undoable"))a.margin(box,a.btn("撤销此项",()->{
-                if(rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){a.toast("当前章节已变化，未撤销。");return;}
-                new AlertDialog.Builder(a).setTitle("撤销这项作者编辑？").setMessage("保留所有真实世界历史与已结算行动。").setNegativeButton("取消",null).setPositiveButton("撤销",(d,v)->{
-                    if(rewriteEdit&&!RewriteReceipt.sameChapter(world,c,a.view)){a.toast("当前章节已变化，未撤销。");return;}
-                    a.req(obj("op","advisor_undo","id",world,"edit_id",c.optString("id"),"revision",a.view.optInt("revision")),r->{
-                        editorData=r.optJSONObject("editor");if(advisorData!=null&&editorData!=null)advisorData.put("editor",editorData);
-                        JSONObject view=r.optJSONObject("view");if(view!=null){a.view=view;if(rewriteEdit&&!rewrite(r,view)){a.open(world);return;}}
-                        redrawGame();a.toast(r.optString("message","已撤销"));
-                    });
-                }).show();
-            }),6,0);a.margin(a.body,box,4,4);
-        }}
+        if("rewrite".equals(kind)&&"reader".equals(a.page))openRewrite(null);
     }
     private void ask(String t){
         if(!ready||advicePending!=null||a.busy){a.toast("请等真实问答记录载入。");return;}
@@ -1044,7 +1085,10 @@ claimSystem(id,item,rev);
         if(!a.online(request))return;
         final Pending p=streamPending(new Pending(t,obj(),a.view.optInt("revision"),advisorData.optJSONArray("messages").length()));p.phase="世界意识 · 请求模型中";advicePending=p;
         a.hideKeyboard();if(input!=null){input.setText("");question="";}
-        try{advisorContent(advisorData);}catch(JSONException ignored){}
+        try{
+            advisorContent(advisorData);
+            revealSubmittedTurn(pendingLabel==null?null:(View)pendingLabel.getParent(),"advisor");
+        }catch(JSONException ignored){}
         a.runStreamJob("世界意识 · 正在请求模型…",p.session,()->PythonBridge.invoke(a.getApplicationContext(),request,p.session),r->{
             advisorData=r;advicePending=null;ready=true;jumpAdvisor=true;redrawGame();if("partial".equals(r.optString("status")))a.toast("回复未完整结束，已实际收到的文本被保留，未执行修改。");
         },msg->{p.active=false;p.error=msg;jumpAdvisor=true;redrawGame();});

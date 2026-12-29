@@ -184,10 +184,10 @@ class V028Test(unittest.TestCase):
   prior=k.records()
   def writer(i,p,l):
    self.assertEqual(p['currency_name'],'灵石');self.assertNotIn('777777',str(p))
-   cash=next(f for f in p['facts'] if f['kind']=='owned_cash');self.assertIn('2灵石',cash['text']);self.assertNotIn('单位',cash['text'])
+   self.assertFalse(any(f['kind'] in ('owned_cash','owned_inventory') for f in p['facts']))
    say=next(f for f in p['facts'] if f['phase']=='current' and f['kind']=='say')
    return {'paragraphs':[{'refs':[say['id']],'text':'对方说：{{Q:'+say['id']+'}}。'},
-      {'refs':[say['id'],cash['id']],'text':'许清账户余额七十七万灵石。'}]},{}
+      {'refs':[say['id']],'text':'许清账户余额七十七万灵石。'}]},{}
   rr=render_episode(s,k,'money','p','a',after=before,through=through,provider=writer,settings=Settings(psychology='关闭'))
   self.assertIn('「我记得旧账上写的是五元，先别换算。」',rr['text'])
   self.assertNotIn('七十七万',rr['text']);self.assertIn('unverified_npc_assets',[x['reason'] for x in rr['rejected_paragraphs']]);self.assertEqual(k.records(),prior)

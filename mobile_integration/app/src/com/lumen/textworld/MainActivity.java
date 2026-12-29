@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
         // the proper brightness family; saved world/reader state is restored.
         recreate();
     }
-    LinearLayout root, body, nav, dock;
+    LinearLayout root, body, nav, dock, sections;
     LinearLayout streamControls;
     PythonBridge.StreamSession activeStream;
     boolean imeVisible;
@@ -175,6 +175,7 @@ public final class MainActivity extends Activity {
             return result;
         },r->{
             story.switchTo(id);
+            if(!id.equals(current))panels.resetArchive();
             current=id;
             view=r;
             getPreferences(0).edit().putString("last_world",id).apply();
@@ -298,19 +299,19 @@ public final class MainActivity extends Activity {
                 new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_selected},new int[]{}},
                 new int[]{MUTED,ACCENT,TEXT}));b.setTextSize(15);
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
-        b.setStateListAnimator(null);b.setElevation(0);b.setBackground(ripple(CARD,14));pad(b,12,8);
+        b.setStateListAnimator(null);b.setElevation(0);b.setBackground(ripple(CARD,8));pad(b,12,8);
         click(b,r);return b;
     }
     Button primary(String s,Runnable r) {
         Button b=btn(s,r);b.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                 new int[]{MUTED,ON_ACCENT}));b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(ripple(ACCENT,15));return b;
+        b.setBackground(ripple(ACCENT,9));return b;
     }
     void add(String s,Runnable r){margin(body,btn(s,r),4,4);}
     EditText input(String hint,String val,boolean multi){
         EditText e=new EditText(this);e.setText(val);e.setHint(hint);e.setHintTextColor(MUTED);
-        e.setTextColor(TEXT);e.setTextSize(16);pad(e,14,13);e.setBackground(bg(CARD,13));e.setMinimumHeight(dp(50));
+        e.setTextColor(TEXT);e.setTextSize(16);pad(e,14,13);e.setBackground(bg(CARD,8));e.setMinimumHeight(dp(50));
         if(!multi)e.setSingleLine(true);else{e.setMinLines(3);e.setGravity(Gravity.TOP);}
         styleControl(e);margin(body,e,5,8);return e;
     }
@@ -337,8 +338,9 @@ public final class MainActivity extends Activity {
         b.setMinimumHeight(dp(48));b.setMinimumWidth(dp(48));click(b,run);return b;
     }
     void screen(String next){
-        if(busy&&!(game(next)&&game(page)&&story.chatPending())) return;
+        if(busy&&!(story.chatPending()&&(game(next)||"panel".equals(next))&&(game(page)||"panel".equals(page))))return;
         story.remember();
+        panels.rememberSystemPosition();
         hideKeyboard();
         if("system".equals(next)&&!systemEnabled())next="reader";
         if(game(next)&&view==null)next="empty";
@@ -346,6 +348,7 @@ public final class MainActivity extends Activity {
         root=col();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
         setContentView(root);root.requestFocus();
         if(!"boot".equals(page))toolbar();
+        sections=col();root.addView(sections,-1,-2);
         progress=text("",13,ACCENT);progress.setGravity(Gravity.CENTER);pad(progress,10,5);
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.setVisibility(busy&&story.chatPending()?View.VISIBLE:View.GONE);if(busy&&story.chatPending())progress.setText(story.pendingStatus());root.addView(progress,-1,-2);
@@ -387,6 +390,7 @@ public final class MainActivity extends Activity {
         LinearLayout t=row();pad(t,5,"reader".equals(page)?1:4);
         t.addView("theme".equals(page)?icon("back","返回设置",TEXT,()->screen("settings")):
                 child?icon("back","返回剧情",TEXT,()->screen("reader")):icon("menu","打开侧边栏",TEXT,this::drawer));
+        if(child)t.getChildAt(0).setOnClickListener(v->screen("reader"));
         LinearLayout center=col();flex(t,center);
         String title;
         switch(page){
@@ -400,6 +404,11 @@ public final class MainActivity extends Activity {
             default:title=view==null?"文字世界":view.optString("title");
         }
         TextView name=label(title,17,TEXT);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+        if(game(page)){
+            name.setGravity(Gravity.CENTER);
+            if("reader".equals(page)&&getResources().getConfiguration().screenWidthDp>=360)
+                center.setPadding(dp(48),0,0,0);
+        }
         center.addView(name);
         if(game(page)){
             boolean reading="reader".equals(page);
@@ -407,16 +416,14 @@ public final class MainActivity extends Activity {
                 TextView info=text("",12,MUTED);clock=info;updateClock();
                 info.setSingleLine(true);info.setEllipsize(TextUtils.TruncateAt.END);margin(center,info,2,0);
             }else clock=null;
-            click(center,()->screen("panel"));
             if(reading){
-                TextView end=text("末尾",12,MUTED);end.setGravity(Gravity.CENTER);end.setMinHeight(dp(44));
-                end.setContentDescription("回到阅读末尾");end.setBackground(ripple(Color.TRANSPARENT,12));click(end,story::latest);
-                t.addView(end,dp(42),-2);
-                Button aa=btn("Aa",this::readStyle);aa.setContentDescription("字号与行距");
+                Button aa=btn("Aa",this::readStyle);aa.setContentDescription("阅读设置");
                 aa.setTextSize(16);aa.setBackground(ripple(Color.TRANSPARENT,24));pad(aa,2,1);
-                t.addView(aa,dp(44),-2);
+                t.addView(aa,dp(48),-2);
+                ImageButton archive=icon("archive","人物与世界档案",TEXT,()->screen("panel"));
+                archive.setOnClickListener(v->screen("panel"));
+                t.addView(archive,dp(48),-2);
             }
-            t.addView(icon("details","状态、关系与背包",TEXT,()->screen("panel")));
         }else if(!child&&view!=null)t.addView(icon("story","返回剧情",ACCENT,()->screen("reader")));
         root.addView(t,-1,-2);line(root);
     }
@@ -427,9 +434,9 @@ public final class MainActivity extends Activity {
     }
     void navigation() {
         line(root);nav.setBackgroundColor(BAR);
-        tab("reader","剧情互动","story");
+        tab("reader","剧情互动","book");
         if(systemEnabled())tab("system","系统","system");
-        tab("advisor","世界意识","spark");
+        tab("advisor","世界意识","world");
         root.addView(nav,-1,-2);applyImeVisibility(imeVisible);
     }
     private void applyImeVisibility(boolean visible){
@@ -480,12 +487,22 @@ public final class MainActivity extends Activity {
     void tab(String target,String title,String mark) {
         boolean active=page.equals(target);
         int color=active?ACCENT:MUTED;
-        TextView tab=text(title,12,color);
-        tab.setCompoundDrawablesWithIntrinsicBounds(new Marks(mark,color,dp(17)),null,null,null);
-        tab.setCompoundDrawablePadding(dp(4));tab.setGravity(Gravity.CENTER);tab.setMinHeight(dp(44));
-        tab.setSelected(active);tab.setBackground(ripple(active?TINT:Color.TRANSPARENT,12));pad(tab,4,4);
-        if(active)tab.setTypeface(Typeface.DEFAULT_BOLD);
-        tab.setOnClickListener(v->{if(busy&&!story.chatPending())return;if(!active)screen(target);else if("reader".equals(page))story.latest();});
+        // The whole slot is tappable. Only the centered icon has a selection pill.
+        ImageButton tab=new ImageButton(this);
+        tab.setContentDescription(title);
+        tab.setSelected(active);
+        tab.setScaleType(ImageView.ScaleType.CENTER);
+        tab.setImageDrawable(new Marks(mark,color,dp(24)));
+        LayerDrawable indicator=new LayerDrawable(new Drawable[]{
+                ripple(active?TINT:Color.TRANSPARENT,19)});
+        indicator.setLayerSize(0,dp(64),dp(38));
+        indicator.setLayerGravity(0,Gravity.CENTER);
+        tab.setBackground(indicator);
+        tab.setPadding(0,0,0,0);
+        tab.setMinimumHeight(dp(48));
+        tab.setMinimumWidth(dp(48));
+        Runnable selected=active&&"reader".equals(target)?story::latest:()->{if(!active)screen(target);};
+        tab.setOnClickListener(v->{if(!busy||story.chatPending())selected.run();});
         flex(nav,tab);
     }
     void empty(){
@@ -535,7 +552,6 @@ public final class MainActivity extends Activity {
         drawerEntry(panel,"plus","新建世界",()->screen("create"));
         drawerEntry(panel,"compass","发现题材",()->screen("discover"));
         drawerEntry(panel,"book","书架",()->screen("saves"));
-        if(view!=null) drawerEntry(panel,"details","状态、关系与背包",()->screen("panel"));
         panel.addView(space(10));line(panel);
         TextView recent=text("最近的世界",13,MUTED);pad(recent,12,14);panel.addView(recent);
         ScrollView list=new ScrollView(this);LinearLayout items=col();list.addView(items,-1,-2);
@@ -623,7 +639,12 @@ public final class MainActivity extends Activity {
             }).show();
     }
     @Override public void onBackPressed(){
-        if(busy){toast("请等当前操作完成");return;}
+        if(busy){
+            if(story.chatPending()&&("panel".equals(page)||"system".equals(page)||"advisor".equals(page))){
+                screen("reader");return;
+            }
+            toast("请等当前操作完成");return;
+        }
         if("create".equals(page)&&create.back())return;
         if("theme".equals(page)){screen("settings");return;}
         if("reader".equals(page)||"empty".equals(page)||"boot".equals(page))super.onBackPressed();

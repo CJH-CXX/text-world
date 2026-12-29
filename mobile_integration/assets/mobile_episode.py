@@ -30,6 +30,17 @@ def _studio_prefs(s,owner):
  return {k:v for k,v in asdict(s.settings(owner)).items() if k in PREF_KEYS}
 def prefs(s,owner):
  setup(s);row=s.db.execute('SELECT prefs FROM mobile_episode_profile WHERE owner=?',(owner,)).fetchone()
+ # V0.3.4 did not persist its implicit third-person default until the
+ # user edited preferences. A prior actor passage records the actual
+ # effective preference. Keep it for this owner; untouched V2 readers
+ # default to second person. Explicit preference rows always win.
+ saved=s.db.execute('SELECT settings FROM ane_profile WHERE player=?',(owner,)).fetchone()
+ if saved is None:
+  prior=s.db.execute("SELECT result FROM ane_passage WHERE owner=? AND scope='actor:a' ORDER BY rowid DESC LIMIT 1",(owner,)).fetchone()
+  if prior:
+   result=json.loads(prior[0])
+   if result.get('settings',{}).get('perspective')=='第三人称限知':
+    s.set_settings(owner,perspective='第三人称限知')
  return {**strict(json.loads(row[0]) if row else {}),**_studio_prefs(s,owner)}
 def settings(root,owner,update=None):
  with closing(Studio(root/'reader.db')) as s:
@@ -106,7 +117,7 @@ def mark_span(root,world,k,after,through,report=None,cancelled=False):
    if prior is not None:
     previous=json.loads(prior[1])
     if prior[0]!='completed' or not isinstance(previous,dict) or not previous.get('pending_presentation'):return
-   body={'span_after':after,'span_through':through,'pending_presentation':True}
+   body={'span_after':after,'span_through':through,'pending_presentation':True,'history_renderer':'reader-v2'}
    if report is not None:body['advance']=advance_summary(report)
    if cancelled:
     body.pop('pending_presentation',None);body.update(literary_status='fallback',literary_reason='provider_cancelled',provider_calls=0,stream_status='cancelled',stream_cancelled=True,text='')
@@ -121,7 +132,7 @@ def remember_chapter_refs(s,world,k,seq,refs):
    body['chapter_card_refs']=refs
    with s.db:s.db.execute("UPDATE mobile_episode_cache SET body=? WHERE world=? AND seq=? AND source=?",(dumps(body),world,seq,fp))
 
-def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial') and bool(r.get('text'))
+def ok(r):return r.get('literary_status') in ('reviewed','verified','editorial','partial','native_committed') and bool(r.get('text'))
 def episode(s,w,world,owner,seq,client,*,force=False,events=None,card_catalogue=None,after=None):
  """One bounded presentation attempt after all actual settled batches.
  Pure reads never request or silently retry; a completed range is reusable.
@@ -134,6 +145,7 @@ def episode(s,w,world,owner,seq,client,*,force=False,events=None,card_catalogue=
  inferred=range_start(w.kernel,seq,previous)
  if after is not None and after!=inferred:raise ValueError('叙事区间与已结算记录不一致')
  marker={'span_after':inferred,'span_through':seq}
+ if previous.get('history_renderer')=='reader-v2':marker['history_renderer']='reader-v2'
  if isinstance(previous.get('advance'),dict):marker['advance']=previous['advance']
  if not ok(previous):
   # Durable attempt before network. A failed/crashed call may be billable.

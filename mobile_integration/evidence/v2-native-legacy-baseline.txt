@@ -1,0 +1,7 @@
+test_identical_initial_and_inputs (__main__.NativeComparison.test_identical_initial_and_inputs) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 4.325s
+
+OK
+COMPARISON {"mode": "legacy", "attempted": 26, "committed_exact_player_actions": 26, "asks_answered": 0, "asks_committed": 5, "callback_counts": {"legacy-decision": 25, "legacy-presentation": 9}, "total_fixture_calls": 34, "negative_test_calls": 0, "elapsed_local_ms": 2463.3, "mean_prose_chars": 114.3, "rejected": []}

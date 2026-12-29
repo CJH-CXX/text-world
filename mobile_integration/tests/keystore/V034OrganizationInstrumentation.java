@@ -95,8 +95,10 @@ public final class V034OrganizationInstrumentation extends Instrumentation {
         runOnMainSync(()->a.open(id));until(()->ui(()->!a.busy&&id.equals(a.current)),"Actual world did not open");
     }
     private void org(MainActivity a)throws Exception{
-        if(!ui(()->"advisor".equals(a.page)))click("世界意识",false);
-        until(()->ui(()->!a.busy&&"advisor".equals(a.page)),"World awareness not loaded");
+        if(ui(()->"advisor".equals(a.page)||"system".equals(a.page)))click("剧情互动",false);
+        if(!ui(()->"panel".equals(a.page)))click("人物与世界档案",false);
+        until(()->ui(()->!a.busy&&"panel".equals(a.page)),"Archive not loaded");
+        click("组织",false);
         click("原档组织映射",true);see("原档组织映射",false,false);
         see("晨雾书院",false,true);
     }
@@ -171,7 +173,7 @@ public final class V034OrganizationInstrumentation extends Instrumentation {
             stage="actual second confirmation and receipt";click("确认登记原有组织",false);
             until(()->ui(()->!a.busy&&a.view.optLong("revision")==rev(before)+1),"Actual organization mapping did not commit");
             see("原有组织已实际登记",false,false);JSONObject after=validate(id,before,h,2,"active",true);click("关闭",false);
-            click("剧情互动",false);see("原档待选 "+before.getJSONObject("portable_continuation").getJSONArray("pending_choices").length()+" 项",false,true);
+            click("返回剧情",false);see("原档待选 "+before.getJSONObject("portable_continuation").getJSONArray("pending_choices").length()+" 项",false,true);
             out.putString("administrative_preserved_pending","true");
 
             org(a);see("已实际登记的原档组织",false,true);click("查看已登记回执与原档名单",true);contains("实际登记时名单，不代表当前实时人数",false);contains("六月初三坐化",true);click("返回组织列表",false);click("关闭",false);

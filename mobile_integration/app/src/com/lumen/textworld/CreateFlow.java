@@ -259,6 +259,12 @@ final class CreateFlow {
     }
 
     private void advanced(LinearLayout extra) throws Exception {
+        Switch survival=new Switch(a);
+        survival.setText("生存规则");survival.setTextColor(a.TEXT);survival.setTextSize(16);
+        survival.setMinHeight(a.dp(48));survival.setChecked(draft.getBoolean("survival",false));
+        survival.setOnCheckedChangeListener((button,enabled)->draft.putBoolean("survival",enabled));
+        a.margin(extra,survival,4,0);
+        a.margin(extra,a.text("默认托管日常起居。开启后，饮食和休息会随时间影响角色。创建后沿用该规则。",13,a.MUTED),1,8);
         select(extra, "难度", strs(a.catalog.getJSONArray("difficulty")), draft.getString("difficulty", "普通"),
                 difficulty -> draft.putString("difficulty", difficulty));
         a.margin(extra,a.btn("随机难度",()->randomize("difficulty")),2,4);
@@ -350,7 +356,8 @@ final class CreateFlow {
     private JSONObject request(boolean ai) throws Exception {
         JSONObject config=config();
         String source=value("source");if(source.isEmpty())source="我想进入一个"+value("subgenre")+"世界。";
-        return obj("op","preview","source",source,"config",config,"engine",ai?"model":"rules");
+        return obj("op","preview","source",source,"config",config,"engine",ai?"model":"rules",
+                "daily_life",draft.getBoolean("survival",false)?"survival-v1":"story-v1");
     }
 
     private JSONObject config() throws Exception {

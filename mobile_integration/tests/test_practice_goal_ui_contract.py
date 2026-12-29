@@ -9,6 +9,19 @@ class Contract(unittest.TestCase):
     self.assertTrue((SRC/'PracticeGoalFlow.java').is_file() and (SRC/'PracticeGoalProtocol.java').is_file())
     self.assertIn('PracticeGoalFlow',src('StoryFlow'));self.assertIn('practicePending()',src('MainActivity'))
     self.assertIn("'PracticeGoalFlow'",(R/'scripts/public_files.py').read_text())
+ def test_stage_entry_visible_independent_of_ordinary_choices(self):
+    d=src('StoryFlow');f=src('PracticeGoalFlow')
+    self.assertIn('static String entryLabel(MainActivity a)',f)
+    self.assertIn('new PracticeGoalProtocol.Catalogue(a.view,a.current)',f)
+    self.assertIn('if(c.goals.isEmpty())return "";',f)
+    self.assertIn('g.paid?"继续已支付修习":"阶段目标"',f)
+    self.assertIn('catch(RuntimeException invalid){return "";}',f)
+    options=d[d.index('private void options()'):d.index('private void fillImportedChoice(')]
+    self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(items.length()==0)return;'))
+    self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(quiet)return;'))
+    self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(!showChoices&&selected.isEmpty())'))
+    self.assertIn('PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal)',options)
+    self.assertNotIn('labels.add("阶段修习")',d)
  def test_real_catalogue_and_local_preview(self):
     p=src('PracticeGoalProtocol');f=src('PracticeGoalFlow')
     self.assertIn('practice_goals',p);self.assertIn('catalogue.goals.isEmpty()',f)

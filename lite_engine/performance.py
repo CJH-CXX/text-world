@@ -16,6 +16,7 @@ def _root(event):
     s=dict(time=0,actors=actors,resources=event['resources'],inbox={a:[] for a in actors},beliefs={a:{} for a in actors},
            pending=[],history={a:[] for a in actors},world=event.get('world'))
     if 'civilization'in event:s['civilization']=event['civilization']
+    if cog.routine_actor(event):s['routine_actor']=cog.routine_actor(event)
     from domain_ledger import seed_at,initialize
     seed=seed_at(event)
     if seed is not None:s['domain']=initialize(seed)
@@ -317,7 +318,7 @@ class FastWorld(LiteWorld):
         before=self.kernel.revision()
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         results=self.kernel.step(None,autonomous=True,force_actor=player,
-            batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
+            batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine),interactive_action=action)
         s=self.kernel.verify()
         return {'time':s['time'],'mode':self.mode,'offline':self.offline,'before':before,
                 'through':self.kernel.revision(),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}

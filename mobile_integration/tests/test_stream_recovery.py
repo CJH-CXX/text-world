@@ -45,9 +45,11 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self.send_response(200);self.send_header('Content-Type','text/event-stream')
                 self.send_header('Connection','close');self.end_headers()
                 facts=[f for f in packet['facts'] if f['id'] in packet['current_ref_ids']]
-                extras=[f for f in packet['facts'] if f.get('kind')=='location'][:1]
+                # A valid rewrite fixture must contain current facts, not
+                # an unrelated standalone location snapshot. The latter is
+                # intentionally screened by the reader's new recap policy.
                 paragraphs=[];seen=set()
-                for f in facts+extras:
+                for f in facts:
                     if f['id'] in seen:continue
                     seen.add(f['id']);text=f.get('text','')+('{{Q:'+f['id']+'}}' if 'quote' in f else '')
                     if text.strip():paragraphs.append({'refs':[f['id']],'text':text})
@@ -276,7 +278,13 @@ print(mobile.dispatch(sys.stdin.read(),sink,lambda:False))"""
         with closing(LiteWorld(self.root/(wid+'.sqlite'),offline=True)) as w:
             c=next(x for x in action_catalogue(w.view('a')) if x['action'].get('resource')=='water'
                    and x['action']['kind']=='civ_harvest')
-        p=self.q('advisor_preview',id=wid,proposal={'kind':'act','candidate_id':c['id'],'args':{'amount':1}})
+            # Seed a genuine legacy preview, since V2's mobile author route must
+            # reject actor proposals before they can even become pending.
+            import world_editor
+            proposal={'kind':'act','candidate_id':c['id'],'args':{'amount':1}}
+            p=world_editor.preview(self.root,wid,w,proposal)
+        self.fail('advisor_preview',id=wid,proposal=proposal)
+        self.fail('advisor_confirm',id=wid,token=p['token'],revision=rev)
         orig=self.records(wid)
         result=json.loads(mobile.dispatch(self.raw('advisor_confirm',id=wid,token=p['token'],revision=rev),
                                          lambda e:None,lambda:True))

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --unsigned ) ]]; then echo 'Usage: bash build.sh [--unsigned]' >&2;exit 2;fi
+NAME=$(python -B scripts/release_identity.py)
 ROOT="$PWD"; BT="${BUILD_TOOLS:-$PWD/../toolchain/sdk/android-15}"; A="${ANDROID_JAR:-$PWD/../toolchain/sdk/android-35/android.jar}"
 ECJ="${ECJ_JAR:-$PWD/../toolchain/ecj.jar}"; NDK="${ANDROID_NDK_HOME:-$PWD/cache/android-ndk-r28c}"
 C="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin";B="$PWD/built"
@@ -27,22 +29,31 @@ cp "$B/base.apk" "$B/unsigned.apk"
 (cd "$B" && zip -q "$B/unsigned.apk" assets/arm64-v8a.zip assets/x86_64.zip assets/game.zip assets/stdlib.zip)
 (cd "$B/native" && zip -qr -9 "$B/unsigned.apk" lib)
 "$BT/zipalign" -f -P 16 4 "$B/unsigned.apk" "$B/aligned.apk"
-: "${TW_KEYSTORE:?Provide your own signing keystore in TW_KEYSTORE}"; KS="$TW_KEYSTORE"; : "${TW_KS_PASS:?Must supply TW_KS_PASS (do not include in source bundles)}"
-"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.3.4.apk" "$B/aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.3.4.apk" > "$ROOT/evidence/signature.txt"
-"$BT/aapt2" dump badging "$ROOT/dist/TextWorld_M9_0.3.4.apk" > "$ROOT/evidence/manifest.txt"
-sha256sum "$ROOT/dist/TextWorld_M9_0.3.4.apk"
-
 # Produce a separate smaller arm64 install for handsets while retaining universal for emulator QA.
 cp "$B/unsigned.apk" "$B/arm.apk"
 zip -qd "$B/arm.apk" 'lib/x86_64/*' assets/x86_64.zip
 "$BT/zipalign" -f -P 16 4 "$B/arm.apk" "$B/arm-aligned.apk"
-"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/TextWorld_M9_0.3.4_arm64.apk" "$B/arm-aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/TextWorld_M9_0.3.4_arm64.apk" > "$ROOT/evidence/arm64-signature.txt"
+if [[ "${1:-}" == --unsigned ]]; then
+ mkdir -p dist/unsigned
+ cp "$B/aligned.apk" "dist/unsigned/$NAME-unsigned.apk"
+ cp "$B/arm-aligned.apk" "dist/unsigned/${NAME}_arm64-unsigned.apk"
+ echo "Unsigned signing inputs only. No keystore, installation or update manifest."
+ sha256sum "dist/unsigned/$NAME-unsigned.apk" "dist/unsigned/${NAME}_arm64-unsigned.apk"
+ exit 0
+fi
+: "${TW_KEYSTORE:?Provide your own signing keystore in TW_KEYSTORE}"; KS="$TW_KEYSTORE"; : "${TW_KS_PASS:?Must supply TW_KS_PASS (do not include in source bundles)}"
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/${NAME}.apk" "$B/aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/${NAME}.apk" > "$ROOT/evidence/signature.txt"
+"$BT/aapt2" dump badging "$ROOT/dist/${NAME}.apk" > "$ROOT/evidence/manifest.txt"
+sha256sum "$ROOT/dist/${NAME}.apk"
+
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:TW_KS_PASS --out "$ROOT/dist/${NAME}_arm64.apk" "$B/arm-aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$ROOT/dist/${NAME}_arm64.apk" > "$ROOT/evidence/arm64-signature.txt"
+sha256sum "$ROOT/dist/${NAME}_arm64.apk"
 if [[ "${TW_QA_ONLY:-0}" == 1 ]]; then
  printf 'QA only; signed by a temporary test key, not for distribution or in-place upgrade.\n' > dist/QA_ONLY.txt
  echo 'QA only; no update manifest generated'
 else
- [[ ! -e dist/QA_ONLY.txt ]] || python -c "from pathlib import Path; Path('dist/QA_ONLY.txt').unlink()"
  BUILD_TOOLS="$BT" python scripts/public_manifest.py
+ python -c "from pathlib import Path; Path('dist/QA_ONLY.txt').unlink(missing_ok=True)"
 fi

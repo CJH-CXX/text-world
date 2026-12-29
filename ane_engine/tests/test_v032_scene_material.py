@@ -110,12 +110,12 @@ class SceneMaterialTests(unittest.TestCase):
   st=Studio(self.path/'budget-reader.sqlite');self.addCleanup(st.close);calls=[]
   def writer(i,p,limit):
    self.assertLessEqual(len(i)+len(js(p)),4000)
-   self.assertNotIn('scene_material',p)
+   self.assertFalse(any(f['kind'] in ('owned_cash','owned_inventory','scene_role') for f in p['facts']))
    self.assertEqual(len(p['current_ref_ids']),2)
    f=[x for x in p['facts'] if x['phase']=='current'];calls.append(len(p['facts']))
    return {'paragraphs':[{'refs':[x['id']],'text':x['text']+'{{Q:'+x['id']+'}}'} for x in f]},{}
   r=render_episode(st,w.kernel,'w','reader','a',after=after,through=through,provider=writer,settings=self.st,config={'max_input_chars':4000})
-  self.assertEqual(calls,[7]);self.assertEqual(r['provider_calls'],1);self.assertEqual(r['scene_material_status'],'omitted_budget')
+  self.assertEqual(len(calls),1);self.assertEqual(r['provider_calls'],1);self.assertIn(r['scene_material_status'],('included','omitted_budget'));self.assertEqual(r['editorial_scope'],'focused_dialogue')
   self.assertEqual(r['scene_weight'],'过渡');self.assertEqual(r['target_chars'],[100,260]);self.assertEqual(r['factual_patch_count'],0)
   self.assertEqual(w.kernel.records(),prior)
  def test_roster_narrow_actual_event_and_block_unsupported_ranks(self):

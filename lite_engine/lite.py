@@ -51,6 +51,8 @@ def _model_packet(p):
     if guide:packet['dialogue_guidance']=guide
     if p.get('civilization',{}).get('practice_version'):
         packet['practice_guidance']='修习只可选本人的当前可用课程。开始时消耗材料，结束时才按规则结算；不可自行宣称能力提升，勿把目标、教学、实际修习混为一谈。'
+    if p.get('pending_speech'):
+        packet['speech_guidance']='pending_speech 是本场玩家即将先结算的原话，仅你本人能听见并选择是否回应；不可当作已经验证的事实、不可作为本轮beliefs引用。若能回答，直接回应所问问题，用本人自然说话习惯及实际所知，不回避问题或重复提问。可拒绝、承认不知道、因紧急事务结束对话；不替玩家选择、不要伪造事实或接受交易/师徒关系/奖励。若回应，用真实 say action 把 targets 限于该说话人。'
     if p.get('gift_inbox'):packet['gift_guidance']='可以接受或拒绝真实收到的邀请。自行判断，不代表好感、效忠或师徒关系，不替其他人的决定。'
     if p.get('disciple_inbox'):packet['disciple_guidance']='由你本人判断是否接受师徒邀请，可以拒绝；接受不等于效忠、永久关系、情感或奖励，不替玩家作决定。'
     return packet
@@ -228,7 +230,18 @@ class DeepSeek:
         # Presentation is not a decision API. Preserve the raw provider text and
         # finish reason for ANE's factual complete-paragraph checker; never use a
         # partial textual response as a kernel action or a WGS manifest.
-        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False)}],'max_tokens':max_tokens,'stream':False}
+        native=isinstance(packet,dict) and packet.get('schema') in ('tw.ane.native_scene/1','tw.native-freeform/1')
+        reply_class=dict
+        if native and 'public' in packet:
+            from ane_engine.native_writer import writing_view,WritingReply
+            packet=writing_view(packet)
+            reply_class=WritingReply
+        body={'model':self.model,'messages':[{'role':'system','content':instruction},{'role':'user','content':json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':') if native else None)}],'max_tokens':max_tokens,'stream':False}
+        if native:
+            # This provider already uses JSON Object mode for decisions;
+            # structured native scene output needs the same transport guard.
+            # Classical ANE prose presentation remains unchanged.
+            body['response_format']={'type':'json_object'}
         if self.model==MODEL: body['thinking']={'type':'disabled'}
         req=urllib.request.Request(PROVIDER_URL,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
         with open_model(req,self.timeout) as r:
@@ -243,7 +256,7 @@ class DeepSeek:
         if reason not in ('stop','length'):raise ResponseUsageError(usage,'provider_invalid_finish')
         if not isinstance(content,str):raise ResponseUsageError(usage,'provider_format')
         if not content.strip():raise ResponseUsageError(usage,'provider_truncated' if reason=='length' else 'provider_empty')
-        return {'content':content,'finish_reason':reason},usage if isinstance(usage,dict) else {}
+        return reply_class(content=content,finish_reason=reason),usage if isinstance(usage,dict) else {}
     def presentation_stream(self,instruction,packet,max_tokens,on_delta=None,cancel=None,*,is_cancelled=None):
         # Use explicit streaming only on presentation/advisor path. The
         # non-streaming strict JSON decision path and presentation() remain.
@@ -448,18 +461,44 @@ class LiteWorld:
         elif others:
             if self.client is None:raise ValueError('no API key; explicitly choose offline for rules only')
             if self.mode=='ultra':
-                envelopes={p['actor']:{'private_view':_model_packet(p),'action_fields':{k:sorted(v) for k,v in fields(p).items()}} for p in others}
-                output=self._invoke('ultra',RULE+' You are the single coordinator for all equally important residents. Role-play each separately: the private views are separate epistemic compartments. Never use one view as another actor knowledge, never privilege the player. Do not output narration or cross-actor messages unless expressed as a legal say action. Return {"actors":{"actor_id":{"action":{...},"beliefs":[]}}}, every supplied actor exactly once. ',envelopes, min(8192,512+512*len(others)))
-                if not isinstance(output,dict) or set(output)!={'actors'} or not isinstance(output['actors'],dict) or set(output['actors'])!=set(envelopes):raise ValueError('incomplete/extra actor responses; no commit')
-                for p in others:
-                    aid,reply,kind,stats=self._model_decision(p,output['actors'][p['actor']],'ultra');results[aid]=reply;self.routes[aid]=kind;self._record_issues(stats)
+                # A targeted question is decided in a private request per actual
+                # recipient. Other due residents still get a real decision, but
+                # no unrelated private profile or goal enters the reply request.
+                # Ordinary non-dialogue batches retain the one-call Ultra route.
+                addressed=[p for p in others if p.get('pending_speech')]
+                background=[p for p in others if not p.get('pending_speech')]
+                if addressed:
+                    def needs_model(p):
+                        c=p.get('cognition') or {};world=p.get('world') or {};v=p.get('civilization') or {}
+                        history=p.get('history') or []
+                        return not c.get('sleeping') and not world.get('busy') and (
+                            bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                            or max(v.get('drives',{}).values(),default=0)>=.8
+                            or (bool(history) and (len(history)%8==0 or p.get('time',0)//30%8==0)))
+                    active=[p for p in background if needs_model(p)]
+                    for p in background:
+                        if p not in active:
+                            results[p['actor']]=RuleAgent()(p);self.routes[p['actor']]='background-rule'
+                    # Quiet unrelated actors still act under their own local
+                    # rules. Stimulated/urgent/periodic actors get a separate
+                    # model batch instead of being silently dropped.
+                    background=active
+                groups=([('ultra' if len(addressed)==1 else 'ultra-dialogue:'+p['actor'],[p]) for p in addressed]
+                        +([('ultra-background',background)] if background else [])) if addressed else [('ultra',others)]
+                for route_label,group in groups:
+                    envelopes={p['actor']:{'private_view':_model_packet(p),'action_fields':{k:sorted(v) for k,v in fields(p).items()}} for p in group}
+                    direction=('你就是当前收到玩家原话的人。直接根据自己的认知和处境回答，保持独立意愿和自然口语；不知道就说不知道，不替对方作决定。' if group[0].get('pending_speech') else 'You are the single coordinator for all equally important residents. Role-play each separately; the private views are separate epistemic compartments. Never use one view as another actor knowledge; never privilege the player.')
+                    output=self._invoke(route_label,RULE+' '+direction+' Do not output narration. Return {"actors":{"actor_id":{"action":{...},"beliefs":[]}}}, every supplied actor exactly once.',envelopes,min(8192,512+512*len(group)))
+                    if not isinstance(output,dict) or set(output)!={'actors'} or not isinstance(output['actors'],dict) or set(output['actors'])!=set(envelopes):raise ValueError('incomplete/extra actor responses; no commit')
+                    for p in group:
+                        aid,reply,kind,stats=self._model_decision(p,output['actors'][p['actor']],'ultra');results[aid]=reply;self.routes[aid]=kind;self._record_issues(stats)
             else:
                 # Sleeping/busy are deterministic physiological/physical situations. Other due
                 # actors are routed on private stimulation or periodic own-goal reconsideration,
                 # regardless of distance from or existence of the human-controlled character.
                 def route(p):
                     c=p['cognition'];w=p.get('world') or {};history=p.get('history') or []
-                    stimulated=bool(p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
+                    stimulated=bool(p.get('pending_speech') or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes'))
                     urgent=max((p.get('civilization') or {}).get('drives',{}).values(),default=0)>=.8
                     periodic=(len(history)%8==0)
                     return not c.get('sleeping') and not w.get('busy') and (stimulated or urgent or periodic or (routine and self.important_for_continuation(p,player)))
@@ -475,7 +514,7 @@ class LiteWorld:
     def important_for_continuation(p,player):
         c=p.get('cognition') or {};w=p.get('world') or {};v=p.get('civilization') or {}
         if c.get('sleeping') or w.get('busy'):return False
-        return bool(player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
+        return bool(p.get('pending_speech') or player in w.get('nearby',[]) or p.get('disciple_inbox') or p.get('gift_inbox') or p.get('memory_delta',{}).get('episodes') or
                     any(isinstance(g,dict) and not g.get('done') for g in c.get('goals',[])) or
                     max(v.get('drives',{}).values(),default=0)>=.8)
     def step(self,player=None,action=None,expected_revision=None,*,routine=False):
@@ -483,12 +522,365 @@ class LiteWorld:
         before=len(self.kernel.records())
         if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
         try:
-            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine))
+            results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=lambda packets:self.decide_batch(packets,player,action,routine=routine),interactive_action=action)
         except Exception:
             # No fallback is silently substituted after an API error.
             raise
         self.kernel.verify()
         return {'time':self.kernel.state()['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':len(self.kernel.records()),'routes':dict(self.routes),'calls':list(self.calls),'decision_issues':dict(self.decision_issues),'results':results}
+    def _native_memory_scope(self,player,rows,context,packets,action=None):
+        # Shared model request still carries strictly actor-owned decision
+        # packets. The committed index is complete; prompt retrieval is bounded.
+        from engine.acwk import native_scene_index
+        from ane_engine.native_memory import typed_memory,actor_recall,scene_memory,select_status
+        by={p['actor']:p for p in packets}
+        if player not in by:raise ValueError('native player not due')
+        # The two proposal passes share one private snapshot. It never
+        # crosses the provider boundary or becomes a cache for another turn.
+        state=self.kernel.state(through=len(rows))
+        own=by[player];v=own.get('civilization') or {};w=own.get('world') or {}
+        public=deepcopy(context.get('public',{}));memory=typed_memory(rows,player)
+        query=str(public.get('player_input',''))[:1000]
+        if 'recent_scenes' not in public:
+            public.update(scene_memory(rows,player,query))
+        public['objective_uncertainty']=select_status(memory['status'],query)
+        others={}
+        for aid,p in by.items():
+            if aid==player:continue
+            scoped=deepcopy(p)
+            scoped['recall'],scoped['native_subjective_memory']=actor_recall(scoped,(state.get('memory') or {}).get(aid,{}) ,memory['subjective'].get(aid,[]))
+            others[aid]=scoped
+        current={'time':own['time'],'place':w.get('place'),'nearby':w.get('nearby',[])}
+        # A fixed utterance has no resource mutation. Omitting the player's
+        # ledger from narrator context cannot alter settlement; assertions
+        # are still checked against the full actual post-action state.
+        if not isinstance(action,dict) or action.get('kind')!='say':
+            current.update({'inventory':v.get('inventory',{}),'cash':v.get('cash'),
+                            'knowledge':{k:x.get('understanding') for k,x in v.get('knowledge',{}).items()}})
+        from ane_engine.native_continuity import project,visible
+        stage=project(rows,player,w.get('place'),own['time'],query=query)
+        public['can_visit']=bool(w.get('place') and not w.get('busy') and not v.get('practice_session')
+                                 and not (own.get('cognition') or {}).get('sleeping'))
+        public['local_steps']=context.get('local_steps',[])
+        if isinstance(action,dict) and action.get('kind')=='say':
+            public['focus_targets']=action.get('targets',[])
+        public['local_scene']=visible(stage,query,public['local_steps'],directed=bool(public.get('focus_targets')))
+        from ane_engine.native_memory import focus_history
+        focus_history(public,rows,player,stage)
+        public['clock']=narrative._time(own['time'])
+        locations=(state.get('world') or {}).get('places',{})
+        public['location']=(locations.get(w.get('place')) or {}).get('label')
+        public['visible_routes']={r['to']:locations[r['to']]['label'] for r in w.get('routes',[])
+                                     if (locations.get(r['to']) or {}).get('label')}
+        public['action_labels']={k:x['label'] for kind in ('jobs','practice_courses','recipes')
+                                 for k,x in v.get(kind,{}).items() if x.get('label')}
+        scoped={**context,'stage':stage,'player':player,'public':{**public,'current_player_state':current},
+                'offstage':lambda aid:RuleAgent()(deepcopy(others[aid])),
+                'actors':{k:_model_packet(p) for k,p in others.items()},
+                'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
+        return scoped,others,own
+    def _native_probe(self,player,action=None,initiative=None,pause=None):
+        # Capture actual next decision packets and abort before settlement.
+        class Probe(BaseException):
+            def __init__(self,packets):self.packets=packets
+        from performance import revision
+        before=revision(self.kernel)
+        def capture(packets):raise Probe(deepcopy(packets))
+        try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action,native_initiative=initiative,native_pause=pause)
+        except Probe as result:
+            if revision(self.kernel)!=before:raise ValueError('native probe changed world')
+            return result.packets
+        raise ValueError('native probe did not return packets')
+    def native_freeform_proposal(self,player,words,expected_revision,*,context,provider,cancel=None):
+        # One inference selects an actual catalogue action and a draft scene.
+        # This method never commits a world event.
+        from intent import action_catalogue,materialize,native_freeform_safety,native_pause_minutes
+        from ane_engine.native_scene import _prepare,_object,validate_proposal,normalize_scene_fields,native_diagnostic,proposal_diagnostic,NativeValidationError,native_repairs
+        from ane_engine.presentation import safe_error
+        before=self.kernel.records()
+        if type(expected_revision)is not int or expected_revision!=len(before):raise ValueError('stale revision; refresh before retrying')
+        if not isinstance(words,str) or not 0<len(words.strip())<=500 or not isinstance(context,dict) or provider is None:raise ValueError('invalid freeform request')
+        stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
+        if stopped():raise ValueError('native scene cancelled')
+        current=self.view(player)
+        pause=native_pause_minutes(words)
+        if pause is not None and (not pause or current['world'].get('busy') or current['cognition'].get('sleeping')
+                                  or current.get('civilization',{}).get('practice_session')):
+            return {'status':'clarify','clarification':'当前无法按这个时长停留。','provider_calls':0}
+        base=self._native_probe(player,pause=pause)
+        own=next(p for p in base if p['actor']==player)
+        # Candidate must already be available now and still available at
+        # the actual next natural settlement instant.
+        existing={c['id']:c for c in action_catalogue(current)}
+        candidates=[c for c in action_catalogue(own) if existing.get(c['id'])==c][:120]
+        by_id={c['id']:c for c in candidates}
+        direct=next((c for c in candidates if c['action']['kind']=='say'),None)
+        potential=[]
+        if direct:
+            targets=direct['slots']['targets']['values']
+            potential=self._native_probe(player,{'kind':'say','targets':targets,'text':words},pause=pause)
+        due={p['actor']:p for p in base if p['actor']!=player}
+        possible={p['actor']:p for p in potential if p['actor']!=player and p.get('pending_speech')}
+        probe_by_actor={p['actor']:deepcopy(p) for p in base}
+        for aid,p in possible.items():
+            packet=deepcopy(p)
+            # The target is not selected yet; remove hypothetical current speech
+            # before retrieving actor-owned memory or supplying evidence aliases.
+            conditional=packet.pop('pending_speech',None)
+            if conditional:
+                packet['if_selected_recipient']={k:v for k,v in conditional.items() if k not in ('text','speaker','condition')}
+            probe_by_actor[aid]=packet
+        pre_scope,pre_actors,_=self._native_memory_scope(player,before,context,list(probe_by_actor.values()))
+        # The host can bind named local actions to one ordinary, advancing
+        # time event. No M9 holdings, permissions or route edges are created.
+        from ane_engine.native_continuity import player_steps,addressed,question_text
+        try:
+            steps=player_steps(pre_scope['stage'],words)
+            request=addressed(words)
+            if request and not steps:
+                named=[a for a,n in pre_scope['public'].get('visible_people',{}).items() if n==request[0]]
+                if len(named)!=1 or not direct or named[0] not in direct['slots']['targets']['values']:
+                    raise ValueError('invalid_continuity')
+                # A visible name need not be able to hear this question.
+                # Respect the kernel's actual next-batch speech eligibility.
+                if named[0] not in possible and question_text(words):
+                    return {'status':'clarify','clarification':'对方这会儿没法回答，可以过会儿再问。','provider_calls':0,
+                            'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
+                # Never send a shopping list or unrelated residents to
+                # answer one literal question to a named person.
+                context={**context,'public':{**context['public'],'focus_targets':named}}
+                pre_scope['public']['focus_targets']=named
+                candidates=[direct]
+                by_id={direct['id']:direct}
+            if pause is not None:
+                pre_scope['public']['elapsed_minutes']=own['time']-current['time']
+                candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
+                by_id={c['id']:c for c in candidates}
+            if steps:
+                if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
+                context={**context,'local_steps':steps}
+                pre_scope['local_steps']=steps
+                pre_scope['public']['local_steps']=steps
+                candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
+                by_id={c['id']:c for c in candidates}
+            if steps or request:
+                from ane_engine.native_continuity import visible
+                pre_scope['public']['local_scene']=visible(pre_scope['stage'],words,steps,directed=bool(request))
+        except ValueError:
+            return {'status':'clarify','clarification':'地点、人物或事情已经变了，请确认你要去哪里、找谁。','provider_calls':0,
+                    'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
+        # Reuse the native fixed-action request compactor for relevant lore,
+        # typed uncertainty and owner-only memory. No model call here.
+        from ane_engine.native_memory import focus_history
+        focus_history(pre_scope['public'],before,player,pre_scope['stage'])
+        prepared,_=_prepare(pre_scope,{'kind':'wait'})
+        public=pre_scope['public']
+        payload={'schema':'tw.native-freeform/1','revision':expected_revision,'player':player,'request':words,
+                 'candidates':candidates,'base_due_npcs':sorted(due),'eligible_speech_recipients':sorted(possible),
+                 'public':prepared['public'],'actors':prepared['actors'],
+                 'established_facts':prepared['established_facts'],'established_index':prepared['established_index']}
+        from ane_engine.native_writer import FREE_PROMPT,bind_selection,bind_voices,bind_initiative
+        prompt=FREE_PROMPT
+        if not candidates:return {'status':'clarify','clarification':'当前暂时没有可执行的行动。','provider_calls':0}
+        if len(json.dumps(payload,ensure_ascii=False,allow_nan=False))>48000:raise ValueError('native freeform context exceeds bounded input')
+        channel=getattr(provider,'presentation',None)
+        if not callable(channel):channel=provider
+        try:raw,usage=channel(prompt,payload,4200)
+        except Exception as exc:
+            raise NativeValidationError('provider',[safe_error(exc)]) from None
+        if stopped():raise ValueError('native scene cancelled')
+        usage=self._usage(usage)
+        def response(status,message,diagnostic=None):
+            result={'status':status,'clarification':message,'provider_calls':1,'provider_usage':usage}
+            if diagnostic:result['diagnostic']=diagnostic
+            return result
+        if self.kernel.records()!=before:return response('clarify','世界已经变化，本次未执行。请按最新情况重新输入。')
+        try:raw=_object(raw)
+        except (ValueError,TypeError,RecursionError) as exc:return response('clarify','模型没有给出可核对的当前行动，本次未执行。',native_diagnostic('envelope',[str(exc)]))
+        try:raw=bind_selection(raw,candidates,public)
+        except (ValueError,TypeError,KeyError) as exc:
+            return response('clarify','未能核对你的原意，本次没有推进。',native_diagnostic('selection',[str(exc)]))
+        status=raw.get('status')
+        if status in ('clarify','unsupported') and set(raw)=={'status'}:
+            return response(status,'请明确想做的一件事、对象或数量。' if status=='clarify' else '当前没有已登记可执行的对应行动，世界未改变。')
+        if status!='proposal' or 'selection' not in raw:
+            return response('clarify','模型没有给出完整的行动和剧情候选，本次未执行。',native_diagnostic('envelope',['invalid_freeform_envelope']))
+        selected=raw['selection']
+        diagnostic=native_diagnostic('selection',['invalid_selection'])
+        try:
+            normalization=[]
+            scene=normalize_scene_fields({k:v for k,v in raw.items() if k not in ('status','selection')},normalization)
+            if set(scene)-{'prose','actors','new_facts','assertions','voices','patch'} or 'prose' not in scene:
+                raise ValueError('invalid scene envelope')
+            scene.setdefault('new_facts',[]);scene.setdefault('assertions',[])
+            if not isinstance(selected,dict) or set(selected)!={'id','args'} or selected['id'] not in by_id:raise ValueError('unknown candidate')
+            candidate=by_id[selected['id']];action=materialize(own,candidate,selected['args'])
+            if materialize(current,candidate,selected['args'])!=action:raise ValueError('changed actual action')
+            if public.get('focus_targets') and action.get('targets')!=public['focus_targets']:
+                raise ValueError('wrong speech recipient')
+            # Do not guess an unnamed recipient when several are present.
+            if action['kind']=='say' and direct and len(direct['slots']['targets']['values'])>1:
+                names=public.get('visible_people',{});names=names if isinstance(names,dict) else {}
+                if len(action['targets'])>1 and not any(x in words for x in ('大家','所有人','各位','两位','三位')):
+                    raise ValueError('ambiguous speech')
+                if len(action['targets'])==1 and not any(label and isinstance(label,str) and label in words for k,label in names.items() if k in action['targets']):
+                    raise ValueError('ambiguous speech')
+            initiative=bind_initiative(scene,action,public,due,possible)
+            exact=self._native_probe(player,action,initiative,pause)
+            actual={p['actor']:p for p in exact if p['actor']!=player}
+            own_exact=next(p for p in exact if p['actor']==player)
+            c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
+            if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
+            if steps and steps[-1][0] in ('ask','meet'):
+                spoken=player_steps(pre_scope['stage'],words,prose=scene['prose'])
+                context['local_steps']=pre_scope['local_steps']=spoken
+                pre_scope['public']['local_steps']=spoken
+            scoped,actual,_=self._native_memory_scope(player,before,context,exact)
+            try:scene=bind_voices(scene,scoped,action)
+            except (ValueError,TypeError,KeyError) as exc:
+                return response('clarify','这段对话和在场的人对不上，本次没有推进。',native_diagnostic('actor_coverage',[str(exc)]))
+            scene.setdefault('actors',{})
+            diagnostic=native_diagnostic('actor_coverage',['invalid_actor_map'])
+            if not isinstance(scene['actors'],dict):raise ValueError('incorrect actual NPC map')
+            if set(scene['actors'])!=set(actual):
+                diagnostic=native_diagnostic('actor_coverage',(['unknown_actor'] if set(scene['actors'])-set(actual) else [])+(['missing_actual_npc'] if set(actual)-set(scene['actors']) else []))
+                raise ValueError('incorrect actual NPC set')
+            def valid(aid,a,b):
+                if aid not in actual:return False
+                normalized,stats=_normalize_model(actual[aid],{'action':a,'beliefs':b})
+                return normalized['action']==a and not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes'))
+            # Check privacy for every packet the model actually saw, even a
+            # possible recipient who was not selected in the final action.
+            voice_parts=scene.pop('voice_parts',None)
+            pre=validate_proposal(scene,pre_scope,action=action,voice_parts=voice_parts)
+            if pre.get('status')!='candidate':
+                diagnostic=proposal_diagnostic(pre)
+                raise ValueError('invalid preselection scope')
+            diagnostic=native_diagnostic('evidence',['invalid_evidence'])
+            # Aliases are positional within each recalled packet. Resolve
+            # using the ORIGINAL model packet, not freshly ranked recall.
+            # Exact actor validation below rejects missing/foreign IDs.
+            for aid,entry in scene['actors'].items():
+                aliases=_aliases(pre_actors[aid])
+                for belief in entry.get('beliefs',[]):
+                    if not isinstance(belief,dict) or not isinstance(belief.get('evidence'),list) or not all(isinstance(e,str) for e in belief['evidence']):
+                        raise ValueError('invalid proposed evidence')
+                    belief['evidence']=[aliases.get(e,e) for e in belief['evidence']]
+            proposal=validate_proposal(scene,scoped,action=action,validator=valid,voice_parts=voice_parts)
+            if proposal.get('status')!='candidate':
+                diagnostic=proposal_diagnostic(proposal);raise ValueError('invalid scene')
+            scene={'prose':proposal['draft_prose'],'actors':proposal['actors'],'new_facts':proposal['new_facts'],'assertions':proposal['assertions']}
+            if 'patch' in proposal:scene['patch']=proposal['patch']
+        except (ValueError,TypeError,KeyError,StopIteration):
+            return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
+        return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
+                'source':narrative.digest(before),'selection':deepcopy(selected),'candidate_label':candidate['label'],'action':deepcopy(action),
+                'scene':deepcopy(scene),'context':deepcopy(context),'words':words,'voice_parts':voice_parts,'initiative':initiative,
+                **native_freeform_safety(action,words),'provider_calls':1,'provider_usage':usage,
+                'validation_repairs':native_repairs(normalization+pre['issues']+proposal['issues'])}
+    def native_commit_prepared(self,player,prepared,expected_revision,*,confirmed=False,cancel=None):
+        # Only retained server-side candidates are accepted. No second model
+        # call: actual catalogue and proposal are both validated at commit.
+        from intent import native_freeform_safety
+        rows=self.kernel.records()
+        if not isinstance(prepared,dict) or prepared.get('schema')!='tw.native-freeform/1' or prepared.get('player')!=player or prepared.get('revision')!=expected_revision or len(rows)!=expected_revision or prepared.get('source')!=narrative.digest(rows):
+            raise ValueError('native candidate stale; world unchanged')
+        action=prepared.get('action');safety=native_freeform_safety(action,prepared['words'])
+        if any(prepared.get(k)!=v for k,v in safety.items()) or safety['requires_confirmation'] and confirmed is not True:
+            raise ValueError('native candidate requires explicit confirmation')
+        return self.native_step(player,action,expected_revision,context=prepared['context'],provider=None,cancel=cancel,_prepared=prepared)
+    def native_step(self,player,action,expected_revision=None,*,context,provider,cancel=None,_prepared=None,local_step=None):
+        '''Experimental one-call scene proposal then transactional settlement.
+        Unlike normal NPC routing, the narrative and all exact due intents
+        are proposed together. The legacy engine still settles actual state.
+        '''
+        from ane_engine.native_scene import create_proposal,validate_proposal,NativeValidationError,proposal_diagnostic,settlement_diagnostic,native_repairs
+        from performance import revision,record
+        before=revision(self.kernel)
+        if expected_revision is not None and expected_revision!=before:raise ValueError('stale revision; refresh before retrying')
+        if not isinstance(context,dict) or (provider is None and _prepared is None) or not isinstance(action,dict):raise ValueError('native scene context unavailable')
+        stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
+        if stopped():raise ValueError('native scene cancelled')
+        if _prepared is None and context.get('local_steps'):
+            raise ValueError('local actions require a player request')
+        if local_step is not None:
+            if _prepared is not None or action!={'kind':'wait'}:raise ValueError('invalid_continuity')
+            context={**context,'local_steps':[local_step]}
+        stored={}
+        def decide(packets):
+            # Settlement still sees a fresh verified prefix. Never accept
+            # caller-provided historical rows or the proposal's snapshot.
+            rows=self.kernel.records()
+            if len(rows)!=before:raise ValueError('native candidate stale; world unchanged')
+            scoped,others,own=self._native_memory_scope(player,rows,context,packets,action=action)
+            if local_step is not None:
+                from ane_engine.native_continuity import decision_steps, options
+                leads=decision_steps(rows[-1].get('native_scene'),player)
+                if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'],leads)]:
+                    raise ValueError('invalid_continuity')
+            fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
+            _action_safe(own,fixed['action'])
+            def valid(aid,a,b):
+                if aid not in others:return False
+                try:
+                    normalized,stats=_normalize_model(others[aid],{'action':a,'beliefs':b})
+                    return not any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')) and normalized['action']==a
+                except (ValueError,KeyError,TypeError):return False
+            if _prepared is not None:
+                from intent import action_catalogue,materialize
+                from ane_engine.native_continuity import player_steps
+                if player_steps(scoped['stage'],_prepared['words'],prose=_prepared['scene']['prose'])!=context.get('local_steps',[]):
+                    raise ValueError('invalid_continuity')
+                selected=_prepared['selection']
+                candidate=next((c for c in action_catalogue(own) if c['id']==selected['id']),None)
+                if candidate is None or materialize(own,candidate,selected['args'])!=fixed['action']:
+                    raise ValueError('native candidate conditions changed')
+                proposal=validate_proposal(_prepared['scene'],scoped,action=fixed['action'],validator=valid,
+                                           voice_parts=_prepared.get('voice_parts'))
+                proposal.update(provider_calls=0,provider_usage={})
+            else:
+                proposal=create_proposal(provider,scoped,action=fixed['action'],validator=valid)
+            if proposal.get('status')!='candidate':
+                d=proposal_diagnostic(proposal)
+                message='native prose rejected; world unchanged' if any(c in ('unverified_dialogue','dialogue_contradiction') for c in d['codes']) else 'native scene rejected; world unchanged'
+                raise NativeValidationError(d['stage'],d['codes'],message)
+            if stopped():raise ValueError('native scene cancelled')
+            if set(proposal['actors'])!=set(others):raise NativeValidationError('actor_coverage',['missing_actual_npc'],'native scene missing actual NPC decisions; world unchanged')
+            results={player:fixed}
+            for aid,reply in proposal['actors'].items():
+                normalized,stats=_normalize_model(others[aid],reply)
+                if any(stats[k] for k in ('fallback_actions','discarded_beliefs','invalid_belief_envelopes')):raise ValueError('native actor decision invalid')
+                results[aid]=normalized
+            claims=[{'actor':p['actor'],'action':deepcopy(results[p['actor']]['action']),'status':'accepted'} for p in packets]
+            stored.update(proposal=proposal,meta={'schema':'tw.native-scene/1','player':player,'prose':proposal['draft_prose'],
+                'claims':claims,'new_facts':deepcopy(proposal['new_facts']),'assertions':deepcopy(proposal['assertions'])})
+            if proposal.get('voice_parts'):
+                stored['meta']['voice_parts']=deepcopy(proposal['voice_parts'])
+            if proposal.get('patch') or scoped.get('local_steps'):
+                from ane_engine.native_continuity import envelope
+                stored['meta']['continuity']=envelope(scoped['stage'],scoped.get('local_steps',[]),proposal.get('patch',{}))
+            return [results[p['actor']] for p in packets]
+        def finalize(event):
+            if stopped():raise ValueError('native scene cancelled')
+            return stored['meta']
+        from intent import native_pause_minutes
+        pause=native_pause_minutes(_prepared['words']) if _prepared is not None else None
+        initiative=_prepared.get('initiative') if _prepared is not None else None
+        try:results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,
+                                     interactive_action=action,native_scene=finalize,native_initiative=initiative,native_pause=pause)
+        except NativeValidationError:raise
+        except (ValueError,TypeError,KeyError) as exc:
+            raise settlement_diagnostic(exc) from None
+        state=self.kernel.verify()
+        through=before+1
+        meta=record(self.kernel,through)['native_scene'];proposal=stored['proposal']
+        repairs=native_repairs(proposal['issues'])
+        if _prepared is not None:repairs=sorted(set(repairs+native_repairs([{'code':c,'repaired':True} for c in _prepared.get('validation_repairs',[])])))
+        return {'time':state['time'],'mode':self.mode,'offline':self.offline,'before':before,'through':through,
+                'results':results,'native_scene':deepcopy(meta),'provider_calls':proposal['provider_calls'],'provider_usage':proposal['provider_usage'],
+                'routes':{r['actor']:('player' if r['actor']==player else 'native-model') for r in results},
+                'calls':[{'route':'native-scene','status':'received','usage':proposal['provider_usage']}] if proposal['provider_calls'] else [],
+                'decision_issues':{},'validation_repairs':repairs}
     def player_turn(self,actor,action,expected_revision):
         report=self.step(actor,action,expected_revision=expected_revision)
         return {'revision':report['through'],'mode':report['mode'],'offline':report['offline'],'time':report['time'],'decision_issues':report.get('decision_issues',dict(discarded_beliefs=0,normalized_aliases=0,fallback_actions=0,invalid_belief_envelopes=0)),'own_results':[r for r in report['results'] if r['actor']==actor],'packet':self.view(actor),'chapter':self.story(actor,after=report['before'])}

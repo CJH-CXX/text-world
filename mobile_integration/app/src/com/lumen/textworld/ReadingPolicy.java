@@ -70,16 +70,46 @@ final class ReadingPolicy {
         return !risk.isEmpty()&&!"ordinary".equals(risk)||!ORDINARY.contains(kind);
     }
 
+    /** Only actionable playback problems or actual stage outcomes belong in prose.
+     * Accept old stored diagnostic shapes without rewriting the saved entry. */
     static String failureNotice(String outcome,String editorial){
         String result=outcome==null?"":outcome.trim();
         String edit=editorial==null?"":editorial;
-        if(!result.isEmpty()&&!result.equals("行动已结算")&&!result.equals("已结算 · 以下为已知事件回顾")
-                &&!(result.startsWith("行动 ")&&result.endsWith(" · 行动已结算")&&!result.contains("停止")))
-            return result;
-        if(edit.startsWith("保留事实正文 · "))return edit.split("\n",2)[0];
-        if(edit.contains("已停止后续生成"))return "已停止后续生成，保留实际可用的正文。";
+        if(result.startsWith("阶段修习 · "))return result;
+        if(result.contains("材料、工作机会或前置条件不足"))return "当前条件不足，行动已暂停。";
+        if(result.contains("实验未达到条件")||result.contains("修习未达到条件"))return "遇到瓶颈，已暂停继续消耗材料。";
+        if(result.contains("阶段尚未达成"))return "修习暂未完成，可选择继续。";
+        if(result.contains("新的可见事件或接触"))return "遇到新的事件，等待你决定。";
+        if(result.contains("身体需求已进入紧急范围"))return "身体状态需要处理，行动已暂停。";
+        if(result.contains("本次自动推进的时间上限")||result.contains("本次真实结算批次数上限")||result.contains("本次在线模型批次上限"))
+            return "本次推进已暂停，可选择继续。";
+        if(result.contains("行动出现真实结算冲突"))return "行动未完成，请调整行动后重试。";
+        if(result.contains("行动未完成")||result.contains("行动失败")||result.contains("行动未结算")
+                ||result.contains("行动被拒绝")||result.contains("行动无法执行"))
+            return "行动未完成，请调整行动后重试。";
+        if(result.contains("已停止后续生成")||edit.contains("已停止后续生成"))
+            return "已停止后续生成，保留实际可用的正文。";
         if(edit.contains("流式中断"))return "本次生成中断，保留实际可用的正文。";
+        if(edit.startsWith("保留事实正文 · ")){
+            if(edit.contains("网络")||edit.contains("连接"))return "网络连接失败，可重写正文。";
+            if(edit.contains("额度")||edit.contains("预算"))return "生成额度不足，请检查设置。";
+            if(edit.contains("密钥")||edit.contains("授权"))return "请检查模型设置后重写正文。";
+            return "正文生成未完成，可重写。";
+        }
+        // Routine settlements, model review/length metadata, raw ledger
+        // diagnostics and decision notices remain invisible in the reader.
         return "";
+    }
+
+    static boolean readerEvent(WorldDetailCard card){
+        if(card==null||card.status==WorldDetailCard.Status.SETTING_ONLY)return false;
+        switch(card.kind){
+            case CHARACTER:return card.status==WorldDetailCard.Status.OBSERVED||card.status==WorldDetailCard.Status.KNOWN_CONTACT;
+            case SKILL:return true;
+            case EQUIPMENT:return card.status==WorldDetailCard.Status.HELD;
+            case ORGANIZATION:return true;
+            default:return false;
+        }
     }
 
     static String quietPhase(String phase,boolean stopped){

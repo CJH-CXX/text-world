@@ -41,8 +41,31 @@ class Scope(unittest.TestCase):
         self.assertIn('innerWhenEnabled',p)
     def test_old_historical_undo_path_not_restored(self):
         story=(SOURCE/'StoryFlow.java').read_text()
-        self.assertIn('!RewriteReceipt.sameChapter(world,c,a.view)',story)
-        self.assertIn('当前章之前的版本，可在重写面板逐次恢复。',story)
-        self.assertIn('if(last!=null&&c.optString("id").equals(last.optString("id")))',story)
+        desk=(SOURCE/'AuthorDesk.java').read_text()
+        sheet=(SOURCE/'RewriteSheet.java').read_text()
+        target=(SOURCE/'RewriteTarget.java').read_text()
+        receipt=(SOURCE/'RewriteReceipt.java').read_text()
+        # V2 moved the record list into the author desk. Only settings,
+        # direction and title are writable there; rewrite records are read-only.
+        valid=desk[desk.index('private boolean valid('):desk.index('private String label(')]
+        self.assertIn('Arrays.asList("setting","direction","title").contains(c.optString("kind"))',valid)
+        self.assertNotIn('"rewrite"',valid)
+        records=desk[desk.index('void records('):desk.index('private void edit(')]
+        self.assertIn('if(active&&valid(c))',records)
+        self.assertIn('send("setting_revert",c,null,null)',records)
+        self.assertIn('if(active&&"rewrite".equals(c.optString("kind")))a.caption("可在剧情页的重写面板核对当前章节。")',records)
+        self.assertNotIn('"advisor_undo"',desk)
+        # A real undo must originate in the current rewrite panel, which
+        # rechecks the confirmed, undoable, source-bound current chapter.
+        self.assertIn('last=target.lastUndoable(r)',sheet)
+        self.assertIn('if (working || !ready || a.busy || last==null || !current()) return;',sheet)
+        self.assertIn('target.checked(PythonBridge.invoke(context,target.undo(edit)),edit,true)',sheet)
+        self.assertIn('!currentChapter(target) || !matchingSource(row) || !approved(saved) || !prose.equals(saved.optString("text"))',target)
+        self.assertIn('!currentChapter(integer(edit,"target_revision"))||!matchingSource(edit)',target)
+        self.assertIn('through>0&&!RewriteReceipt.canApply(world,receipt,view)',target)
+        self.assertIn('target==through&&through<=current',receipt)
+        self.assertIn('fingerprint.equals(view.optString("chapter_source"))',receipt)
+        self.assertIn('if(!RewriteReceipt.canApply(world,receipt,data))',story)
+        self.assertNotIn('"advisor_undo"',story)
         self.assertNotIn('else if("rewrite".equals(kind)&&view!=null)',story)
 if __name__=='__main__':unittest.main()

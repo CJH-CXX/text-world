@@ -18,7 +18,7 @@ CONTRACT = """你是小说的叙述编辑，不是人物决策者。把素材和
 在每个段落自行写中文正文，而非返回句式序号。通过语序、疏密、对白断段实现给定文风。仅能表达事实条目中已结算的内容，不能增加神态、动作、语气强度、外貌、天气、信息、因果、动机、对话、物品或意外结果。不要解释或总结意义。
 每段输出 {"refs":["E2.1",...],"text":"你创作的完整中文段落"}。根对象只含 {"paragraphs":[...]}。
 严格按给定事件顺序，每条恰好出现一次。保留所有原话及标点，用「」括起；引语既可置于说话人之前也可放在其后。人物只使用允许称谓。同一段落内相邻且明确为同一人物时可省略主语。
-程序将校验限定语义语法。必须使用每条素材标明的可组合原子词/格式（syntax），逐条组句。数量与名称只用提供的准确形式；诗意来自句式而非添加世界细节。每条事实之间用句号、逗号、分号或独立段落分隔；不同人物不得省略主语。可将时间短语字段原样放在对应句首（加逗号），只有两个事实的实际时间不同才允许“随后”“后来”等时间过渡。"""
+程序将校验限定语义语法。必须使用每条素材标明的可组合原子词/格式（syntax），逐条组句。数量与名称只用提供的准确形式；诗意来自句式而非添加世界细节。不得写“单位”或流水账；仅写本场发生的事。每条事实之间用句号、逗号、分号或独立段落分隔；不同人物不得省略主语。可将时间短语字段原样放在对应句首（加逗号），只有两个事实的实际时间不同才允许“随后”“后来”等时间过渡。"""
 class LiteraryValidationError(ValueError):pass
 
 PUNC=r'[。；，！？]?'  # newline/paragraph boundary only handled outside grammar
@@ -90,7 +90,7 @@ def _compile(f,st,name,lens,sole,omit=False,time_transition=False):
         syntax={'forms':['人物+不确定性词句+冒号+「原话」'],'phrases':['收到一条尚未证实的信息','得到一条未经证实的消息','收到的消息尚未证实','得到的消息尚未证实'],'quote':quote}
     elif kind in ('civ_harvest','civ_consume') and (m:=re.fullmatch(r'(?:收集了|用掉了)(\d+)单位(.+)',body)):
         count,res=int(m[1]),m[2];nums=sorted({str(count),cn(count)});n=alts(nums);r=esc(res)
-        units=['单位','份'];unit=alts(units)
+        units=['份'];unit=alts(units)
         if kind=='civ_harvest':
             verbs=['收集了','取了','取得','取到','拿到','收了','收集','取']
             if res=='水':verbs+=['打了','打来','取来']
@@ -176,6 +176,9 @@ def validate_literary(draft,grammar,st,lens,name,sole):
             patterns.append(pattern);within=f;previous=f
         pattern='[ \u3000]*'.join(patterns)
         if not re.fullmatch(pattern,text):raise LiteraryValidationError('unsupported_claim_or_expression')
+        from .style_quality import mechanical_prose_reason
+        if reason:=mechanical_prose_reason(re.sub(r'「[^」]*」','',text)):
+            raise LiteraryValidationError(reason)
         output.append({'refs':deepcopy(refs),'text':text});used.extend(refs)
     if used!=expected:raise LiteraryValidationError('missing_fact')
     return output

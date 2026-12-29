@@ -1,0 +1,8 @@
+Synthetic offline provider only; no real DeepSeek request or real token/latency estimate.
+Candidate source assembled from exact verified branch blobs. Actual tests:
+- native_mode_bridge: 3/3.
+- single save: 22 actual turns + 3 actual system events; 27 records, 912 simulated world minutes, no fixture gaps; actual practice 420->765 interrupted by new event, no fake breakthrough.
+- six genre smoke: cultivation, urban, traditional fantasy, apocalypse, sci-fi, romance; 6/6 direct actual NPC replies, correct genre currency.
+- equal initial backup and 26 identical inputs: improved legacy 26/26 accepted, 5/5 NPC replies, 34 synthetic provider invocations (25 NPC/9 prose); experimental native 26/26 accepted, 5/5 replies, 26 synthetic provider invocations (one per turn). Four deliberately bad native proposals rejected before ledger writes. Both worlds exact export/import/reopening and ledger conservation. Representative local process elapsed: legacy 3388ms, native 2312ms; these numbers exclude network/model latency. Synthetic mean prose 16.7 / 19.8 chars is not a literary quality comparison.
+- rich real scripted chapters: ordinary cultivation 406 chars (400–800), sect 904 (800–1500), urban 849 (800–1500); all reviewed by synthetic source-grounded evaluator; unchanged actual quoted dialogue, records, resource conservation and reopened state.
+- legacy baseline reports are separate. Combat is not implemented as a real legal action in the underlying engine; rejected without mutation.

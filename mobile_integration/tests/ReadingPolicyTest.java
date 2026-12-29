@@ -72,6 +72,17 @@ public final class ReadingPolicyTest {
         rejects(()->ReadingPolicy.referenced(new JSONArray().put(cards.get(0).ref).put(cards.get(0).ref),cards,null));
         need(ReadingPolicy.notable(Collections.emptyList(),cards).isEmpty(),"initial card catalogue auto-expanded");
         need(ReadingPolicy.notable(cards,cards).isEmpty(),"same person/equipment repeated");
+        for(WorldDetailCard card:cards){
+            if(card.kind==WorldDetailCard.Kind.ITEM||card.kind==WorldDetailCard.Kind.FACILITY||
+                    card.kind==WorldDetailCard.Kind.TRADE||card.kind==WorldDetailCard.Kind.TASK||
+                    card.kind==WorldDetailCard.Kind.REWARD||card.status==WorldDetailCard.Status.SELF)
+                need(!ReadingPolicy.readerEvent(card),"snapshot-only card admitted to reader "+card.ref);
+        }
+        need(ReadingPolicy.failureNotice("已记录属性：实际库存变化 8","小说化表达 · 133 字 · 程序筛选的小说表达；正文短于目标").isEmpty(),
+                "historical audit metadata shown");
+        need(ReadingPolicy.failureNotice("行动已结算","保留事实正文 · 规则校验失败；非新增世界事实").equals("正文生成未完成，可重写。"),
+                "technical generation fallback was not simplified");
+
 
         WorldDetailCard equipment=null,own=null,ungraded=null;
         for(WorldDetailCard d:cards){

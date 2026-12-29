@@ -46,6 +46,37 @@ def action_safety(action):
     risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
     return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS or kind in ('civ_practice','civ_practice_cancel')}
 
+def native_pause_minutes(words):
+    """Only a standalone, literal wait can shorten the next natural tick.
+    Dialogue, practice goals and compound requests keep their normal path.
+    """
+    from engine.acwk import _native_number
+    m=re.fullmatch(r'(?:我)?(?:原地|再)?(?:等[待候]?|停留)\s*([0-9]{1,3}|[一二两三四五六七八九]|[二三四五六七八九]?十[一二三四五六七八九]?)\s*分钟[。.!！]?',words.strip())
+    if not m:return None
+    minutes=_native_number(m[1])
+    return minutes if minutes<=120 else None
+
+
+def native_freeform_safety(action, words=None):
+    """Model-selected material consumption or serious commitments are confirmed."""
+    result=action_safety(action)
+    if isinstance(action,dict) and action.get('kind') in ('civ_produce','civ_experiment','civ_teach'):
+        result={'risk':'irreversible','requires_confirmation':True}
+    if words is not None and isinstance(action,dict) and action.get('kind')=='say':
+        # A rewrite belongs to the player only after preview. A direct
+        # quotation, or the player's question with a named addressee, can
+        # proceed without an extra dialog.
+        said=action['text'].strip()
+        from ane_engine.native_continuity import addressed, punctuated_question
+        explicit=addressed(words)
+        direct=words.strip() in (said,'「'+said+'」','“'+said+'”') or bool(explicit and (explicit[1]==said or punctuated_question(words,said)))
+        if not direct and not explicit and said.endswith(('？','?')):
+            body=said[:-1].removeprefix('你')
+            direct=bool(body) and words.rstrip('？?').endswith(body)
+        if not direct:
+            result['requires_confirmation']=True
+    return result
+
 class ProposalError(ValueError):pass
 def require(ok,why):
     if not ok:raise ProposalError(why)

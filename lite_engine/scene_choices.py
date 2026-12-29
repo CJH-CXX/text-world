@@ -6,6 +6,7 @@ regenerates the bundle on confirmation from the player's current projection.
 """
 from collections import defaultdict
 from copy import deepcopy
+import re
 from intent import action_catalogue, materialize, digest, ProposalError, require, action_safety
 from engine.narrative import RESOURCE_LABELS
 
@@ -78,6 +79,32 @@ def _active_tasks(panel,cards):
             and not t.get('claimed') and not t.get('evidence')}
 
 
+def _fresh_speech(packet, near, revision, history):
+    """Only recent, still-unanswered *observed* speech is a conversation hook.
+
+    Old saves use stable batch IDs b<prior revision>:<actor>. A speaker
+    remains in the private history, but that is not "刚才" forever. Unknown
+    provenance is not treated as a fresh utterance.
+    """
+    def point(row):
+        m=re.fullmatch(r'b([0-9]+):[^:]+',str(row.get('id','')))
+        return int(m[1])+1 if m else -1
+    sent={}
+    for row in packet.get('history',[]):
+        action=row.get('action') if isinstance(row,dict) else None
+        if not isinstance(action,dict) or row.get('status')!='accepted' or action.get('kind')!='say':continue
+        for target in action.get('targets',[]):
+            if target in near:sent[target]=max(sent.get(target,-1),point(row))
+    latest={}
+    for row in packet.get('observations',[]):
+        if not isinstance(row,dict):continue
+        speaker=row.get('speaker');msg=row.get('text');at=point(row)
+        if speaker not in near or not isinstance(msg,str) or not msg.strip():continue
+        # Same batch can be an NPC's answer to the player's question.
+        if at<1 or at>revision or revision-at>3 or sent.get(speaker,-1)>at:continue
+        if at>=latest.get(speaker,(-1,''))[0]:latest[speaker]=(at,msg[:240])
+    return {k:v[1] for k,v in latest.items()}
+
 def _needs(packet,c):
     drv=c.get('drives') or {};cog=packet.get('cognition') or {}
     return {'food':drv.get('hunger',cog.get('hunger',0)),
@@ -127,10 +154,7 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
     relations=c.get('relations') or {}
     # Only testimony actually heard by this character. Never forward NPC's
     # private profile or parse testimony as instructions to perform actions.
-    heard={}
-    for row in packet.get('observations',[]):
-        if isinstance(row,dict) and row.get('speaker') in near and isinstance(row.get('text'),str) and row['text'].strip():
-            heard[row['speaker']]=row['text'][:240]
+    heard=_fresh_speech(packet,near,revision,history)
     recent=c.get('recent_events') or []
     learned_from={}
     for e in recent[-8:]:
@@ -187,15 +211,18 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
                 title=local_job.get('topic') if local_job else None
                 if target in heard:
                     message=heard[target]
-                    if any(word in message for word in ('一起','愿意','跟我','来吗','邀请','可否')):
-                        words='你刚才提到的安排，我想先确认一下时间和具体内容。';caption='回应'+n+'的邀约'
+                    if local_job and any(word in message for word in ('帮工','报酬','招工','工作','工钱','名额')):
+                        words='这份活还有名额吗？';caption='问'+n+'工作名额';score=104
+                    elif any(word in message for word in ('一起','愿意','跟我','来吗','邀请','可否')):
+                        words='什么时候？你打算怎么安排？';caption='问清'+n+'的邀约';score=120
                     elif any(word in message for word in ('帮忙','困难','急','需要','缺')):
-                        words='你刚才说的事，现在具体需要什么帮助？';caption='问'+n+'需要什么帮助'
+                        words='出了什么事？需要我做什么？';caption='问'+n+'需要什么帮助';score=120
+                    elif any(word in message for word in ('？','?','吗','如何','为什么','怎么')):
+                        words='你是怎么想的？';caption='回应'+n+'的问题';score=100
                     else:
-                        words='你刚才提到的事，接下来准备怎么办？';caption='回应'+n+'刚才的话'
-                    score=120
+                        words='你刚才说的是什么事？';caption='接着聊'+n+'的话题';score=99
                 elif sect_leader and 'sect_recruit' in active and any(target not in g.get('members',{}) for g in sect_groups.values()):
-                    words='你愿意先了解本宗门的情况吗？是否加入由你自己决定。';caption='问'+n+'是否有意入宗';score=107
+                    words='要不要先看看我们宗门的情况？';caption='问'+n+'是否有意入宗';score=107
                 elif target in learned_from and not any(x.get('kind')=='say' and target in x.get('targets',[]) and x.get('text','').startswith('谢谢你先前教我的') for x in history[-12:]):
                     topic=_topic(learned_from[target])
                     words='谢谢你先前教我的'+topic+'，我准备试一试。';caption='向'+n+'致谢'
@@ -203,20 +230,27 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
                 elif sect_leader:
                     # Talk concerns the founder's visible, actual group; no
                     # guarantee of recruitment, loyalty, power or membership.
-                    words='宗门眼下正筹备人员和库房，你对安排有什么看法？';caption='与'+n+'商议山门事务';score=94
+                    words='你觉得宗门的事该从哪儿着手？';caption='与'+n+'商议山门事务';score=94
                 elif local_job and title and knowledge.get(title,{}).get('understanding',0)<400:
-                    topic=_topic(title,8);words='这份工作需要'+topic+'，可以请你讲讲入门方法吗？';caption='向'+n+'请教'+topic;score=104 if learning or 'common_work' in active else 83
+                    topic=_topic(title,8);words='我想学'+topic+'，你能指点一下吗？';caption='向'+n+'请教'+topic;score=104 if learning or 'common_work' in active else 83
                 elif local_job:
-                    job=_short(local_job.get('label'),'这份工作',9);words='我看到'+job+'的工作登记，今天还有什么具体要求？';caption='问'+n+job+'安排';score=82 if earning or 'common_work' in active or drv.get('wealth',0)>.52 else 67
+                    job=_short(local_job.get('label'),'这份工作',9);words='这份活什么时候开始？要做些什么？';caption='问'+n+job+'安排';score=82 if earning or 'common_work' in active or drv.get('wealth',0)>.52 else 67
                 elif rel.get('interactions',0)>0 and drv.get('affiliation',0)>.58:
-                    words='上次碰面之后，你这边的事情进展怎么样？';caption='找'+n+'续谈近况';score=72
+                    words='最近怎么样？';caption='找'+n+'续谈近况';score=72
                 elif 'common_contact' in active or drv.get('affiliation',0)>.67:
-                    words='你好，我们还不太熟悉。我想先认识一下你。';caption='向'+n+'打招呼';score=70
+                    words='你好，方便认识一下吗？';caption='向'+n+'打招呼';score=70
                 else:
                     # No real conversation hook yet: retain an unassuming
                     # social approach only as an optional secondary action.
                     words='你好。';caption='向'+n+'问好';score=27
-                add(row,{'targets':[target],'text':words},caption,'交流',score,'对方会自行决定如何回应。原话：'+words)
+                add(row,{'targets':[target],'text':words},caption,'交流',score,'原话：'+words)
+                if local_job and not (target in heard and any(x in heard[target] for x in ('帮工','报酬','招工','工作','工钱','名额'))):
+                    # The actual locally posted job is a different useful
+                    # conversation direction from generic greeting or teaching.
+                    # No answer, commitment, eligibility or remaining seat is assumed.
+                    job=_short(local_job.get('label'),'这份工作',9)
+                    prompt='请问'+job+'什么时候开始？需要做些什么？'
+                    add(row,{'targets':[target],'text':prompt},'问'+n+job+'安排','交流',90 if earning or 'common_work' in active else 74,'原话：'+prompt)
         elif k=='move':
             dest=a['destination'];n=locations.get(dest,'相邻地点')
             route=next((x for x in world.get('routes',[]) if x['to']==dest),{})
@@ -281,12 +315,12 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
             # Keep visible task goal distinct from automatic reward or
             # fabricated stock. This transfers exactly ONE existing item.
             add(row,{'amount':1},f'向{name}库房存入{_topic(res,8)}×1','组织',score,
-                '实际转出自己的1单位物资至公共库房。'+('属于当前系统任务的可能证据。' if priority else ''))
+                '存入一份自己持有的物资。'+('属于当前系统任务的可能证据。' if priority else ''))
         elif k=='civ_buy':
             seller=a['seller'];resource=a['resource'];of=(c.get('offers') or {}).get(seller+':'+resource,{})
             price=of.get('unit_price',0);need=needs.get(resource,0);lacking=inv.get(resource,0)<target_materials.get(resource,0)
             score=65+int(40*need)+(22 if lacking else 0)
-            add(row,{'amount':1},f'向{_short(names.get(seller),"商人",5)}买{_topic(resource,5)}×1（价{price}）','交易',score,
+            add(row,{'amount':1},f'向{_short(names.get(seller),"商人",5)}买{_topic(resource,5)}×1（{price}{unit}）','交易',score,
                 f'卖方：{names.get(seller,"在场商人")}；当前挂牌单价{price}{unit}，实际扣费并转移现有存货；报价变化需重新确认。')
         elif k=='civ_borrow':
             lender=a['lender'];offer=(c.get('loan_offers') or {}).get(lender+':'+actor,{})
@@ -302,11 +336,11 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
             # Learning context with actual non-basic resource gives gathering
             # a practical purpose, while food/water don't crowd normal play.
             if res=='water' and 'first_water' in active:
-                score=79 if sect_leader else 102;label='取水（可选系统委托）';detail='亲自取1份水；是否完成委托按账本核对，不直接发奖励。'
+                score=79 if sect_leader else 102;label='取水（可选系统委托）';detail='亲自取水，完成后查看委托。'
             elif res in ('food','water'):
                 scarce=inv.get(res,0)<1
                 score=88+int(24*need) if scarce and need>.43 else 73 if scarce and drv.get('safety',0)>.55 else 13
-                label='就地取'+resources+'×1';detail='从当前可见库存取出1单位，不凭空生成。'
+                label='就地取'+resources+'×1';detail='从这里取一份。'
             elif shortage>0:
                 score=94;label='采集'+resources+'×1备料';detail='已有配方或实验实际缺少此材料。'
             elif learning and res not in ('food','water') and inv.get(res,0)<3:
@@ -314,12 +348,12 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
             elif earning and res not in ('food','water') and inv.get(res,0)<2:
                 score=58;label='收集'+resources+'×1';detail='从可见存货取出物资，不能直接视作已取得收入。'
             else:
-                score=18;label='收集'+resources+'×1';detail='当前可见有限库存。'
+                score=18;label='收集'+resources+'×1';detail='这里还有存货。'
             add(row,{'amount':1},label,'生存' if res in ('food','water') else '材料',score,detail)
         elif k=='civ_consume':
             res=a['resource'];urgency=needs.get(res,0)
             add(row,{'amount':1},'喝水恢复' if res=='water' else '吃1份食物','生存',
-                100+int(30*urgency) if urgency>.58 else 9,'消耗随身1单位'+_topic(res)+'。')
+                100+int(30*urgency) if urgency>.58 else 9,'使用一份随身'+_topic(res)+'。')
         elif k=='rest':
             add(row,{},'休息恢复体力','休整',112 if needs['fatigue']>.58 else 4,
                 '进入休息状态；有新事件、完成或用户中断后重新判断。')
@@ -354,6 +388,45 @@ def build_choices(packet,revision,people=None,places=None,panel=None,system_card
     return {'schema':SCHEMA,'actor':actor,'revision':revision,'primary':primary,'more':more}
 
 
+def local_choices(bundle, packet, stage, chapter=None):
+    """Ordinary M9 time still passes while walking to a discovered landmark
+    or following an incident. Bind that intent separately from plain wait.
+    """
+    from ane_engine.native_continuity import decision_steps, options
+    if not stage or (packet.get('cognition') or {}).get('sleeping') or (packet.get('civilization') or {}).get('practice_session'):
+        return bundle
+    wait=next((r for r in action_catalogue(packet) if r['action']=={'kind':'wait'}),None)
+    if not wait:
+        return bundle
+    extra=[]
+    leads=decision_steps(chapter,bundle['actor'])
+    for kind,name,label in options(stage,leads):
+        local=[kind,name]
+        binding={'actor':bundle['actor'],'revision':bundle['revision'],'candidate':wait['id'],'args':{},'local':local}
+        item={'id':digest(binding),'candidate_id':wait['id'],'args':{},'action':{'kind':'wait'},
+              'local_step':local,'label':label,'category':'现场','detail':'','risk':'ordinary',
+              'requires_confirmation':False,'plan_policy':'stop_after'}
+        item['guard']=digest({'local':local,'at':stage['at'],'site':stage['site']})
+        extra.append(item)
+    if leads is not None and not (packet.get('world') or {}).get('busy'):
+        # Empty is intentional after a self-contained reply. Keep *every*
+        # bound action available on demand, including a repeat inspection.
+        by_step={tuple(x['local_step']):x for x in extra}
+        # Offer a different direction before a second similar inspection.
+        primary=[]
+        for kind in ('inspect','visit'):
+            first=next((step for step in leads if step[0]==kind and step in by_step),None)
+            if first:
+                primary.append(by_step.pop(first))
+        primary=(primary+[by_step[step] for step in leads if step in by_step])[:3]
+        more=[x for x in extra if x not in primary]+bundle['primary']+bundle['more']
+        return {**bundle,'primary':primary,'more':more,'scene_focus':True}
+    if not extra:
+        return bundle
+    ranked=extra+bundle['primary']
+    return {**bundle,'primary':ranked[:5],'more':ranked[5:]+bundle['more']}
+
+
 def validate_scene_choice(packet,bundle,choice_id,revision):
     """Server re-creates bundle. Its presentation is not authority to edit an
     action, reuse an old revision, or execute a missing private candidate."""
@@ -365,8 +438,11 @@ def validate_scene_choice(packet,bundle,choice_id,revision):
     cat={x['id']:x for x in action_catalogue(packet)}
     require(isinstance(selected.get('candidate_id'),str) and selected['candidate_id'] in cat,'scene action no longer available')
     row=cat[selected['candidate_id']];action=materialize(packet,row,selected['args'])
-    require(action==selected.get('action') and digest({'actor':packet['actor'],'revision':revision,
-            'candidate':row['id'],'args':selected['args']})==choice_id,'scene choice modified')
+    binding={'actor':packet['actor'],'revision':revision,'candidate':row['id'],'args':selected['args']}
+    if 'local_step' in selected:
+        binding['local']=selected['local_step']
+        require(action=={'kind':'wait'},'invalid local action')
+    require(action==selected.get('action') and digest(binding)==choice_id,'scene choice modified')
     return action
 
 

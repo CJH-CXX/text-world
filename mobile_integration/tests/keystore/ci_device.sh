@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 : "${BUILD_TOOLS:?}" "${ANDROID_JAR:?}" "${ECJ_JAR:?}" "${TW_KEYSTORE:?}" "${TW_KS_PASS:?}"
 [[ "${TW_QA_ONLY:-0}" == 1 ]] || { echo 'Disposable QA emulator required';exit 1; }
 D=$(mktemp -d); mkdir -p "$D/class" "$D/dex"
-J=("tests/keystore/V034OrganizationInstrumentation.java" "tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
+J=("tests/keystore/V2ChronicleInstrumentation.java" "tests/keystore/V034OrganizationInstrumentation.java" "tests/keystore/V033DiscipleInstrumentation.java" "tests/keystore/V033AdvisorRuleInstrumentation.java" "tests/keystore/V032PracticeGoalInstrumentation.java" "tests/keystore/V030SummonInstrumentation.java" "tests/keystore/QaDocumentsUiActionInstrumentation.java" "tests/keystore/QaActivityResultInstrumentation.java" "tests/keystore/DeviceKeyStoreInstrumentation.java" "tests/keystore/StreamBridgeInstrumentation.java" "tests/keystore/CreationLoadingInstrumentation.java")
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$ANDROID_JAR:built/class" -d "$D/class" "${J[@]}"
 mapfile -t classes < <(find "$D/class" -name '*.class')
 "$BUILD_TOOLS/d8" --min-api 29 --lib "$ANDROID_JAR" --classpath built/class --output "$D/dex" "${classes[@]}"
@@ -24,6 +24,16 @@ x['history']=[
 Path(sys.argv[1]).write_text(json.dumps(x,ensure_ascii=False),'utf8')
 QAFIX
 mkdir -p "$D/instrument-assets"
+if [[ -z "${TW_CHRONICLE_QA:-}" ]];then
+ TW_CHRONICLE_QA="$D/chronicle"
+ mkdir -p "$TW_CHRONICLE_QA" "$D/native-game"
+ unzip -q built/assets/game.zip -d "$D/native-game"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_longplay.py --assets "$TW_CHRONICLE_QA"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_recall.py --assets "$TW_CHRONICLE_QA"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_decisions.py --assets "$TW_CHRONICLE_QA"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_live_protocol.py --assets "$TW_CHRONICLE_QA"
+fi
+cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation,reunion,decisions,dialogue,initiative,pause}.json "$D/instrument-assets/"
 PYTHONPATH="tests:assets:..:../lite_engine" python -B - "$D/instrument-assets/qa-actor-spawn.json" <<'QASPAWN'
 import json,sys
 from pathlib import Path
@@ -71,7 +81,7 @@ V033_RC=0
 if [[ "${TW_URI_CONTROL_ONLY:-0}" != 1 ]];then
 runphase full
 runphase before_upgrade
-"${A[@]}" install -r dist/TextWorld_M9_0.3.4.apk
+"${A[@]}" install -r "dist/$(python -B scripts/release_identity.py).apk"
 runphase after_upgrade
 echo 'PASS: synthetic Android Keystore encryption, clear, rejection and same-QA-signature reinstall. No production credential.'
 
@@ -98,12 +108,37 @@ done
 
 
 # Independent actual UI/JNI groups preserve exact failure status and run others.
+# Only the disposable chronicle test transmits PNGs. Keep the payload out of
+# the public job log and reject truncated, reordered or missing screenshots.
+v2_capture(){
+ if [[ "$1" != V2ChronicleInstrumentation ]];then cat;return;fi
+ python -u -B -c '
+import base64,hashlib,sys
+from pathlib import Path
+shots={n:bytearray() for n in ("campus","cultivation","reunion","quiet","decisions","dialogue","initiative")}
+prefix="INSTRUMENTATION_STATUS: tw_chronicle_png="
+for line in sys.stdin:
+    if not line.startswith(prefix):
+        if line.strip()!="INSTRUMENTATION_STATUS_CODE: 2":sys.stdout.write(line)
+        continue
+    name,pos,part=line[len(prefix):].strip().split(":",2)
+    if name not in shots or int(pos)!=len(shots[name]) or len(part)>16384 or int(pos)>8000000:
+        raise ValueError("bad screenshot sequence")
+    shots[name].extend(base64.b64decode(part,validate=True))
+for name,png in shots.items():
+    if not (png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB\x60\x82")):
+        raise ValueError("missing or incomplete screenshot "+name)
+    path=Path("evidence")/("v2-chronicle-"+name+".png")
+    path.write_bytes(png)
+    print("CHRONICLE PNG",name,len(png),hashlib.sha256(png).hexdigest())
+'
+}
 v033_run(){
  local klass="$1" name="$2";shift 2
  "${A[@]}" shell am force-stop com.lumen.textworld.next
  set +e
- "${A[@]}" shell am instrument -w -r -e disposable_emulator true "com.lumen.textworld.next.keystoretest/com.lumen.textworld.$klass" | tee "$D/$name.txt"
- local rc=${PIPESTATUS[0]}
+ "${A[@]}" shell am instrument -w -r -e disposable_emulator true "com.lumen.textworld.next.keystoretest/com.lumen.textworld.$klass" | v2_capture "$klass" | tee "$D/$name.txt"
+ local rc=$?
  set -e
  cp "$D/$name.txt" "evidence/$name.txt"
  if [[ "$rc" != 0 ]] || ! grep -q 'INSTRUMENTATION_CODE: -1' "$D/$name.txt";then V033_RC=1;fi
@@ -111,6 +146,7 @@ v033_run(){
   if ! grep -q "$flag=true" "$D/$name.txt";then echo "Missing real device marker: $flag";V033_RC=1;fi
  done
 }
+v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons reunion_replay_and_icons decisions_replay_and_icons dialogue_replay_and_icons initiative_replay_and_icons no_online_or_state_change
 v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
 v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
 v033_run V034OrganizationInstrumentation v034-organization-device administrative_preserved_pending historical_never_selectable explicit_preview_no_commit actual_named_mapping_no_reward owner_only_proposed uncertain_source_blocked

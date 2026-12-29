@@ -524,6 +524,13 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
             if any(n not in allowed_nums for n in NUM.findall(bare)):raise PresentationError('unknown_numeric')
             if any(term in bare and term not in cited for term in RISKY):raise PresentationError('unsupported_observation')
             cited_facts=[known[i] for i in refs]
+            from .style_quality import mechanical_prose_reason,repair_scene_recaps
+            # Only remove optional standalone recaps, after numeric/observation
+            # checks. All consequential claims still face the guards below.
+            t=repair_scene_recaps(t,cited_facts,current,player_name)
+            if not t:raise PresentationError('scene_recap_only')
+            bare=Q.sub('',t)
+            if problem:=mechanical_prose_reason(bare,cited_facts):raise PresentationError(problem)
             if unsupported_archive_org(bare,cited_facts,archive_org_labels):raise PresentationError('unsettled_historical_org_claim')
             if disciple_context and unsupported_discipleship(bare,cited_facts,player_name):raise PresentationError('unsettled_discipleship_claim')
             if _unsupported_membership(bare,cited_facts):raise PresentationError('unsettled_membership_claim')
@@ -538,7 +545,13 @@ def screen_paragraphs(rows,source,current,flags,target,protected_notes=(),*,play
                 # and the actual stance phrase exists there. Original spoken
                 # commitments are inserted unchanged through quote placeholders.
                 if psychology=='关闭' or not any(f.get('kind')=='private_belief' and f.get('actor')==player_name and match.group(1) in str(f.get('text','')) for f in cited_facts):raise PresentationError('unsupported_player_stance')
-            if psychology=='关闭' and player_inner.search(bare):raise PresentationError('psychology_disabled')
+            if player_inner.search(bare):
+                if psychology=='关闭':raise PresentationError('psychology_disabled')
+                # A psychology preference permits only a recorded own belief,
+                # never grants the model the player's emotional decisions.
+                if not any(f.get('kind')=='private_belief' and f.get('phase')=='current'
+                        and f.get('actor') in ('我','你',player_name)
+                        for f in cited_facts):raise PresentationError('unsupported_player_inner')
             if npc_named and any(m.group() not in cited for m in npc_named.finditer(bare)):raise PresentationError('unsupported_npc_inner')
             # An actor's private wealth is not a relation/status fact. Exact
             # received quotes remain unchanged; cannot take the viewer's own

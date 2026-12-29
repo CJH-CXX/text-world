@@ -209,7 +209,7 @@ class _RootPort:
             self.kernel.append({'kind':'schedule','id':'e'+str(i),**e})
 
 
-def initialize(world, manifest, *, confirmed=False):
+def initialize(world, manifest, *, confirmed=False, daily_life=None):
     result=validate(manifest)
     need(result['ok'],'；'.join(result['errors']))
     need(confirmed is True,'必须明确确认世界初始条件')
@@ -220,6 +220,9 @@ def initialize(world, manifest, *, confirmed=False):
     meta={k:copy.deepcopy(manifest[k]) for k in ('textworld','title','source','constraints','pending','assumptions','opening',
                                                 'historical_archive','time_origin','scenario_origin','world_context',
                                                 'relation_evidence','model_initialization') if k in manifest}
+    if daily_life is not None:
+        need(daily_life in ('story-v1','survival-v1'),'起居规则无效')
+        meta['daily_life']=daily_life
     Kernel.init(_RootPort(world.kernel,meta,queue),**sc)
     world.kernel.verify()
     return {'actor':manifest['textworld']['actor'],'revision':len(world.kernel.records()),'warnings':result['warnings']}

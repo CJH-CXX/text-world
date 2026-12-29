@@ -7,7 +7,7 @@ def src(name):return (S/(name+'.java')).read_text()
 class Contract(unittest.TestCase):
     def test_precise_scope(self):
         self.assertTrue(all((S/(n+'.java')).is_file() for n in ('GiftFlow','GiftProtocol','RuleConfigProtocol','RuleConfigSheet','SummonRuleProtocol')))
-        self.assertIn('GiftFlow.open(a',src('WorldPanels'));self.assertIn('GiftFlow.open(a)',src('StoryFlow'))
+        self.assertIn('GiftFlow.open(a',src('WorldPanels'));self.assertNotIn('GiftFlow.open(a',src('StoryFlow'))
         self.assertIn("'GiftFlow'",(R/'scripts/public_files.py').read_text())
     def test_true_confirmation(self):
         s=src('RuleConfigProtocol')

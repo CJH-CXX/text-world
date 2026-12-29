@@ -7,7 +7,7 @@ def diff():return '\n'.join(src(x) for x in ('RuleConfigProtocol','RuleConfigShe
 class Contract(unittest.TestCase):
  def test_scope(self):
     self.assertTrue((SRC/'DiscipleFlow.java').is_file() and (SRC/'DiscipleProtocol.java').is_file())
-    self.assertIn('DiscipleFlow',src('StoryFlow'));self.assertIn('DiscipleFlow',src('WorldPanels'))
+    self.assertNotIn('DiscipleFlow.open',src('StoryFlow'));self.assertIn('DiscipleFlow',src('WorldPanels'))
     self.assertIn("'DiscipleProtocol'",(R/'scripts/public_files.py').read_text())
  def test_explicit_policy_and_source(self):
     d=diff();s=src('DiscipleProtocol')

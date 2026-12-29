@@ -113,7 +113,7 @@ public final class V033DiscipleInstrumentation extends Instrumentation {
     private void advisor(MainActivity a)throws Exception{
         if(!ui(()->"advisor".equals(a.page)))click("世界意识",false);
         until(()->ui(()->!a.busy&&"advisor".equals(a.page)),"Advisor page never loaded");
-        click("按原话提出规则",true);
+        click("世界设定",false);click("按原话提出规则",true);
         see("本机核对，不会自动写入世界",false,false);
     }
     private void local()throws Exception{click("本机核对规则",false);}

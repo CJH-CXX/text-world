@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.UUID;
+import java.util.Collections;
 
 import static com.lumen.textworld.MainActivity.obj;
 
@@ -39,31 +40,92 @@ final class WorldPanels {
         return "";
     }
 
+    private String archiveWorld="";
+    private ArchiveSections.Category archivePage;
+    private String systemWorld="";
+    private int systemOffset;
+    void resetArchive(){ archiveWorld=""; archivePage=null; systemWorld=""; systemOffset=0; }
+
+    void rememberSystemPosition(){
+        if("system".equals(a.page)&&a.scroll!=null&&systemWorld.equals(a.current))
+            systemOffset=Math.max(0,a.scroll.getScrollY());
+    }
+    private void jumpSystem(ViewAnchor anchor){
+        if(anchor.view==null||!anchor.world.equals(a.current)||!"system".equals(a.page))return;
+        android.widget.ScrollView scroll=a.scroll;
+        if(!anchor.view.isAttachedToWindow()||scroll==null)return;
+        int[] top=new int[2],base=new int[2];
+        anchor.view.getLocationInWindow(top);scroll.getLocationInWindow(base);
+        scroll.scrollTo(0,Math.max(0,scroll.getScrollY()+top[1]-base[1]-a.dp(8)));
+    }
+    private static final class ViewAnchor {
+        final String world;android.view.View view;
+        ViewAnchor(String world){this.world=world;}
+    }
+    private TextView shortcut(String label,ViewAnchor anchor){
+        TextView t=a.label(label,14,a.ACCENT);t.setGravity(Gravity.CENTER);
+        t.setMinHeight(a.dp(44));t.setBackground(a.ripple(android.graphics.Color.TRANSPARENT,8));
+        a.click(t,()->jumpSystem(anchor));return t;
+    }
+
     void render(boolean system) throws Exception {
         if (a.view == null || (system && !a.systemEnabled())) return;
         JSONObject panel = a.view.getJSONObject("panel");
         JSONArray groups = panel.getJSONArray("panels");
+        ArchiveSections.Category category=null;
+        java.util.List<WorldDetailCard> cards=java.util.Collections.emptyList();
+        boolean organizationMigration=false;
+        boolean badCards=false;
+        ViewAnchor taskAnchor=new ViewAnchor(a.current),shopAnchor=new ViewAnchor(a.current);
+        if(system){
+            if(!systemWorld.equals(a.current)){systemWorld=a.current;systemOffset=0;}
+            boolean tasks=false,shop=false;
+            for(int i=0;i<groups.length();i++){
+                JSONObject group=groups.optJSONObject(i);
+                if(group==null||!"system".equals(group.optString("scope")))continue;
+                if("system.tasks".equals(group.optString("id")))tasks=true;
+                if("system.shop".equals(group.optString("id")))shop=true;
+            }
+            if(tasks&&shop){
+                LinearLayout shortcuts=a.row();
+                a.flex(shortcuts,shortcut("任务",taskAnchor));
+                a.flex(shortcuts,shortcut("商城",shopAnchor));
+                a.margin(a.body,shortcuts,1,3);a.line(a.body);
+            }
+        }
         if (!system) {
-            CardGallery.add(a,a.body,a.view.optJSONObject("display_cards"),a.view.optInt("revision"),false,null,"人物、技能、物品及世界详情");
-            LinearLayout links = a.row();
-            a.flex(links, a.btn("已知事件", () -> a.screen("history")));
-            links.addView(a.space(10));
-            a.flex(links, a.btn("叙事偏好", this::preferences));
-            a.margin(a.body, links, 8, 0);
-            if(OrganizationMigrationFlow.supported(a.view))
-                a.margin(a.body,a.btn("原档组织映射",()->OrganizationMigrationFlow.open(a,result->apply(result,"panel"))),5,1);
+            try {
+                cards=CardGallery.parsed(a.view.optJSONObject("display_cards"),a.view.optLong("revision"));
+            } catch(RuntimeException invalid){badCards=true;}
+            organizationMigration=OrganizationMigrationFlow.supported(a.view);
+            java.util.List<ArchiveSections.Category> available=ArchiveSections.available(a.view,groups,cards,organizationMigration);
+            if(!archiveWorld.equals(a.current)){resetArchive();archiveWorld=a.current;}
+            if(archivePage==null||!available.contains(archivePage))
+                archivePage=available.contains(ArchiveSections.Category.PEOPLE)?ArchiveSections.Category.PEOPLE:available.get(0);
+            category=archivePage;
+            String[] titles=new String[available.size()];
+            for(int i=0;i<titles.length;i++)titles[i]=available.get(i).title;
+            final String selectedWorld=a.current;
+            SectionTabs.show(a,titles,available.indexOf(category),i->{
+                if(a.busy||!"panel".equals(a.page)||!selectedWorld.equals(a.current))return;
+                archivePage=available.get(i);a.screen("panel");
+            });
         }
         int count = 0;
         for (int i = 0; i < groups.length(); i++) {
             JSONObject group = groups.getJSONObject(i);
             if (!(system ? "system" : "world").equals(group.optString("scope"))) continue;
-            count++;
             String id = group.optString("id");
+            if("needs".equals(id))continue;
+            if(!system&&(!ArchiveSections.populated(group)||ArchiveSections.panelCategory(id)!=category))continue;
+            count++;
             String title = group.optString("title");
-            if ("inventory".equals(id)) title = "背包";
-            if ("relations".equals(id)) title = "人物关系";
+            if ("inventory".equals(id)) title = a.view.optBoolean("portable_world")?"当前模拟物资":"随身物品";
+            if ("relations".equals(id)) title = "来往记录";
             if ("system.shop".equals(id)) title = "系统商城";
             a.section(title);
+            if(system&&"system.tasks".equals(id))taskAnchor.view=a.body.getChildAt(a.body.getChildCount()-1);
+            if(system&&"system.shop".equals(id))shopAnchor.view=a.body.getChildAt(a.body.getChildCount()-1);
             JSONArray rows = group.getJSONArray("rows");
             if (rows.length() == 0) {
                 a.caption("暂无记录");
@@ -73,10 +135,14 @@ final class WorldPanels {
                 shopRows(rows);
                 continue;
             }
-            LinearLayout card = a.col();
-            a.pad(card, 15, 3);
-            card.setBackground(a.bg("system.account".equals(id) ? a.TINT : a.CARD, 16));
-            a.body.addView(card);
+            // Keep the system page's existing ledger/action presentation.
+            // The archive is a light list rather than a stack of oversized cards.
+            LinearLayout card = system?a.col():a.body;
+            if(system){
+                a.pad(card, 15, 3);
+                card.setBackground(a.bg("system.account".equals(id) ? a.TINT : a.CARD, 16));
+                a.body.addView(card);
+            }
             for (int j = 0; j < rows.length(); j++) {
                 JSONObject row = rows.getJSONObject(j);
                 if (j > 0) a.line(card);
@@ -84,16 +150,38 @@ final class WorldPanels {
                 else detail(card, row);
             }
         }
-        boolean hasDomain=domainPanels(system);
-        if (count == 0 && !hasDomain) a.caption("暂时没有可显示的记录。");
+        boolean hasDomain=domainPanels(system,category);
         if (!system) {
-            JSONArray pending = panel.optJSONArray("pending_rules");
-            if (pending != null && pending.length() != 0) {
-                a.section("待确认的规则");
-                for (int i = 0; i < pending.length(); i++) a.caption(pending.optString(i));
-            }
-            tools();
+            java.util.List<WorldDetailCard> scoped=new java.util.ArrayList<>();
+            for(WorldDetailCard card:cards)if(ArchiveSections.cardCategory(card.kind)==category)scoped.add(card);
+            if(!scoped.isEmpty())CardGallery.addArchive(a,a.body,scoped);
+            if(badCards&&category==ArchiveSections.Category.WORLD)a.caption("详情数据核对失败，未显示。");
+            if(category==ArchiveSections.Category.MANAGEMENT&&organizationMigration)
+                a.margin(a.body,a.btn("原档组织映射",()->OrganizationMigrationFlow.open(a,result->apply(result,"panel"))),5,1);
+            if(category==ArchiveSections.Category.WORLD){
+                a.section("阅读与管理");
+                archiveLink("回顾已知事件",()->a.screen("history"));
+                archiveLink("叙事风格与篇幅",this::preferences);
+                JSONArray pending = panel.optJSONArray("pending_rules");
+                if (pending != null && pending.length() != 0) {
+                    a.section("待确认的规则");
+                    for (int i = 0; i < pending.length(); i++) a.caption(pending.optString(i));
+                }
+                tools();
+            }else if(count==0&&!hasDomain&&scoped.isEmpty()&&!(category==ArchiveSections.Category.MANAGEMENT&&organizationMigration))
+                a.caption("暂时没有可显示的记录。");
+        }else {
+            if(count==0&&!hasDomain)a.caption("暂时没有可显示的记录。");
+            final android.widget.ScrollView viewport=a.scroll;final String shownWorld=a.current;
+            final int position=systemOffset;
+            viewport.post(()->{if(viewport==a.scroll&&"system".equals(a.page)&&shownWorld.equals(a.current))
+                viewport.scrollTo(0,position);});
         }
+    }
+
+    private void archiveLink(String name,Runnable run){
+        TextView t=a.text(name,14,a.ACCENT);t.setMinHeight(a.dp(46));t.setGravity(Gravity.CENTER_VERTICAL);
+        a.pad(t,2,4);t.setBackground(a.ripple(android.graphics.Color.TRANSPARENT,5));a.click(t,run);a.body.addView(t);
     }
 
     // The imported domain is not the empty generic M9 runtime economy.
@@ -120,14 +208,17 @@ final class WorldPanels {
             value.setMaxWidth(a.dp(205));r.addView(value,-2,-2);a.margin(block,r,8,8);
         }
     }
-    private boolean domainPanels(boolean system){
+    private boolean domainPanels(boolean system,ArchiveSections.Category category){
         if(a.view==null||!a.view.optBoolean("portable_world"))return false;
         JSONObject d=a.view.optJSONObject("domain");
         if(d==null){if(system)a.caption("原档系统存在，但当前领域账本尚未验证，不能结算。");return system;}
-        if(!"a".equals(d.optString("owner"))||d.optLong("revision")!=a.view.optLong("revision")||
-                !d.optString("schema").matches("TW-domain-[12345]")){
-            a.caption("领域账本与当前角色或版本不一致，未显示。");return true;
+        if(!ArchiveSections.validDomain(a.view)){
+            if(system||category==ArchiveSections.Category.WORLD)
+                a.caption("领域账本与当前角色或版本不一致，未显示。");
+            return system||category==ArchiveSections.Category.WORLD;
         }
+        if(!system&&category!=ArchiveSections.Category.PEOPLE&&category!=ArchiveSections.Category.BAG
+                &&category!=ArchiveSections.Category.WORLD)return false;
         java.util.LinkedHashSet<String> currencies=new java.util.LinkedHashSet<>();
         JSONArray systems=a.view.optJSONArray("portable_systems");
         if(system&&systems!=null)for(int i=0;i<systems.length();i++){
@@ -135,12 +226,18 @@ final class WorldPanels {
             String title=item.optString("label","已绑定原档系统");if(!title.isEmpty())a.section(title);
             if(!item.optString("currency_id").isEmpty())currencies.add(item.optString("currency_id"));
         }
-        a.caption("已确认原档领域账本 · 未知数量不等于零，独立于普通模拟资源。");
-        domainRows(d.optJSONObject("attributes"),"value",system?"系统属性":"原档本人属性",system,null);
-        domainRows(d.optJSONObject("balances"),"amount",system?"系统绑定余额":"领域余额",system,system?currencies:null);
-        if(!system)domainRows(d.optJSONObject("inventory"),"amount","原档随身物品",false,null);
+        boolean showAttributes=system||(category==ArchiveSections.Category.PEOPLE&&ArchiveSections.hasRows(d.optJSONObject("attributes"),true));
+        boolean showBag=system||(category==ArchiveSections.Category.BAG&&
+                (ArchiveSections.hasRows(d.optJSONObject("balances"),false)||ArchiveSections.hasRows(d.optJSONObject("inventory"),false)));
+        boolean showRules=system||(category==ArchiveSections.Category.WORLD&&!a.view.optBoolean("portable_system_enabled"));
+        if(showAttributes||showBag||showRules)a.caption("原档记录 · 未知数量不按零计算。");
+        if(showAttributes)domainRows(d.optJSONObject("attributes"),"value",system?"系统属性":"原档本人属性",system,null);
+        if(showBag){
+            domainRows(d.optJSONObject("balances"),"amount",system?"系统绑定余额":"领域余额",system,system?currencies:null);
+            if(!system)domainRows(d.optJSONObject("inventory"),"amount","原档随身物品",false,null);
+        }
         JSONArray rules=d.optJSONArray("rules");
-        if(system||!a.view.optBoolean("portable_system_enabled")){
+        if(showRules){
             a.section("可结算规则");
             a.add("核对与配置领域规则",()->RuleConfigSheet.open(a));
             a.add(DiscipleProtocol.giftEnabled(d.optString("schema"))?"赠礼邀约":"开启独立赠礼许可",
@@ -160,7 +257,7 @@ final class WorldPanels {
                 }
             }
         }
-        return true;
+        return showAttributes||showBag||showRules;
     }
     private String domainChanges(JSONArray changes){
         java.util.ArrayList<String> lines=new java.util.ArrayList<>();
@@ -375,6 +472,8 @@ final class WorldPanels {
                     buy?(service?"直接结算本次指导，不生成物品。":"兑换后物品进入背包，不会直接使用。"):"仅影响已经登记的物品效果。",
                     buy?"确认兑换":"确认"+verb,submit);
             });
+            // Announce the exact product when a screen reader focuses an action.
+            if(buy||use)action.setContentDescription(action.getText()+"，"+label);
             // Fixed usable width prevents the vertical/wrapped 兑/换 button.
             action.setSingleLine(true);action.setTextSize(13);a.pad(action,6,4);
             LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(a.dp(100),a.dp(44));
@@ -404,10 +503,21 @@ final class WorldPanels {
                     apply(r, "reader");
                     a.toast(standard ? "已切换到真实世界" : "已切换到标准世界");
                 })).show());
-        a.add("导出本世界备份",a::startExport);
+        boolean nativeMode="native".equals(a.view.optString("narrative_mode","legacy"));
+        a.caption(nativeMode?"AI 原生叙事 · 实验模式":"经典叙事 · 对照模式");
+        archiveLink(nativeMode?"切回经典叙事":"启用 AI 原生叙事（实验）",()->{
+            if(!nativeMode&&!a.useApi){a.problem("请先在设置中启用并验证 DeepSeek。实验模式不会用离线模板冒充 AI。");return;}
+            final String id=a.current;final int rev=a.view.optInt("revision");
+            ReadingActionSheet.confirm(a,nativeMode?"切回经典叙事":"启用 AI 原生叙事",
+                Collections.singletonList(nativeMode?"已写入的剧情和世界状态不会被删除。":"先生成剧情与角色反应，再校验并一同保存。当前实验版支持单次合法行动；连续修习、重复执行请切回经典模式。"),
+                "可随时切换，不会重建世界。","确认切换",()->{
+                    if(!id.equals(a.current)||a.view.optInt("revision")!=rev){a.toast("场景已变化，请刷新。");return;}
+                    a.req(obj("op","narrative_mode","id",id,"revision",rev,"mode",nativeMode?"legacy":"native"),r->{apply(r,"reader");a.toast(nativeMode?"已切回经典叙事":"已开启 AI 原生叙事实验");});
+                });
+        });
+        archiveLink("导出本世界备份",a::startExport);
         a.section("当前段落");
-        a.add("重新整理本段正文", this::literary);
-        a.add("叙事风格与篇幅", a.settings::narrativeSettings);
+        archiveLink("重新整理本段正文", this::literary);
         String passage = a.view.optString("passage");
         if (!passage.isEmpty()) a.add("反馈这段叙事", () -> {
             String[] labels = {"喜欢这段文风","人机感严重","人物表现不合理","剧情推进过慢","剧情推进过快"};

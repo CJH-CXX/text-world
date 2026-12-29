@@ -1,8 +1,5 @@
 package com.lumen.textworld;
 
-import android.view.Gravity;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -12,31 +9,32 @@ import java.util.function.Consumer;
  * task, no automatic retry, no separate model call or imagined realm. */
 final class PracticeGoalFlow {
     private PracticeGoalFlow(){}
-    static void render(MainActivity a,LinearLayout parent,BooleanSupplier allowed,Consumer<PracticeGoalProtocol.Preview> submit){
-        if(a.view==null||a.busy||!"reader".equals(a.page))return;
-        if(!a.view.has("practice_goals"))return;
+    /** Visible even when ordinary action suggestions are collapsed. Never
+     * invent a training entry from genre or an unvalidated server field. */
+    static String entryLabel(MainActivity a){
+        if(a.view==null||a.busy||!"reader".equals(a.page)||!a.view.has("practice_goals"))return "";
+        try{
+            PracticeGoalProtocol.Catalogue c=new PracticeGoalProtocol.Catalogue(a.view,a.current);
+            if(c.goals.isEmpty())return "";
+            if(c.goals.size()!=1)return "阶段目标 · 查看实际可修习项目";
+            PracticeGoalProtocol.Goal g=c.goals.get(0);
+            return (g.paid?"继续已支付修习":"阶段目标")+" · "+g.label;
+        }catch(RuntimeException invalid){return "";}
+    }
+    static void open(MainActivity a,BooleanSupplier allowed,Consumer<PracticeGoalProtocol.Preview> submit){
+        if(!allowed.getAsBoolean())return;
         final PracticeGoalProtocol.Catalogue catalogue;
         try{catalogue=new PracticeGoalProtocol.Catalogue(a.view,a.current);}
-        catch(RuntimeException invalid){
-            a.margin(parent,a.text("当前修习资料未完整核对，刷新后再选择。",13,a.WARNING),3,3);return;
-        }
+        catch(RuntimeException invalid){a.toast("修习资料已变化，请刷新后重试。");return;}
         if(catalogue.goals.isEmpty())return;
-        String title=catalogue.goals.size()==1
-            ?(catalogue.goals.get(0).paid?"继续已支付修习":"阶段目标")+" · "+catalogue.goals.get(0).display()
-            :"阶段目标 · 查看实际可修习项目";
-        TextView row=a.text(title,14,a.ACCENT);row.setGravity(Gravity.CENTER_VERTICAL);
-        a.pad(row,7,8);row.setMinHeight(a.dp(44));row.setBackground(a.ripple(a.CARD,9));
-        a.click(row,()->{
-            if(!allowed.getAsBoolean())return;
-            if(catalogue.goals.size()==1)preview(a,catalogue,catalogue.goals.get(0),allowed,submit);
-            else{
-                List<String> choices=new ArrayList<>();for(PracticeGoalProtocol.Goal g:catalogue.goals)choices.add(g.display());
-                ReadingActionSheet.pick(a,"选择实际阶段目标",choices,"按当前世界已登记的修习项目，不会自动开始。",index->{
-                    if(index>=0&&index<catalogue.goals.size()&&allowed.getAsBoolean())preview(a,catalogue,catalogue.goals.get(index),allowed,submit);
-                });
-            }
-        });
-        a.margin(parent,row,1,5);
+        if(catalogue.goals.size()==1)preview(a,catalogue,catalogue.goals.get(0),allowed,submit);
+        else{
+            List<String> choices=new ArrayList<>();
+            for(PracticeGoalProtocol.Goal g:catalogue.goals)choices.add(g.display());
+            ReadingActionSheet.pick(a,"选择阶段目标",choices,"选择后可核对所需时间和材料。",index->{
+                if(index>=0&&index<catalogue.goals.size()&&allowed.getAsBoolean())preview(a,catalogue,catalogue.goals.get(index),allowed,submit);
+            });
+        }
     }
     private static boolean still(MainActivity a,PracticeGoalProtocol.Catalogue c){
         return !a.isFinishing()&&!a.isDestroyed()&&a.view!=null&&"reader".equals(a.page)&&
