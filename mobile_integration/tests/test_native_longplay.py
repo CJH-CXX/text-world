@@ -417,6 +417,8 @@ class Initiative(unittest.TestCase):
         self.assertTrue(stage['events']['门闩松动']['closed'])
         g.history(g.wid)
         sizes=[t[0] for t in g.tallies]
+        if g.asset_dir and key=='campus':
+            (g.asset_dir/'qa-v2-initiative.json').write_text(archive,encoding='utf-8')
         print('NATIVE INITIATIVE '+json.dumps(dict(entry='mobile.dispatch',world=key,
               same_save_turns=len(moments),spoken=spoken,optional_actor_turns=spontaneous,
               times=times,fixture_calls=len(g.messages),paid_requests=0,initial_revision=len(g.before),
@@ -449,7 +451,73 @@ class Initiative(unittest.TestCase):
         self.assertEqual(g.messages[-1][1]['经过分钟'],15)
         self.assertIn('c',[x['actor'] for x in g.prefix[-1]['results']])
         self.assertNotIn('native_pause',g.prefix[-1])
-        g.checkpoint()
+        archive=g.checkpoint()
+        if g.asset_dir:
+            (g.asset_dir/'qa-v2-pause.json').write_text(archive,encoding='utf-8')
+
+
+    def test_short_wait_is_not_a_clock_or_actor_override(self):
+        from intent import native_pause_minutes
+        for request in ('等他五分钟后再出发','告诉许宁等五分钟','等五分钟，转身离开','等一天','修习十分钟','等121分钟'):
+            self.assertIsNone(native_pause_minutes(request))
+        g=self.game()
+        original=g.q('backup_export',id=g.wid)['content']
+        cases=[
+            {'voices':{'b':'go1'}},
+            {'voices':{'b':1,'许宁':1}},
+            {'voices':{'c':1}},
+            {'voices':{'a':1}},
+            {'prose':'我当即决定留下。许宁问：「困不困？」'},
+            {'prose':'你获得了100元。许宁问：「困不困？」'},
+            {'assertions':[{'key':'time','value':120}]},
+            {'native_pause':99},
+            {'native_initiative':'c'},
+        ]
+        for bad in cases:
+            with self.subTest(bad=bad):
+                def answer(data):
+                    self.assertEqual(data['停留时可主动开口或休息'],['b'])
+                    self.assertNotIn('c',data['在场'])
+                    return dict({'selection':g.choose(data,'停留或在此地行动'),
+                                 'prose':'许宁轻声问：「困不困？」','voices':{'b':1}},**bad)
+                g.replies.append(answer)
+                response=call(g.root,'act',id=g.wid,revision=len(g.prefix),online=True,
+                              model='deepseek-flash',key='OFFLINE_FIXTURE',intent='等五分钟')
+                self.assertFalse(g.replies)
+                if response['ok']:
+                    self.assertEqual(response['data']['native_intent']['status'],'clarify')
+                self.assertEqual(g.rows(),g.prefix)
+                self.assertEqual(g.q('backup_export',id=g.wid)['content'],original)
+        self.assertEqual(len(g.messages),len(cases))
+        self.assertEqual(g.q('usage')['calls'],len(cases))
+
+    def test_optional_sleep_silence_and_archive_replay_guard(self):
+        from copy import deepcopy
+        from world_backup import _seal
+        g=self.game()
+        a=self.observe(g,'等五分钟','风吹动了窗帘。',{'许宁':'wait'})
+        self.assertEqual(set(a),{'a'})
+        self.assertNotIn('native_initiative',g.prefix[-1])
+        b=self.observe(g,'等三分钟','许宁倚着墙，闭上眼睡着了。',{'许宁':'rest'})
+        self.assertEqual(b['b'],{'kind':'rest'})
+        self.assertEqual(g.prefix[-1]['native_initiative'],'b')
+        self.assertTrue(g.prefix[-1]['cognition']['b']['sleeping'])
+        content=g.checkpoint()
+        for field,value in [('native_pause',None),('native_pause',True),('native_pause',-1),
+                            ('native_pause',4),('native_pause',121),('native_initiative',None),
+                            ('native_initiative','c'),('native_initiative','a'),('native_scene',None)]:
+            with self.subTest(field=field,value=value):
+                rows=deepcopy(g.prefix)
+                if value is None:
+                    del rows[-1][field]
+                else:
+                    rows[-1][field]=value
+                forged=json.dumps(_seal(rows,'ultra'),ensure_ascii=False)
+                self.assertFalse(call(g.root,'backup_import',content=forged)['ok'])
+        self.assertEqual(g.q('backup_export',id=g.wid)['content'],content)
+        self.observe(g,'再等五分钟','窗帘落了下来。')
+        self.assertNotIn('停留时可主动开口或休息',g.messages[-1][1])
+        self.assertTrue(g.prefix[-1]['cognition']['b']['sleeping'])
 
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:

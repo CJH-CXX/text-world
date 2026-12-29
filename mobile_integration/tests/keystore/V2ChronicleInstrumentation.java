@@ -158,6 +158,43 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         return labels;
     }
 
+    private void inspectInitiative(Bundle report)throws Exception {
+        phase="pause_restore";
+        String pause=asset("pause");
+        String waiting=invoke(obj("op","backup_import","content",pause)).getString("id");
+        JSONObject stopped=invoke(obj("op","read","id",waiting));
+        need(stopped.getInt("revision")==5&&stopped.getString("text").contains("街角就传来了脚步声")
+                &&pause.equals(invoke(obj("op","backup_export","id",waiting)).getString("content")),
+             "early wake, resident or interrupted wait changed on replay");
+
+        phase="initiative_restore";
+        String archive=asset("initiative");
+        String id=invoke(obj("op","backup_import","content",archive)).getString("id");
+        JSONObject old=invoke(obj("op","read","id",id));
+        int rev=old.getInt("revision");
+        String last="这回可算安静了";
+        need("legacy".equals(old.getString("narrative_mode"))&&rev==25&&old.getString("text").contains(last)
+                &&!old.getJSONObject("panel").getBoolean("system_enabled"),"initiative restore mismatch");
+        JSONArray earlier=invoke(obj("op","history","id",id,"end",15)).getJSONArray("lines");
+        need(earlier.length()==10&&earlier.getString(9).contains("你刚才读到哪儿了"),"lost unsolicited remark");
+        JSONObject read=invoke(obj("op","narrative_mode","id",id,"revision",rev,"mode","native"));
+        need(read.getInt("revision")==rev&&read.getBoolean("scene_focus")
+                &&read.getInt("suggested_count")==0&&read.getJSONArray("actions").length()>0,
+             "ordinary activity lost the catalogue or forced a decision");
+        phase="initiative_reader";
+        openReader(id,false);
+        await(()->show(last)&&show("全部行动"),"ordinary activity not rendered");
+        need(ui(()->find(activity.root,"多选")==null),"spurious choices during ordinary activity");
+        capture("initiative",report);
+        phase="initiative_navigation";
+        tab(1,"advisor");
+        tab(0,"reader");
+        await(()->show(last),"lost unsolicited remark after navigation");
+        need(archive.equals(invoke(obj("op","backup_export","id",id)).getString("content")),
+             "initiative replay changed after navigation");
+        report.putString("initiative_replay_and_icons","true");
+    }
+
     private void inspectDialogue(Bundle report)throws Exception {
         phase="dialogue_restore";
         String archive=asset("dialogue");
@@ -294,6 +331,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             inspect("reunion",false,report);
             inspect("decisions",false,report);
             inspectDialogue(report);
+            inspectInitiative(report);
             need(invoke(obj("op","usage")).getLong("calls")==calls,"unexpected provider request");
             report.putString("no_online_or_state_change","true");
             code=Activity.RESULT_OK;

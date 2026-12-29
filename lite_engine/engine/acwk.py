@@ -175,7 +175,8 @@ def validated_native_scene(meta,event,prior,player):
     if 'native_initiative' in event:
         from ane_engine.native_continuity import project
         stage=project(prior,player,w['positions'][player],event['time'])
-        check(not stage['site'] and not meta.get('continuity',{}).get('actions'),
+        continuity=meta.get('continuity',{})
+        check(isinstance(continuity,dict) and not stage['site'] and not continuity.get('actions'),
               'native initiative crosses local scene')
     local_lines=[]
     if 'continuity' in meta:
