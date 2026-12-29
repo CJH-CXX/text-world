@@ -8,13 +8,12 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
@@ -121,18 +120,24 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
     }
 
     private void capture(String name,Bundle report) {
-        // Optional evidence from disposable worlds only; screenshots are
-        // separate from the mandatory view and transaction assertions.
+        // Disposable worlds only. API 30 can capture in-app yet hide the app's
+        // external directory from adb. Use the instrumentation result channel.
+        waitForIdleSync();
+        Bitmap image=getUiAutomation().takeScreenshot();
+        need(image!=null,"missing screenshot "+name);
         try{
-            waitForIdleSync();
-            Bitmap image=getUiAutomation().takeScreenshot();
-            File dir=activity.getExternalFilesDir(null);
-            if(image==null||dir==null)return;
-            try(FileOutputStream stream=new FileOutputStream(new File(dir,"v2-"+name+".png"))){
-                if(image.compress(Bitmap.CompressFormat.PNG,100,stream))
-                    report.putString(name+"_screenshot","captured");
-            }finally{image.recycle();}
-        }catch(Exception e){report.putString(name+"_screenshot","unavailable");}
+            ByteArrayOutputStream png=new ByteArrayOutputStream();
+            need(image.compress(Bitmap.CompressFormat.PNG,100,png),"invalid screenshot "+name);
+            byte[] data=png.toByteArray();
+            final int size=12*1024;
+            for(int offset=0;offset<data.length;offset+=size){
+                Bundle part=new Bundle();
+                String payload=Base64.encodeToString(data,offset,Math.min(size,data.length-offset),Base64.NO_WRAP);
+                part.putString("tw_chronicle_png",name+":"+offset+":"+payload);
+                sendStatus(2,part);
+            }
+            report.putString(name+"_screenshot","captured");
+        }finally{image.recycle();}
     }
 
     private void inspect(String name,boolean system,Bundle report)throws Exception {

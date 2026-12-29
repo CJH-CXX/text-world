@@ -107,12 +107,37 @@ done
 
 
 # Independent actual UI/JNI groups preserve exact failure status and run others.
+# Only the disposable chronicle test transmits PNGs. Keep the payload out of
+# the public job log and reject truncated, reordered or missing screenshots.
+v2_capture(){
+ if [[ "$1" != V2ChronicleInstrumentation ]];then cat;return;fi
+ python -u -B -c '
+import base64,hashlib,sys
+from pathlib import Path
+shots={n:bytearray() for n in ("campus","cultivation","reunion","quiet","decisions")}
+prefix="INSTRUMENTATION_STATUS: tw_chronicle_png="
+for line in sys.stdin:
+    if not line.startswith(prefix):
+        if line.strip()!="INSTRUMENTATION_STATUS_CODE: 2":sys.stdout.write(line)
+        continue
+    name,pos,part=line[len(prefix):].strip().split(":",2)
+    if name not in shots or int(pos)!=len(shots[name]) or len(part)>16384 or int(pos)>8000000:
+        raise ValueError("bad screenshot sequence")
+    shots[name].extend(base64.b64decode(part,validate=True))
+for name,png in shots.items():
+    if not (png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB\x60\x82")):
+        raise ValueError("missing or incomplete screenshot "+name)
+    path=Path("evidence")/("v2-chronicle-"+name+".png")
+    path.write_bytes(png)
+    print("CHRONICLE PNG",name,len(png),hashlib.sha256(png).hexdigest())
+'
+}
 v033_run(){
  local klass="$1" name="$2";shift 2
  "${A[@]}" shell am force-stop com.lumen.textworld.next
  set +e
- "${A[@]}" shell am instrument -w -r -e disposable_emulator true "com.lumen.textworld.next.keystoretest/com.lumen.textworld.$klass" | tee "$D/$name.txt"
- local rc=${PIPESTATUS[0]}
+ "${A[@]}" shell am instrument -w -r -e disposable_emulator true "com.lumen.textworld.next.keystoretest/com.lumen.textworld.$klass" | v2_capture "$klass" | tee "$D/$name.txt"
+ local rc=$?
  set -e
  cp "$D/$name.txt" "evidence/$name.txt"
  if [[ "$rc" != 0 ]] || ! grep -q 'INSTRUMENTATION_CODE: -1' "$D/$name.txt";then V033_RC=1;fi
@@ -121,10 +146,6 @@ v033_run(){
  done
 }
 v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons reunion_replay_and_icons decisions_replay_and_icons no_online_or_state_change
-for world in cultivation campus reunion quiet decisions;do
- file="/sdcard/Android/data/com.lumen.textworld.next/files/v2-$world.png"
- if "${A[@]}" shell test -s "$file";then "${A[@]}" pull "$file" "evidence/v2-chronicle-$world.png";fi
-done
 v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
 v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
 v033_run V034OrganizationInstrumentation v034-organization-device administrative_preserved_pending historical_never_selectable explicit_preview_no_commit actual_named_mapping_no_reward owner_only_proposed uncertain_source_blocked
