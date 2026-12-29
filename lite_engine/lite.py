@@ -793,8 +793,9 @@ class LiteWorld:
             if len(rows)!=before:raise ValueError('native candidate stale; world unchanged')
             scoped,others,own=self._native_memory_scope(player,rows,context,packets,action=action)
             if local_step is not None:
-                from ane_engine.native_continuity import options
-                if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'])]:
+                from ane_engine.native_continuity import decision_steps, options
+                leads=decision_steps(rows[-1].get('native_scene'),player)
+                if not scoped['public']['can_visit'] or local_step not in [[k,n] for k,n,_ in options(scoped['stage'],leads)]:
                     raise ValueError('invalid_continuity')
             fixed=validate(own,{'action':deepcopy(action),'beliefs':[]})
             _action_safe(own,fixed['action'])

@@ -452,7 +452,30 @@ def settled_lines(meta, prior, event, player):
     stage = project(prior,player,at,event['time'])
     return verify(stage,record,meta['prose'],action)
 
-def options(stage):
+def decision_steps(chapter, player):
+    """Only witnessed leads in this player's last accepted scene.
+
+    None means no native chapter. An empty list means a quiet ending.
+    A route someone just took outranks an incidental landmark, even if the
+    route was discovered long ago. Do not turn quoted rumours into actions.
+    """
+    if not chapter or chapter.get('player')!=player or chapter.get('schema')!='tw.native-scene/1':
+        return None
+    local=chapter.get('continuity') or {}
+    patch=local.get('patch') or {}
+    done={tuple(step[:2]) for step in local.get('actions',[])}
+    incidents=patch.get('open',[])+patch.get('advance',[])
+    sites=patch.get('places',[])
+    targets=[target for target,_ in patch.get('follow',{}).values()]
+    routes=list(patch.get('leave',{}).values())+targets
+    # One background landmark alone is not a fork.
+    if incidents or len(sites)>1:
+        routes.extend(sites)
+    steps=[('inspect',name) for name in incidents+targets]+[('visit',name) for name in routes]
+    return [step for step in dict.fromkeys(steps) if step not in done]
+
+
+def options(stage, leads=None):
     """Reader choices are re-derived at the current revision. No extra cards."""
     if not stage['at']:
         return []
@@ -463,7 +486,11 @@ def options(stage):
     if stage['site'] and stage['root']:
         rows.append((-1,'visit',stage['root'],'回到'+stage['root']))
     rows.sort(key=lambda r:(r[0],r[1]=='inspect'),reverse=True)
-    return [(kind,name,label) for _,kind,name,label in rows[:3]]
+    # Never lose the witnessed exit to an arbitrary pre-ranking cutoff.
+    # Retain the previous shortlist, the way back, and the few current leads.
+    fresh=set(leads or ())
+    return [(kind,name,label) for i,(rev,kind,name,label) in enumerate(rows)
+            if i<3 or rev==-1 or (kind,name) in fresh]
 
 
 def reader_stage(kernel, player, at):

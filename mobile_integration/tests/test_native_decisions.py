@@ -45,5 +45,38 @@ class Decisions(unittest.TestCase):
         self.assertFalse(any(x.get('local_step')==['inspect','银幕闪烁'] for x in self.game.read['actions']))
 
 
+    def test_busy_scene_does_not_lose_a_known_departure_to_three_new_incidents(self):
+        self.start()
+        t=self.game.turn
+        t('认认楼梯的位置','沿楼梯一直走就是天台。',{'places':['天台']})
+        self.assertEqual(self.shown(),[])
+        t('看看怎么回事','灯丝断裂，插座冒烟，帘子起火。岑舟推门跑向天台。',{
+            'open':['灯丝断裂','插座冒烟','帘子起火'],'leave':{'岑舟':'天台'}})
+        menu=self.shown()
+        self.assertIn(['visit','天台'],menu)
+        self.assertEqual(len(menu),3)
+        self.assertEqual(len({tuple(step) for step in menu}),3)
+        all_steps=[x.get('local_step') for x in self.game.read['actions']]
+        self.assertTrue(all(['inspect',name] in all_steps for name in ('灯丝断裂','插座冒烟','帘子起火')))
+        t('','到了天台，岑舟扶着栏杆大口喘气。',option=['visit','天台'])
+        self.assertEqual(self.game.local_stage()['site'],'天台')
+        self.assertEqual(self.shown(),[])
+        self.assertFalse(any(x.get('local_step',[None])[0]=='inspect' for x in self.game.read['actions']))
+
+    def test_only_witnessed_routes_not_quoted_hearsay_or_an_abandoned_scene(self):
+        self.start()
+        self.game.turn('问岑舟，胶片从哪里来？','「胶片从哪里来？」岑舟摇摇头。「听说是北巷的密室，我没去过。」',speaker='岑舟')
+        self.assertNotIn('密室',str(self.game.read['actions']))
+        self.game.turn('看清出口','玻璃开裂，烟雾弥漫。出口有两扇门，一扇通往天台，另一扇通往楼道。',{
+            'open':['玻璃开裂','烟雾弥漫'],'places':['天台','楼道']})
+        self.assertEqual(len(self.shown()),3)
+        self.assertIn('visit',{step[0] for step in self.shown()})
+        self.assertIn('inspect',{step[0] for step in self.shown()})
+        self.assertIn(['visit','楼道'],[x.get('local_step') for x in self.game.read['actions']])
+        self.game.turn('','楼道里听不见屋里的声音。',option=['visit','楼道'])
+        self.assertNotIn('玻璃开裂',str(self.game.read['actions']))
+        self.assertNotIn('烟雾弥漫',str(self.game.read['actions']))
+
+
 if __name__=='__main__':
     unittest.main(verbosity=2)
