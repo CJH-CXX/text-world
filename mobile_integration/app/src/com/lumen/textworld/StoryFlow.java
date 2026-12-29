@@ -330,7 +330,7 @@ final class StoryFlow {
         actions=a.col();a.body.addView(actions);
         confirm=a.col(); // Plan controls stay in the scrolling reading surface, never a permanent dock.
         compose(false);
-        options(-1);
+        options();
         jumpReader=false;
         // New world or opening starts at zero; navigation and generation retain the user's previous scroll.
         restoreOffset(Math.max(0,offset));
@@ -543,6 +543,8 @@ final class StoryFlow {
         if(viewport!=null)viewport.post(()->{if(viewport==a.scroll)viewport.fullScroll(View.FOCUS_DOWN);});
     }
     private String letter(int index){return index<26?String.valueOf((char)('A'+index)):Integer.toString(index+1);}
+    // Render or reopen a chapter without moving the reading position.
+    private void options() throws JSONException {options(-1);}
     private void options(int reveal) throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
         if(actionPending!=null||rewritePending!=null||a.busy)return;

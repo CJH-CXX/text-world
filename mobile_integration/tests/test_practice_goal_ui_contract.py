@@ -18,6 +18,7 @@ class Contract(unittest.TestCase):
     self.assertIn('catch(RuntimeException invalid){return "";}',f)
     options=d[d.index('private void options()'):d.index('private void fillImportedChoice(')]
     self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(items.length()==0)return;'))
+    self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(quiet)return;'))
     self.assertLess(options.index('PracticeGoalFlow.entryLabel(a)'),options.index('if(!showChoices&&selected.isEmpty())'))
     self.assertIn('PracticeGoalFlow.open(a,this::practiceAllowed,this::startPracticeGoal)',options)
     self.assertNotIn('labels.add("阶段修习")',d)
