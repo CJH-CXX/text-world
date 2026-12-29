@@ -1,0 +1,57 @@
+name: Prepare unsigned arm64 release input
+on:
+  push:
+    branches: [integration/v2-signing-input]
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: { python-version: '3.13' }
+      - name: Build exact unsigned release input
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile_integration
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export ECJ_JAR="$RUNNER_TEMP/textworld-ecj.jar"
+          curl --fail --location --retry 4 --retry-delay 5 --retry-max-time 120 --connect-timeout 15 --max-time 60 --proto '=https' https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$ECJ_JAR"
+          printf '%s  %s\n' 01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948 "$ECJ_JAR" | sha256sum -c -
+          python scripts/fetch_runtime.py
+          bash build.sh --unsigned
+          apk="dist/unsigned/TextWorld_M9_2.0.0_arm64-unsigned.apk"
+          test -s "$apk"
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$apk"
+          "$BUILD_TOOLS/aapt2" dump badging "$apk" > dist/unsigned/badging.txt
+          grep -F "package: name='com.lumen.textworld.next' versionCode='18' versionName='2.0.0-m9'" dist/unsigned/badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" dist/unsigned/badging.txt
+          if "$BUILD_TOOLS/apksigner" verify "$apk"; then echo 'Unexpected signed APK'; exit 1; fi
+          python -B - "$apk" <<'PY'
+          import sys,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              assert not [n for n in z.namelist() if re.search(r'\.(db|sqlite|jks|p12|pem|keystore)$',n,re.I)]
+              assert 'assets/game.zip' in z.namelist()
+          PY
+          test ! -e dist/public/releases-next/latest.json
+          cd dist/unsigned
+          sha256sum TextWorld_M9_2.0.0_arm64-unsigned.apk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > build-commit.txt
+          printf '%s\n' "UNSIGNED INPUT ONLY. Not installable; no signing key or update manifest. Sign offline using the original production key after matching the public certificate." > README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-arm64-signing-input
+          retention-days: 7
+          path: |
+            mobile_integration/dist/unsigned/TextWorld_M9_2.0.0_arm64-unsigned.apk
+            mobile_integration/dist/unsigned/SHA256SUMS
+            mobile_integration/dist/unsigned/build-commit.txt
+            mobile_integration/dist/unsigned/badging.txt
+            mobile_integration/dist/unsigned/README.txt
