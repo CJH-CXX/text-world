@@ -555,6 +555,89 @@ class Initiative(unittest.TestCase):
                 g.checkpoint()
                 self.assertEqual(g.q('usage')['calls'],2)
 
+
+    def test_twenty_turn_open_challenge_and_a_witness(self):
+        g=self.game()
+        label='友谊赛招募'
+        moments=[
+            ('看一眼公告栏','一张纸贴在公告栏上。友谊赛招募，还缺一名记分员。'),
+            ('查看','许宁看了眼友谊赛招募。「我不参赛，倒是能帮忙记分。」'),
+            ('让开半步','旁边有人凑上来读小字。'),
+            ('抚平纸角','纸角下面还压着一张场地说明。'),
+            ('查看','友谊赛招募的日期改过。许宁指了指那道划痕。「原来写的是上周。」'),
+            ('细看日期','新写的日期正好落在周末。'),
+            ('低头看表格','表格的最后一栏还是空的。'),
+            ('查看','许宁读完友谊赛招募下面的小字。「得先有人来开门。」'),
+            ('抬头望向门口','门上的锁还挂着。'),
+            ('在旁边等一会儿','一个戴眼镜的人夹着本子跑过来。'),
+            ('看看来人手里的本子','封面写着值班登记。'),
+            ('查看','友谊赛招募旁边添了值班安排。许宁说：「这下知道找谁了。」'),
+            ('把目光移回纸上','有个名字被圈了起来。'),
+            ('查看','许宁在友谊赛招募前停住。「等等。」她又看了一遍。「记分要两个人。」'),
+            ('往旁边挪了挪','后面的人也看清了那行字。'),
+            ('查看','友谊赛招募的空格旁多了一行小字。许宁笑了。「有人愿意搭班了。」'),
+            ('望向门边','门开了一条缝，有人从里头探出头。'),
+            ('看看墙上的通知','通知上写着队员名单另行公布。'),
+            ('查看','许宁把友谊赛招募下方的纸按住。「风又起来了。」'),
+            ('查看','值班的人收起了友谊赛招募的单子。许宁回头说：「报名结束了，明天再来看名单吧。」'),
+        ]
+        remarks=[];early=[]
+        for n,(words,prose) in enumerate(moments,1):
+            rev=len(g.prefix)
+            inspect=words=='查看'
+            if inspect:words+=label
+            quotes=[q.split('」')[0] for q in prose.split('「')[1:]]
+            voices={'b':list(range(1,len(quotes)+1))} if quotes else {}
+            change={'open':[label]} if n==1 else {'close' if n==20 else 'advance':[label]} if inspect else None
+            actions=self.observe(g,words,prose,voices,change)
+            ev=g.prefix[-1]
+            self.assertNotIn('interactive_speech',ev)
+            if inspect:
+                self.assertEqual(ev['native_scene']['continuity']['actions'],[['inspect',label]])
+                self.assertEqual(actions['b'],{'kind':'say','targets':['a'],'text':'\n'.join(quotes)})
+                self.assertNotIn('c',g.messages[-1][1]['在场'])
+                remarks.append(n)
+                if ev.get('native_initiative'):
+                    self.assertEqual(g.messages[-1][1]['可主动开口'],['b'])
+                    self.assertEqual(ev['native_initiative'],'b')
+                    early.append(n)
+            stale=call(g.root,'act',id=g.wid,revision=rev,intent=words,online=True,key='OFFLINE_FIXTURE')
+            self.assertFalse(stale['ok'])
+            self.assertIn('世界已变化',stale['message'])
+            self.assertEqual(len(g.messages),n)
+            if n in (14,20):
+                g.restart()
+                archive=g.checkpoint()
+        self.assertIn(14,early)
+        self.assertEqual(g.q('usage')['calls'],20)
+        stage=project(g.prefix,'a',ev['world']['positions']['a'])
+        self.assertTrue(stage['events'][label]['closed'])
+        self.assertFalse(any(x.get('local_step')==['inspect',label] for x in g.read['actions']))
+        if g.asset_dir:
+            (g.asset_dir/'qa-v2-encounter.json').write_text(archive,encoding='utf-8')
+        print('NATIVE ENCOUNTER '+json.dumps(dict(entry='mobile.dispatch',same_save_turns=len(moments),
+              remarks=remarks,early=early,fixture_calls=len(g.messages),paid_requests=0,revision=len(g.prefix),
+              stale_rejections=len(moments),cold_reopens=g.cold_starts,backup_roundtrips=2,battle_supported=False,
+              input_chars=[x[0] for x in g.tallies],input_utf8_bytes=sum(x[1] for x in g.tallies))),flush=True)
+
+    def test_inspection_does_not_enable_hidden_voice_or_arbitrary_actor_actions(self):
+        for elsewhere in (False,True):
+            g=self.game()
+            self.observe(g,'看看周围','门口贴着友谊赛招募，旁边是值班室。',patch={'open':['友谊赛招募'],'places':['值班室']})
+            if elsewhere:
+                self.observe(g,'去值班室','值班室里面挂着一张补报名单。',patch={'open':['补报名单']})
+            label='补报名单' if elsewhere else '友谊赛招募'
+            original=g.q('backup_export',id=g.wid)['content']
+            for speaker,value in ([('b',1)] if elsewhere else [('c',1),('b','attack'),('b','go1'),('a',1)]):
+                def answer(data):
+                    if elsewhere:self.assertNotIn('在场',data)
+                    return {'selection':g.choose(data,'停留或在此地行动'),'voices':{speaker:value},
+                            'prose':label+'还贴在墙上。「别急。」' if value==1 else label+'还贴在墙上。'}
+                result=g.act(answer,intent='查看'+label)
+                self.assertEqual(result['native_intent']['status'],'clarify')
+                self.assertEqual(g.rows(),g.prefix)
+                self.assertEqual(g.q('backup_export',id=g.wid)['content'],original)
+
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:
         with patch('socket.socket.connect',side_effect=AssertionError('network disabled')):
