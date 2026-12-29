@@ -173,11 +173,14 @@ def validated_native_scene(meta,event,prior,player):
         check(type(actual) is type(x['value']) and actual==x['value'],'native state assertion mismatch: '+x['key'])
         seen.add(x['key'])
     if 'native_initiative' in event:
-        from ane_engine.native_continuity import project
+        from ane_engine.native_continuity import project,stationary_inspection
         stage=project(prior,player,w['positions'][player],event['time'])
         continuity=meta.get('continuity',{})
-        check(isinstance(continuity,dict) and not stage['site'] and not continuity.get('actions'),
-              'native initiative crosses local scene')
+        check(isinstance(continuity,dict) and not stage['site'],'native initiative crosses local scene')
+        if continuity.get('actions'):
+            check(stationary_inspection(continuity['actions'],stage['site']) and
+                  any(r['actor']==event['native_initiative'] and r['action']['kind']=='say' for r in claims),
+                  'native initiative crosses local scene')
     local_lines=[]
     if 'continuity' in meta:
         from ane_engine.native_continuity import settled_lines

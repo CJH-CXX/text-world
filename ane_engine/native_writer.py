@@ -8,6 +8,7 @@ Nothing here executes actions, invents a reply or extracts claims by guesswork.
 import re
 from copy import deepcopy
 
+from .native_continuity import stationary_inspection
 from .native_memory import RECENT_SCENES, recall_topic, terms
 
 CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
@@ -109,9 +110,17 @@ def _stories(public, known, query):
             '已确认设定': notes.get('setting', []), '叙事约定': notes.get('direction', [])}
 
 
+def _observing(public):
+    return stationary_inspection(public.get('local_steps'), (public.get('local_scene') or {}).get('脚下'))
+
+
 def _onsite(packet, player, public):
     if public.get('local_steps'):
-        return False
+        if (not _observing(public) or not public.get('can_visit') or public.get('focus_targets')
+                or packet['actor'] not in public.get('visible_people',{})
+                or (packet.get('cognition') or {}).get('sleeping')
+                or (packet.get('civilization') or {}).get('practice_session')):
+            return False
     if public.get('focus_targets') and packet.get('actor') not in public['focus_targets']:
         return False
     return player in (packet.get('world') or {}).get('nearby', []) or bool(packet.get('pending_speech'))
@@ -136,6 +145,10 @@ def _options(packet, public):
 def _resident(packet, public, player):
     aid = packet['actor']
     role = {'称呼': public.get('visible_people', {}).get(aid, '在场的人')}
+    if _observing(public):
+        # A bystander may speak. No private recollections, trade or movement.
+        role['可选'] = {'wait':'不插话'}
+        return role
     own = packet.get('pending_speech') or packet.get('if_selected_recipient') or {}
     # Only publicly posted work and the parties' shared conversation. No
     # private observations, remote residents, trait scales, assets or motives.
@@ -153,7 +166,8 @@ def _resident(packet, public, player):
 def _initiative_candidates(public, due, possible):
     # Only an awake, free and visible resident of this very scene. A
     # destination, another local site or a directed exchange is not public.
-    if (not public.get('can_visit') or public.get('focus_targets') or public.get('local_steps')
+    if (not public.get('can_visit') or public.get('focus_targets')
+            or (public.get('local_steps') and not _observing(public))
             or (public.get('local_scene') or {}).get('脚下')):
         return []
     return sorted((set(possible)-set(due)) & set(public.get('visible_people',{})))
@@ -210,7 +224,8 @@ def writing_view(packet):
         story['能应答'] = [a for a in packet['eligible_speech_recipients'] if a in actors]
         story['玩家动作'] = _bindings(packet['candidates'], public)
         if any(c['action']=={'kind':'wait'} for c in packet['candidates']):
-            story['停留时可主动开口或休息'] = _initiative_candidates(public,story['应行动'],story['能应答'])
+            label = '可主动开口' if _observing(public) else '停留时可主动开口或休息'
+            story[label] = _initiative_candidates(public,story['应行动'],story['能应答'])
     else:
         if not public.get('local_steps'):
             story['玩家行动'] = _label(action, public, public.get('player_input') or action['kind'])
@@ -335,6 +350,16 @@ def bind_voices(raw, scope, action):
     line = steps[-1][2] if steps and steps[-1][0] in ('ask','meet') else None
     if action.get('kind') == 'say':
         line = action['text']
+    if _observing(scope.get('public',{})):
+        # Preserve old silent inspections: unattended residents stay on M9.
+        # Only an explicit quote may replace their ordinary decision.
+        for aid in local.copy():
+            choice = voices.get(aid, 'wait')
+            if choice=='wait':
+                local.remove(aid)
+                voices.pop(aid, None)
+            elif type(choice) is not int and not isinstance(choice,list):
+                raise ValueError('invalid_actor_decision')
     if local - set(voices):
         raise ValueError('missing_actual_npc')
     from .native_continuity import _quotations, _voice_lines

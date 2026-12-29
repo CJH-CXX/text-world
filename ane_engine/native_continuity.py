@@ -347,6 +347,13 @@ def project(rows, player, at, now=None, *, query=''):
     return stage
 
 
+def stationary_inspection(steps, site):
+    # A single observation changes neither location nor addressee. The full
+    # event identity, visibility and open state are checked by _apply.
+    return (not site and isinstance(steps,list) and len(steps)==1
+            and isinstance(steps[0],list) and len(steps[0])==2 and steps[0][0]=='inspect')
+
+
 def visible(stage, query='', actions=(), *, directed=False):
     """Bound the writing view independently from the complete local index."""
     if not stage or not stage['at']:

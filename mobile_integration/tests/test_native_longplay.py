@@ -519,6 +519,42 @@ class Initiative(unittest.TestCase):
         self.assertNotIn('停留时可主动开口或休息',g.messages[-1][1])
         self.assertTrue(g.prefix[-1]['cognition']['b']['sleeping'])
 
+
+    def test_inspecting_an_open_event_allows_a_resident_to_decline(self):
+        # Both Android paths inspect the same event without registering
+        # either party in a competition or deciding an outcome.
+        for typed in (False,True):
+            with self.subTest(typed=typed):
+                g=self.game()
+                self.observe(g,'走到公告栏旁','纸角翘了起来，露出一行字。友谊赛招募，缺一名记分员。',patch={'open':['友谊赛招募']})
+                label='友谊赛招募'
+                quote='我不参赛，倒是能帮忙记分。'
+                prose='许宁扫了一眼友谊赛招募，摇了摇头。「'+quote+'」'
+                def answer(data):
+                    self.assertEqual(data['依次进行'],[['inspect',label]])
+                    self.assertEqual(data['在场'],{'b':{'称呼':'许宁','可选':{'wait':'不插话'}}})
+                    reply={'voices':{'许宁':1},'prose':prose,'patch':{'advance':[label]}}
+                    if typed:reply['selection']=g.choose(data,'停留或在此地行动')
+                    return reply
+                row,=[x for x in g.read['actions'] if x.get('local_step')==['inspect',label]]
+                args={'intent':'查看'+label} if typed else {'scene_choice_id':row['id']}
+                g.read=g.act(answer,**args)
+                self.assertEqual(g.read['text'],prose)
+                rows=g.rows()
+                self.assertEqual(rows[:-1],g.prefix)
+                ev=rows[-1]
+                self.assertEqual(ev['native_scene']['continuity']['actions'],[['inspect',label]])
+                self.assertNotIn('interactive_speech',ev)
+                actions={r['actor']:r['action'] for r in ev['results']}
+                self.assertEqual(actions['a'],{'kind':'wait'})
+                self.assertEqual(actions['b'],{'kind':'say','targets':['a'],'text':quote})
+                for key in ('cash','inventories'):
+                    self.assertEqual(ev['civilization'][key]['a'],rows[-2]['civilization'][key]['a'])
+                g.prefix=rows
+                g.documents.append(prose)
+                g.checkpoint()
+                self.assertEqual(g.q('usage')['calls'],2)
+
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:
         with patch('socket.socket.connect',side_effect=AssertionError('network disabled')):
