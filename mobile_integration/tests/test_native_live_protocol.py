@@ -244,6 +244,87 @@ class LiveProtocol(WorldCase):
         self.assertEqual(len(self.messages),2)
         self.assertEqual(self.q('usage')['calls'],2)
 
+    def test_meet_and_local_followup_can_only_add_question_punctuation(self):
+        def reply(prose,meet=False):
+            def fixture(data):
+                response={'prose':prose,'voices':{'白玲':[2,3]},
+                          'selection':self.choose(data,'停留或在此地行动')}
+                if meet:response['patch']={'people':['白玲']}
+                return response
+            return fixture
+
+        first='「今晚谁值班？」白玲合上本子。「我值班。」她抬手指了指窗边。「就坐在那儿。」'
+        out=self.act(reply(first,True),intent='问白玲，今晚谁值班')
+        self.assertEqual(out['text'],first,out.get('native_intent',{}).get('diagnostic'))
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['actions'],[['meet','白玲','今晚谁值班？']])
+        mobile.WORLD_POOL.close()
+        story='「明天几点？」白玲翻过一页。「八点见。」她把笔帽扣上。「在东门。」'
+        out=self.act(reply(story),intent='继续问白玲，明天几点')
+        self.assertEqual(out['text'],story,out.get('native_intent',{}).get('diagnostic'))
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['actions'],[['ask','白玲','明天几点？']])
+        self.assertEqual(str(self.messages[-1][1]).count('我值班。'),1)
+        stable=self.rows()
+        for words,prose in [('继续问白玲，「明天几点」',story),('对白玲说，明天几点',story),
+                            ('继续问白玲，明天几点',story.replace('明天几点？','好，我会到。')),
+                            ('继续问白玲，明天几点',story.replace('明天几点？','明天几点！'))]:
+            with self.subTest(words=words,prose=prose):
+                result=self.act(reply(prose),intent=words)
+                self.assertEqual(result['native_intent']['status'],'clarify')
+                self.assertEqual(self.rows(),stable)
+        archive=self.q('backup_export',id=self.wid)['content']
+        imported=self.q('backup_import',content=archive)['id']
+        self.assertEqual(self.q('backup_export',id=imported)['content'],archive)
+
+    def test_multi_quote_binding_cannot_speak_for_the_player_or_hide_truncation(self):
+        import world_backup
+        prefix='「'+QUESTION+'」许宁收好手机。「八点在东门集合。」'
+        def reply(tail):
+            return {**RAW_VALID,'prose':prefix+tail,'voices':{'许宁':[2,3]}}
+        before=self.rows()
+        for tail in ('你接着说：「我会留下。」','我说：「算我一个。」',
+                     '许宁提醒道：「带上手套。」她又说：「还有一件事',
+                     '她又说：「早点来。」"好，我答应。"'):
+            with self.subTest(tail=tail):
+                out=self.act(reply(tail),intent='问许宁，'+QUESTION)
+                self.assertEqual(self.rows(),before)
+                self.assertEqual(out['native_intent']['status'],'clarify')
+        for tail in ('她转过来对你说：「别着急。」','你听她说：「先到门边等我。」',
+                     '她又说：「牌子上写着“入口”。」'):
+            story=reply(tail)
+            self.assertEqual(self.act(story,intent='问许宁，'+QUESTION)['text'],story['prose'])
+        rows=self.rows()
+        meta=rows[-1]['native_scene']
+        meta['prose']=meta['prose'].replace('她又说：','我说：')
+        previous=set(self.root.glob('*.sqlite'))
+        forged=json.dumps(world_backup._seal(rows,'ultra'),ensure_ascii=False)
+        self.assertFalse(play.call(self.root,'backup_import',content=forged)['ok'])
+        self.assertEqual(set(self.root.glob('*.sqlite')),previous)
+
+    def test_quoted_followups_without_commas_still_require_an_exact_listener_and_line(self):
+        self.act(RAW_VALID,intent='问许宁，'+QUESTION)
+        for words in ('接着问许宁「明天几点？」','我追问许宁“明天几点？”','再问许宁『明天几点？』'):
+            with self.subTest(words=words):
+                previous=len(self.rows())
+                reply={**RAW_VALID,'prose':'「明天几点？」许宁看了看表。「早上八点。」她指了指门口。「东门见。」',
+                       'voices':{'许宁':[2,3]}}
+                out=self.act(reply,intent=words)
+                self.assertEqual([x[1] for x in self.messages[-1][1]['玩家动作']],['说话'])
+                self.assertEqual(out['text'],reply['prose'])
+                rows=self.rows()
+                self.assertEqual(len(rows),previous+1)
+                calls=len(self.messages)
+                retry=play.call(self.root,'act',id=self.wid,revision=previous,online=True,
+                                key='OFFLINE_FIXTURE',intent=words)
+                self.assertFalse(retry['ok'])
+                self.assertEqual(len(self.messages),calls)
+                self.assertEqual(self.q('usage')['calls'],calls)
+                self.assertEqual(self.rows(),rows)
+        before=self.rows()
+        missing=self.q('act',id=self.wid,revision=len(before),intent='再问白玲“明天几点？”',
+                       online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(missing['native_intent']['provider_calls'],0)
+        self.assertEqual(before,self.rows())
+
     def test_twenty_turns_alias_replay_archive_and_reopen(self):
         start=self.rows()
         for i in range(20):
@@ -275,6 +356,30 @@ class LiveProtocol(WorldCase):
 class DialogueReplay(unittest.TestCase):
     """Use the same restart, backup and receipt checks as the longplay suite."""
     asset_dir=None
+
+    def test_followup_cannot_make_an_unavailable_resident_reply_or_spend_a_call(self):
+        g=play.Longplay('test_campus')
+        self.addCleanup(g.doCleanups)
+        g.setUp()
+        # With this seed the resident chooses to rest during the third
+        # conversation with a local witness. No sleep state is injected.
+        for n,q in enumerate(('信物长什么样？','收在哪儿？','是谁做的？')):
+            g.turn(q,'「'+q+'」许宁答道：「'+('一枚袖扣。','箱子里。','是我姐。')[n]+'」',
+                   speaker='b',target='b')
+            g.turn('问白玲，'+q,'「'+q+'」白玲说：「'+('一把折扇。','窗边。','一位老友。')[n]+'」',
+                   {'people':['白玲']} if n==0 else None,speaker='白玲')
+        resident=next(r for r in g.prefix[-1]['results'] if r['actor']=='b')
+        self.assertEqual((resident['status'],resident['action']['kind']),('accepted','rest'))
+        before=g.q('backup_export',id=g.wid)['content']
+        self.assertEqual(g.read['people'][0]['name'],'许宁')
+        out=g.q('act',id=g.wid,revision=len(g.prefix),intent='继续问许宁，明天几点',
+                online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(out['native_intent']['status'],'clarify')
+        self.assertEqual(out['native_intent']['provider_calls'],0)
+        self.assertEqual(g.q('usage')['calls'],6)
+        self.assertEqual(len(g.messages),6)
+        self.assertEqual(g.q('backup_export',id=g.wid)['content'],before)
+        self.assertEqual(g.rows(),g.prefix)
 
     def test_campus_followups(self):
         script=[

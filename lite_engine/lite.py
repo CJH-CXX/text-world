@@ -628,7 +628,7 @@ class LiteWorld:
         pre_scope,pre_actors,_=self._native_memory_scope(player,before,context,list(probe_by_actor.values()))
         # The host can bind named local actions to one ordinary, advancing
         # time event. No M9 holdings, permissions or route edges are created.
-        from ane_engine.native_continuity import player_steps,addressed
+        from ane_engine.native_continuity import player_steps,addressed,question_text
         try:
             steps=player_steps(pre_scope['stage'],words)
             request=addressed(words)
@@ -636,6 +636,11 @@ class LiteWorld:
                 named=[a for a,n in pre_scope['public'].get('visible_people',{}).items() if n==request[0]]
                 if len(named)!=1 or not direct or named[0] not in direct['slots']['targets']['values']:
                     raise ValueError('invalid_continuity')
+                # A visible name need not be able to hear this question.
+                # Respect the kernel's actual next-batch speech eligibility.
+                if named[0] not in possible and question_text(words):
+                    return {'status':'clarify','clarification':'对方这会儿没法回答，可以过会儿再问。','provider_calls':0,
+                            'diagnostic':native_diagnostic('selection',['invalid_continuity'])}
                 # Never send a shopping list or unrelated residents to
                 # answer one literal question to a named person.
                 context={**context,'public':{**context['public'],'focus_targets':named}}
@@ -715,6 +720,10 @@ class LiteWorld:
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
             if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
+            if steps and steps[-1][0] in ('ask','meet'):
+                spoken=player_steps(pre_scope['stage'],words,prose=scene['prose'])
+                context['local_steps']=pre_scope['local_steps']=spoken
+                pre_scope['public']['local_steps']=spoken
             scoped,actual,_=self._native_memory_scope(player,before,context,exact)
             try:scene=bind_voices(scene,scoped,action)
             except (ValueError,TypeError,KeyError) as exc:
@@ -809,7 +818,7 @@ class LiteWorld:
             if _prepared is not None:
                 from intent import action_catalogue,materialize
                 from ane_engine.native_continuity import player_steps
-                if player_steps(scoped['stage'],_prepared['words'])!=context.get('local_steps',[]):
+                if player_steps(scoped['stage'],_prepared['words'],prose=_prepared['scene']['prose'])!=context.get('local_steps',[]):
                     raise ValueError('invalid_continuity')
                 selected=_prepared['selection']
                 candidate=next((c for c in action_catalogue(own) if c['id']==selected['id']),None)

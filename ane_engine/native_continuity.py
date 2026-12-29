@@ -110,6 +110,24 @@ def _follow(stage, name, plan, prose, revision):
                                  version=event['revision'] if event else None)
 
 
+# An explicit player cue cannot introduce a reply assigned to somebody
+# else. Anchor at a clause boundary so “她对你说” remains NPC speech.
+_PLAYER_CUE = re.compile(r'(?:^|[，。！？；\n])\s*[你我](?:又|接着|继续)?(?:说|问|回?答)道?\s*[:：]\s*$')
+
+
+def _quotations(prose, *, split=False, player_speaks=False):
+    if split and re.search(r'[「」“”『』]|"[^"\n]*"',_QUOTE.sub('',prose)):
+        raise ValueError('unverified_dialogue')
+    lines=[]
+    end=0
+    for m in _QUOTE.finditer(prose):
+        if split and (lines or not player_speaks) and _PLAYER_CUE.search(prose[end:m.start()]):
+            raise ValueError('unverified_dialogue')
+        lines.append(next(v for v in m.groups() if v is not None))
+        end=m.end()
+    return lines
+
+
 def _voice_lines(quotes, value, used, limit=2000):
     """Resolve only ordered, explicitly listed quotations. No inferred gaps."""
     ids = value if isinstance(value, list) else [value]
@@ -132,11 +150,9 @@ def verify_voice_parts(prose, player, actions, parts, extra, patch):
     """Rebind a split reply to its one settled speech, on preview and replay."""
     if not isinstance(prose,str) or not isinstance(parts,dict) or not parts:
         raise ValueError('unverified_dialogue')
-    quotes=[next(x for x in m.groups() if x is not None) for m in _QUOTE.finditer(prose)]
-    if re.search(r'"[^"\n]*"',_QUOTE.sub('',prose)):
-        raise ValueError('unverified_dialogue')
     used=set()
     own=actions[player]
+    quotes=_quotations(prose,split=True,player_speaks=own.get('kind')=='say')
     if own.get('kind')=='say':
         if not quotes or quotes[0]!=own.get('text'):
             raise ValueError('unverified_dialogue')
@@ -251,9 +267,9 @@ def _apply(stage, envelope, prose, revision):
             else:
                 events[name] = dict(row, closed=False, latest=evidence)
 
-    quotes = [next(t for t in m.groups() if t is not None) for m in _QUOTE.finditer(prose)]
     lines, leave = patch.get('lines',{}), patch.get('leave',{})
     _require(isinstance(lines,dict) and len(lines)<=4 and isinstance(leave,dict) and len(leave)<=4)
+    quotes=_quotations(prose,split=any(isinstance(x,list) for x in lines.values()),player_speaks=player_line is not None)
     spoken, indices = [], set()
     if player_line is not None:
         # A first acquaintance exists only if both the story and the
@@ -386,7 +402,7 @@ def visible(stage, query='', actions=(), *, directed=False):
 
 
 _FOLLOWUP = r'(?:继续问|接着问|再问|追问)'
-_TURN_TO = re.compile(r'^(?:我)?(?:(?:'+_FOLLOWUP+r'|请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?P<verb>说|问))[，,：:]\s*(?P<line>.+)$',re.S)
+_TURN_TO = re.compile(r'^(?:我)?(?:(?:'+_FOLLOWUP+r'|请问|询问|问问|问)([^，,：:「“『\n]{2,32})|(?:对|跟|向)([^，,：:「“『\n]{2,32})(?P<verb>说|问))(?:[，,：:]|(?=[「“『]))\s*(?P<line>.+)$',re.S)
 _NEAR = re.compile(r'^(?:我)?(?:去|到|走到|前往)附近的?([^，,；;。！？\n]{2,32})(?=[，,；;。！]|$)')
 
 
@@ -404,13 +420,15 @@ def addressed(words):
     return name,words
 
 
+def question_text(words):
+    match=_TURN_TO.fullmatch(words.strip())
+    return match['line'].strip() if match and match['verb']!='说' else None
+
+
 def punctuated_question(words, said):
     # Only an unquoted, explicitly named question may acquire a final
     # question mark. Fixed speech and quoted instructions stay literal.
-    match=_TURN_TO.fullmatch(words.strip())
-    if not match or match['verb']=='说':
-        return False
-    original=match['line'].strip()
+    original=question_text(words)
     return bool(original and original[-1].isalnum() and said in (original+'？',original+'?'))
 
 
@@ -419,7 +437,7 @@ def _fresh(stage, name):
     return not any(label and (label==name or len(label)>1 and label in name) for label in protected)
 
 
-def player_steps(stage, words):
+def player_steps(stage, words, *, prose=None):
     """Resolve only named, explicit, local moves. Never infer a route from a
     passing mention or let the writer select a second player action.
     """
@@ -433,6 +451,14 @@ def player_steps(stage, words):
         speech=addressed(remaining)
         if speech:
             name,text=speech
+            # A local question is represented by a host step, not a M9
+            # say action. Bind the same narrow punctuation allowance to
+            # quote one, without letting prose pick a person or a route.
+            first=_QUOTE.search(prose) if isinstance(prose,str) else None
+            if first:
+                said=next(x for x in first.groups() if x is not None)
+                if punctuated_question(remaining,said):
+                    text=said
             _require(len(actions)<4)
             if name in stage['people']:
                 person=stage['people'][name]

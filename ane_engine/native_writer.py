@@ -294,11 +294,11 @@ def bind_voices(raw, scope, action):
         line = action['text']
     if local - set(voices):
         raise ValueError('missing_actual_npc')
-    from .native_continuity import _voice_lines
+    from .native_continuity import _quotations, _voice_lines
     prose=raw.get('prose')
     if not isinstance(prose,str):
         raise ValueError('unverified_dialogue')
-    quotes=[next(x for x in m.groups() if x is not None) for m in _QUOTES.finditer(prose)]
+    quotes=_quotations(prose)
     actors, used, parts = {}, set(), {}
     if line is not None:
         if _quote(raw.get('prose'), 1) != line:
