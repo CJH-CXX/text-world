@@ -22,7 +22,7 @@ import org.json.JSONObject;
 
 import static com.lumen.textworld.MainActivity.obj;
 
-/** Test APK only. Install two 24-turn and one 31-turn synthetic histories via
+/** Test APK only. Install three 24-turn and one 31-turn synthetic histories via
  * the real mobile dispatcher, inspect actual views and leave the log intact. */
 public final class V2ChronicleInstrumentation extends Instrumentation {
     private boolean allowed;
@@ -82,8 +82,22 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         return null;
     }
 
-    private boolean show(String label){
-        View item=find(activity.root,label);
+    private static View actionRow(View root,String label){
+        if(root==null||!root.isShown())return null;
+        CharSequence description=root.getContentDescription();
+        if(root.isClickable()&&description!=null&&description.toString().contains("，"+label+"，"))return root;
+        if(root instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)root;
+            for(int i=0;i<group.getChildCount();i++){
+                View child=actionRow(group.getChildAt(i),label);
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+
+    private boolean show(String label){return show(find(activity.root,label));}
+    private boolean show(View item){
         if(item==null||item.getWidth()==0)return false;
         item.requestRectangleOnScreen(new Rect(0,0,item.getWidth(),item.getHeight()),true);
         Rect visible=new Rect();
@@ -129,8 +143,9 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         need("legacy".equals(old.getString("narrative_mode")),"restore enabled network mode");
         int rev=old.getInt("revision");
         boolean reunion="reunion".equals(name);
-        String last=reunion?"换过接头，没再漏了":"痕迹到门口就断了";
-        String choice=reunion?"去天台":"查看地面划痕";
+        boolean fork="decisions".equals(name);
+        String last=fork?"前排有人站了起来":reunion?"换过接头，没再漏了":"痕迹到门口就断了";
+        String choice=fork?"查看银幕闪烁":reunion?"去天台":"查看地面划痕";
         need(rev==(reunion?32:25)&&old.getString("text").contains(last),"incorrect restored text");
         JSONArray history=invoke(obj("op","history","id",id,"end",rev)).getJSONArray("lines");
         need(history.length()==10&&old.getString("text").equals(history.getString(9)),"history mismatch");
@@ -150,7 +165,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             if(!choice.equals(item.optString("label")))continue;
             JSONArray step=item.getJSONArray("local_step");
             real=step.length()==2&&(reunion?"visit":"inspect").equals(step.getString(0))
-                 &&(reunion?"天台":"地面划痕").equals(step.getString(1))
+                 &&(fork?"银幕闪烁":reunion?"天台":"地面划痕").equals(step.getString(1))
                  &&item.getString("id").length()==20;
         }
         need(real,"missing bound local action");
@@ -170,17 +185,38 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             return true;
         }),"icon count, label or tap area");
         await(()->show(last),"prose did not render");
-        need(nativeRead.getBoolean("scene_focus")&&nativeRead.getInt("suggested_count")==0,
-             "routine chapter unexpectedly promoted an action");
-        await(()->show("全部行动"),"full action catalogue missing");
-        need(ui(()->find(activity.root,"下一步")==null&&find(activity.root,"多选")==null),
-             "ordinary reply opened a choice list");
-        click("全部行动");
-        await(()->show(choice),"real scene option did not render");
+        need(nativeRead.getBoolean("scene_focus")&&nativeRead.getInt("suggested_count")== (fork?3:0),
+             "unexpected default decision count");
+        if(fork){
+            String[] directions={choice,"去放映台","去天台"};
+            for(int i=0;i<directions.length;i++){
+                JSONObject option=options.getJSONObject(i);
+                String label=directions[i];
+                need(label.equals(option.getString("label"))&&option.getString("id").length()==20
+                        &&option.has("guard")&&option.getJSONArray("local_step").length()==2,"unbound choice");
+                await(()->show(actionRow(activity.root,label)),"missing distinct route "+label);
+            }
+            need(ui(()->find(activity.root,"更多行动")!=null&&find(activity.root,"社区临时帮工")==null
+                    &&find(activity.root,"收集材料")==null),"generic work displaced a decision");
+        }else{
+            await(()->show("全部行动"),"full action catalogue missing");
+            need(ui(()->actionRow(activity.root,choice)==null&&find(activity.root,"多选")==null),
+                 "ordinary reply opened a choice list");
+            if(reunion)capture("quiet",report);
+            click("全部行动");
+            String first=options.getJSONObject(0).getString("label");
+            // No helper scroll here. A tap must make the first action visible.
+            await(()->{
+                View row=actionRow(activity.root,first);Rect visible=new Rect();
+                return row!=null&&row.getGlobalVisibleRect(visible)&&visible.height()>=activity.dp(32);
+            },"expanded options below viewport");
+        }
+        await(()->show(actionRow(activity.root,choice)),"real scene option did not render");
         capture(name,report);
         phase=name+"_select";
         click("多选");
-        click(choice);
+        await(()->show(actionRow(activity.root,choice)),"option disappeared after entering multi-select");
+        need(ui(()->actionRow(activity.root,choice).performClick()),"action tap failed");
         await(()->show("已选 1 项"),"local selection was lost");
         click("清空");
         await(()->find(activity.root,"已选 1 项")==null,"selection was not cleared");
@@ -211,6 +247,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             inspect("cultivation",true,report);
             inspect("campus",false,report);
             inspect("reunion",false,report);
+            inspect("decisions",false,report);
             need(invoke(obj("op","usage")).getLong("calls")==calls,"unexpected provider request");
             report.putString("no_online_or_state_change","true");
             code=Activity.RESULT_OK;

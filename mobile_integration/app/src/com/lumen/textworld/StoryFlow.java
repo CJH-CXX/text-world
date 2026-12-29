@@ -330,7 +330,7 @@ final class StoryFlow {
         actions=a.col();a.body.addView(actions);
         confirm=a.col(); // Plan controls stay in the scrolling reading surface, never a permanent dock.
         compose(false);
-        options();
+        options(-1);
         jumpReader=false;
         // New world or opening starts at zero; navigation and generation retain the user's previous scroll.
         restoreOffset(Math.max(0,offset));
@@ -543,7 +543,7 @@ final class StoryFlow {
         if(viewport!=null)viewport.post(()->{if(viewport==a.scroll)viewport.fullScroll(View.FOCUS_DOWN);});
     }
     private String letter(int index){return index<26?String.valueOf((char)('A'+index)):Integer.toString(index+1);}
-    private void options()throws JSONException {
+    private void options(int reveal) throws JSONException {
         actions.removeAllViews();confirm.removeAllViews();
         if(actionPending!=null||rewritePending!=null||a.busy)return;
         JSONArray items=a.view.optJSONArray("actions");if(items==null)items=new JSONArray();
@@ -558,7 +558,7 @@ final class StoryFlow {
         tools.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
         if(quiet){
             tools.addView(smallLink("全部行动",a.ACCENT,()->{
-                showChoices=true;extraShown=5;refreshOptions();
+                showChoices=true;extraShown=5;refreshOptions(0);
             }),-2,-2);
             tools.addView(a.space(12));
         }
@@ -571,7 +571,7 @@ final class StoryFlow {
         if(items.length()==0)return;
         if(quiet)return;
         if(!showChoices&&selected.isEmpty()){
-            a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions();}),2,1);return;
+            a.margin(actions,smallLink("显示行动建议",a.ACCENT,()->{showChoices=true;refreshOptions(0);}),2,1);return;
         }
         LinearLayout head=a.row();
         a.flex(head,a.label(menu.primary==0?"全部行动":"下一步",16,a.TEXT));
@@ -619,11 +619,25 @@ final class StoryFlow {
                 }
                 planWarning="";refreshOptions();
             });
+            if(position==reveal){
+                // The old reading position may be at the bottom of the
+                // footer. Reveal only the first row the reader just opened.
+                final int ticket=optionsEpoch;
+                row.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+                    public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                        v.removeOnLayoutChangeListener(this);
+                        v.post(()->{
+                            if(ticket==optionsEpoch&&v.isAttachedToWindow()&&"reader".equals(a.page))
+                                v.requestRectangleOnScreen(new android.graphics.Rect(0,0,v.getWidth(),v.getHeight()),true);
+                        });
+                    }
+                });
+            }
             a.margin(actions,row,1,1);
             if(position<shown-1)a.line(actions);
         }
         if(menu.order.size()>shown){
-            a.margin(actions,smallLink("更多行动",a.MUTED,()->{extraShown+=5;refreshOptions();}),2,1);
+            a.margin(actions,smallLink("更多行动",a.MUTED,()->{extraShown+=5;refreshOptions(shown);}),2,1);
         }
         if(suggested>0&&extraShown>0&&menu.order.subList(0,suggested).containsAll(selected.keySet())){
             a.margin(actions,smallLink("收起更多行动",a.MUTED,()->{extraShown=0;refreshOptions();}),2,1);
@@ -649,15 +663,16 @@ final class StoryFlow {
         a.toast("已填写原档待选，发送后按当前场景核对。");
     }
     private int optionsEpoch=0;
-    private void refreshOptions(){
+    private void refreshOptions(){refreshOptions(-1);}
+    private void refreshOptions(int reveal){
         final android.widget.ScrollView viewport=a.scroll;
         final LinearLayout section=actions;
         final int position=viewport==null?0:viewport.getScrollY();
         final String scopedWorld=world;
         final int ticket=++optionsEpoch;
         try{
-            options();
-            if(viewport!=null)viewport.post(()->{
+            options(reveal);
+            if(reveal<0&&viewport!=null)viewport.post(()->{
                 if(ticket==optionsEpoch&&viewport==a.scroll&&section==actions&&scopedWorld.equals(world)
                         &&"reader".equals(a.page)&&viewport.isAttachedToWindow()&&!a.isFinishing()&&!a.isDestroyed()
                         &&actionPending==null&&rewritePending==null)viewport.scrollTo(0,position);
