@@ -172,6 +172,11 @@ def validated_native_scene(meta,event,prior,player):
         actual=observed(x['key'])
         check(type(actual) is type(x['value']) and actual==x['value'],'native state assertion mismatch: '+x['key'])
         seen.add(x['key'])
+    if 'native_initiative' in event:
+        from ane_engine.native_continuity import project
+        stage=project(prior,player,w['positions'][player],event['time'])
+        check(not stage['site'] and not meta.get('continuity',{}).get('actions'),
+              'native initiative crosses local scene')
     local_lines=[]
     if 'continuity' in meta:
         from ane_engine.native_continuity import settled_lines
@@ -295,7 +300,7 @@ class Kernel:
             self.db.execute('BEGIN IMMEDIATE');s=self.state();check('civilization' in s,'not a civilization world')
             civ.shock(s['civilization'],place,resource,amount,s['time'])
             self.append(dict(kind='civ_shock',time=s['time'],place=place,resource=resource,amount=amount,civilization=s['civilization']))
-    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None, native_scene=None):
+    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None, native_scene=None, native_initiative=None):
         s=self.state(); base=self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]; check(s['pending'] or autonomous or force_actor is not None or (s['world'] and s['world']['busy']),'no pending events'); wakes={a:max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0) for a,c in s['cognition'].items()} if autonomous else {}
         if force_actor is not None:
             check(force_actor in s['actors'],'unknown interactive actor')
@@ -333,6 +338,17 @@ class Kernel:
                     # The directed stimulus precedes the recipient's reply;
                     # settle the exact player action before any dependent NPC.
                     actors=[force_actor]+sorted((set(actors)|speech_targets)-{force_actor})
+        # A stationary native scene can bring one present resident into
+        # this already scheduled batch. No clock change, player utterance,
+        # invented observation, economic action or remote activation.
+        if native_initiative is not None:
+            other=native_initiative
+            check(autonomous and batch_decide is not None and force_actor in actors and
+                  interactive_action=={'kind':'wait'} and isinstance(other,str) and other not in actors and
+                  s['world'] is not None and other in world.view(s['world'],force_actor)['nearby'] and
+                  all(not s['cognition'][a]['sleeping'] and not practice.active(s.get('civilization',{}),a)
+                      for a in (force_actor,other)), 'invalid native initiative')
+            actors=[force_actor]+sorted((set(actors)|{other})-{force_actor})
         packets=[self.packet(s,a) for a in actors]
         if speech_targets:
             # The denomination is trusted root metadata, not an actor's guess.
@@ -361,13 +377,18 @@ class Kernel:
             with ThreadPoolExecutor(max_workers=workers) as pool: replies=list(pool.map(decide,packets))
         results=[]; cognition={}; gift_receipts=[]; disciple_receipts=[]
         for a,r in zip(actors,replies):
-            if speech_targets and a==force_actor:
+            if (speech_targets or native_initiative is not None) and a==force_actor:
                 check(isinstance(r,dict) and r.get('action')==interactive_action,'interactive utterance changed before settlement')
             if a in speech_targets:
                 # Never commit an answer based on a failed/changed stimulus.
                 check(results and results[0]['actor']==force_actor and results[0]['status']=='accepted','conversation stimulus not settled')
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
             check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema') in ('TW-domain-4','TW-domain-5')) or (kind=='domain_disciple_response' and (s.get('domain') or {}).get('schema')=='TW-domain-5'),'invalid action')
+            if a==native_initiative:
+                check(native_scene is not None and not r['beliefs'] and
+                      (action=={'kind':'rest'} or kind=='say' and action.get('targets')==[force_actor]
+                       and isinstance(action.get('text'),str) and action['text'].strip()),
+                      'invalid native initiative action')
             if kind in civ.PRACTICE_FIELDS:check('progression' in s.get('civilization',{}),'practice unavailable in legacy world')
             if 'civilization' in s:check(kind in {'wait','say','rest','wake','goal','move'} or kind in civ.FIELDS or kind in ('domain_gift_response','domain_disciple_response'),'legacy economic action unavailable in M8 world')
             check(set(action)==({**world.FIELDS,**(civ.FIELDS if 'civilization' in s else {}),'wait':{'kind'},'say':{'kind','targets','text'},'take':{'kind','resource'},'eat':{'kind','resource'},'rest':{'kind'},'wake':{'kind'},'goal':{'kind','goal'},'domain_gift_response':{'kind','offer','accept'},'domain_disciple_response':{'kind','offer','accept'}})[kind],'invalid action fields')
@@ -427,6 +448,8 @@ class Kernel:
             if disciple_receipts:event['domain_disciple_receipts']=disciple_receipts
             if speech_targets:
                 event['interactive_speech']={'schema':'tw.addressed-speech/1','speaker':force_actor,'targets':sorted(speech_targets)}
+            if native_initiative is not None:
+                event['native_initiative']=native_initiative
             if native_scene is not None:
                 check(force_actor is not None and callable(native_scene),'native scene requires a bound actor and validated proposal callback')
                 # Hook is local, trusted and read-only. Any exception rolls

@@ -320,7 +320,13 @@ def _replay(path, backup):
                     interactive=replies[force]['action']
                 if native is not None:
                     need(isinstance(native,dict) and native.get('player')==force,'原生叙事玩家不符')
+                initiative=event.get('native_initiative')
+                if initiative is not None:
+                    need(native is not None and speech is None and force in replies and
+                         isinstance(initiative,str) and initiative in replies,'自主行动缺少对应回合')
+                    interactive=replies[force]['action']
                 k.step(None, autonomous=True, force_actor=force, batch_decide=decide,interactive_action=interactive,
+                       native_initiative=initiative,
                        native_scene=(lambda actual: native) if native is not None else None)
             elif kind == 'civ_upgrade':
                 receipt = event['textworld_receipt']; cmd = receipt['command']

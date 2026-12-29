@@ -347,6 +347,83 @@ class Initiative(unittest.TestCase):
         g.checkpoint()
         self.assertEqual(g.q('usage')['calls'],2)
 
+
+    def test_campus_ordinary_initiative(self):
+        self.ordinary('campus','许宁')
+
+    def test_v024_ordinary_initiative(self):
+        self.ordinary('legacy','许清')
+
+    def ordinary(self,key,name):
+        g=self.game(key)
+        # The player never asks for a response, selects a recipient or
+        # requests a time jump. The model fixture only writes what it sees.
+        moments=[
+          ('翻开手里的书','书翻到折角那页。门外响起两声轻叩。'),
+          ('把书页展平','%抬起头。「听见了吗？」门又响了一声。'),
+          ('循声望去','门虚掩着。风从缝里钻进来，吹起了桌上的纸。'),
+          ('用手压住纸','%已经走近了，伸手按住门边。「这扇门总是关不严。」'),
+          ('抬眼看看门框','日光落在门框上。门闩松动，底下露出一小截白木。',{'open':['门闩松动']}),
+          ('起身让开一点','%蹲了下来。门闩松动的地方露出一道裂口。',{'advance':['门闩松动']}),
+          ('弯腰看那条缝','「别用手摸。」%指了指木刺。「这儿扎人。」'),
+          ('往旁边退了一步','%拿鞋尖挡住了门。屋里一下安静了。'),
+          ('回到桌旁','桌上一张纸翻了过去。%望着门外，像在听什么。'),
+          ('把纸翻回来','%先开了口。「外头好像有人过来。」'),
+          ('抬头望向门外','一位老人走到门边，挽起袖口，接过了扶门的活。'),
+          ('收好桌上的散页','老人推了推门，门闩松动的缘由终于看清了。木销快掉了。',{'advance':['门闩松动']}),
+          ('在桌旁坐下','木销被老人敲回槽里。门闩松动的问题解决了。',{'close':['门闩松动']}),
+          ('低头接着读书','%走过来，屈指轻敲桌面。「你刚才读到哪儿了？」'),
+          ('指了指折起的页角','%俯身看了眼。「原来是这段。」'),
+          ('把书转过去一点','%看了几行，把手往后一背。「这句我记得。」'),
+          ('在旁边等了一会儿','%没有接着念。树影从书页上晃了过去。'),
+          ('抚平折起的页角','「慢点儿。」%抬起手。「边上还有字。」'),
+          ('凑近看页边','纸边有一行很淡的墨迹，只剩下一个春字。'),
+          ('将书朝亮处移了移','%用掌心挡住反光。「这里还写着一个归字。」'),
+          ('把两页纸对齐','页边的墨迹错开了半寸。窗外传来叫卖声。'),
+          ('抬头听了一阵','%走到窗前。「卖花的来了。」'),
+          ('望向窗外的街道','树下有人推车经过。几枝白花从车沿上探了出来。'),
+          ('把书合在桌上','%回身看了眼门闩，忽然笑了。「这回可算安静了。」'),
+        ]
+        spontaneous=[];spoken=[];times=[];roundtrips=0
+        for n,(words,body,*change) in enumerate(moments,1):
+            prose=body.replace('%',name)
+            count=prose.count('「')
+            voices={'b':1 if count==1 else [1,2]} if count else {}
+            actions=self.observe(g,words,prose,voices,change[0] if change else None)
+            packet=g.messages[-1][1]
+            event=g.prefix[-1]
+            self.assertNotIn('interactive_speech',event)
+            self.assertGreater(event['time'],g.prefix[-2].get('time',0))
+            self.assertLessEqual(event['time']-g.prefix[-2].get('time',0),120)
+            times.append(event['time'])
+            if count:
+                spoken.append(n)
+                self.assertEqual(actions['b']['kind'],'say')
+                self.assertEqual(actions['b']['targets'],['a'])
+                self.assertEqual(actions['b']['text'],'\n'.join(x.split('」')[0] for x in prose.split('「')[1:]))
+                if 'b' not in packet['应行动']:
+                    spontaneous.append(n)
+                    self.assertIn('b',packet['停留时可主动开口或休息'])
+                    self.assertEqual(event['native_initiative'],'b')
+            if n not in spontaneous:
+                self.assertNotIn('native_initiative',event)
+            if n in (7,14,24):
+                g.restart()
+                archive=g.checkpoint()
+                roundtrips+=1
+        self.assertTrue(spontaneous)
+        self.assertEqual(g.q('usage')['calls'],len(moments))
+        stage=project(g.prefix,'a',g.prefix[-1]['world']['positions']['a'])
+        self.assertTrue(stage['events']['门闩松动']['closed'])
+        g.history(g.wid)
+        sizes=[t[0] for t in g.tallies]
+        print('NATIVE INITIATIVE '+json.dumps(dict(entry='mobile.dispatch',world=key,
+              same_save_turns=len(moments),spoken=spoken,optional_actor_turns=spontaneous,
+              times=times,fixture_calls=len(g.messages),paid_requests=0,initial_revision=len(g.before),
+              revision=len(g.prefix),cold_reopens=g.cold_starts,backup_roundtrips=roundtrips,
+              input_chars=sizes,mean_chars=round(sum(sizes)/len(sizes),1),max_chars=max(sizes),
+              input_utf8_bytes=sum(t[1] for t in g.tallies))),flush=True)
+
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:
         with patch('socket.socket.connect',side_effect=AssertionError('network disabled')):

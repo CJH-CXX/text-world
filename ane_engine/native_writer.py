@@ -150,6 +150,44 @@ def _resident(packet, public, player):
     return {k:v for k,v in role.items() if v}
 
 
+def _initiative_candidates(public, due, possible):
+    # Only an awake, free and visible resident of this very scene. A
+    # destination, another local site or a directed exchange is not public.
+    if (not public.get('can_visit') or public.get('focus_targets') or public.get('local_steps')
+            or (public.get('local_scene') or {}).get('脚下')):
+        return []
+    return sorted((set(possible)-set(due)) & set(public.get('visible_people',{})))
+
+
+def bind_initiative(scene, action, public, due, possible):
+    """At most one nearby resident may act early during an ordinary pause.
+    Never infer a participant from the prose, or turn silence into a wake."""
+    voices=scene.get('voices')
+    if action!={'kind':'wait'} or not isinstance(voices,dict):
+        return None
+    optional=_initiative_candidates(public,due,possible)
+    names=public.get('visible_people',{})
+    labels=set(optional)|{names[a] for a in optional}
+    actor=None
+    seen=set()
+    for label in list(voices):
+        if label not in labels:
+            continue
+        aid=_current_actor_id(label,optional,names)
+        if aid in seen:
+            raise ValueError('invalid_actor_map')
+        seen.add(aid)
+        value=voices[label]
+        if value=='wait':
+            # No receipt or change of schedule for a bystander left idle.
+            del voices[label]
+            continue
+        if actor is not None or not (value=='rest' or type(value) is int or isinstance(value,list)):
+            raise ValueError('invalid_actor_decision')
+        actor=aid
+    return actor
+
+
 def writing_view(packet):
     """Project just before serialization. Keep canonical IDs and fact indices local."""
     public, player = packet['public'], packet['player']
@@ -170,6 +208,8 @@ def writing_view(packet):
         story['应行动'] = [a for a in packet['base_due_npcs'] if a in actors]
         story['能应答'] = [a for a in packet['eligible_speech_recipients'] if a in actors]
         story['玩家动作'] = _bindings(packet['candidates'], public)
+        if any(c['action']=={'kind':'wait'} for c in packet['candidates']):
+            story['停留时可主动开口或休息'] = _initiative_candidates(public,story['应行动'],story['能应答'])
     else:
         if not public.get('local_steps'):
             story['玩家行动'] = _label(action, public, public.get('player_input') or action['kind'])

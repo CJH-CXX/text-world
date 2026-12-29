@@ -579,14 +579,14 @@ class LiteWorld:
                 'actors':{k:_model_packet(p) for k,p in others.items()},
                 'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
         return scoped,others,own
-    def _native_probe(self,player,action=None):
+    def _native_probe(self,player,action=None,initiative=None):
         # Capture actual next decision packets and abort before settlement.
         class Probe(BaseException):
             def __init__(self,packets):self.packets=packets
         from performance import revision
         before=revision(self.kernel)
         def capture(packets):raise Probe(deepcopy(packets))
-        try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action)
+        try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action,native_initiative=initiative)
         except Probe as result:
             if revision(self.kernel)!=before:raise ValueError('native probe changed world')
             return result.packets
@@ -670,7 +670,7 @@ class LiteWorld:
                  'candidates':candidates,'base_due_npcs':sorted(due),'eligible_speech_recipients':sorted(possible),
                  'public':prepared['public'],'actors':prepared['actors'],
                  'established_facts':prepared['established_facts'],'established_index':prepared['established_index']}
-        from ane_engine.native_writer import FREE_PROMPT,bind_selection,bind_voices
+        from ane_engine.native_writer import FREE_PROMPT,bind_selection,bind_voices,bind_initiative
         prompt=FREE_PROMPT
         if not candidates:return {'status':'clarify','clarification':'当前暂时没有可执行的行动。','provider_calls':0}
         if len(json.dumps(payload,ensure_ascii=False,allow_nan=False))>48000:raise ValueError('native freeform context exceeds bounded input')
@@ -716,7 +716,9 @@ class LiteWorld:
                     raise ValueError('ambiguous speech')
                 if len(action['targets'])==1 and not any(label and isinstance(label,str) and label in words for k,label in names.items() if k in action['targets']):
                     raise ValueError('ambiguous speech')
-            exact=self._native_probe(player,action);actual={p['actor']:p for p in exact if p['actor']!=player}
+            initiative=bind_initiative(scene,action,public,due,possible)
+            exact=self._native_probe(player,action,initiative)
+            actual={p['actor']:p for p in exact if p['actor']!=player}
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
             if materialize(own_exact,c2,selected['args'])!=action:raise ValueError('changed effective action')
@@ -764,7 +766,7 @@ class LiteWorld:
             return response('clarify','解析出的对象、行动或剧情不符合当前可执行条件，本次未执行。',diagnostic)
         return {'status':'proposal','schema':'tw.native-freeform/1','player':player,'revision':expected_revision,
                 'source':narrative.digest(before),'selection':deepcopy(selected),'candidate_label':candidate['label'],'action':deepcopy(action),
-                'scene':deepcopy(scene),'context':deepcopy(context),'words':words,'voice_parts':voice_parts,
+                'scene':deepcopy(scene),'context':deepcopy(context),'words':words,'voice_parts':voice_parts,'initiative':initiative,
                 **native_freeform_safety(action,words),'provider_calls':1,'provider_usage':usage,
                 'validation_repairs':native_repairs(normalization+pre['issues']+proposal['issues'])}
     def native_commit_prepared(self,player,prepared,expected_revision,*,confirmed=False,cancel=None):
@@ -852,7 +854,9 @@ class LiteWorld:
         def finalize(event):
             if stopped():raise ValueError('native scene cancelled')
             return stored['meta']
-        try:results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,interactive_action=action,native_scene=finalize)
+        initiative=_prepared.get('initiative') if _prepared is not None else None
+        try:results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,
+                                     interactive_action=action,native_scene=finalize,native_initiative=initiative)
         except NativeValidationError:raise
         except (ValueError,TypeError,KeyError) as exc:
             raise settlement_diagnostic(exc) from None
