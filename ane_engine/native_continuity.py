@@ -328,7 +328,8 @@ def visible(stage, query='', actions=(), *, directed=False):
     return {k:v for k,v in view.items() if v}
 
 
-_TURN_TO = re.compile(r'^(?:我)?(?:(?:请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?:说|问))[，,：:]\s*(.+)$',re.S)
+_FOLLOWUP = r'(?:继续问|接着问|再问|追问)'
+_TURN_TO = re.compile(r'^(?:我)?(?:(?:'+_FOLLOWUP+r'|请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?:说|问))[，,：:]\s*(.+)$',re.S)
 _NEAR = re.compile(r'^(?:我)?(?:去|到|走到|前往)附近的?([^，,；;。！？\n]{2,32})(?=[，,；;。！]|$)')
 
 
@@ -370,7 +371,8 @@ def player_steps(stage, words):
                 person=stage['people'][name]
                 _require(person['at']==stage['at'] and person['site']==site)
                 return actions+[['ask',name,text]]
-            if _fresh(stage,name):
+            # A follow-up cannot introduce an imaginary new acquaintance.
+            if not re.match(_FOLLOWUP,remaining) and _fresh(stage,name):
                 return actions+[['meet',name,text]]
             _require(not actions)
             return []

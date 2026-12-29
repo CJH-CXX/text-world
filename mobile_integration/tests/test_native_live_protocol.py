@@ -67,6 +67,31 @@ class LiveProtocol(WorldCase):
         with self.assertRaises(ValueError):
             _current_actor_id('离场人', {'b'}, {'b':'在场人','c':'离场人'})
 
+    def test_visible_followup_only_addresses_named_person(self):
+        self.act(RAW_VALID,intent='问许宁，'+QUESTION)
+        for prefix in ('继续问','我接着问','再问','追问'):
+            with self.subTest(prefix=prefix):
+                ask='明天几点'
+                story=f'「{ask}」许宁看了看表。「早上八点。」'
+                def reply(data):
+                    return {'prose':story,'voices':{'许宁':2},
+                            'selection':self.choose(data,'说话',targets=['许宁'],line=1)}
+                out=self.act(reply,intent=prefix+'许宁，'+ask)
+                packet=self.messages[-1][1]
+                self.assertEqual([row[1] for row in packet['玩家动作']],['说话'])
+                self.assertEqual(set(packet['在场']),{'b'})
+                self.assertEqual(out['text'],story)
+                event=self.rows()[-1]
+                self.assertEqual(next(r['action'] for r in event['results'] if r['actor']=='a'),
+                                 {'kind':'say','targets':['b'],'text':ask})
+        before=self.rows()
+        n=len(self.messages)
+        unknown=self.q('act',id=self.wid,revision=len(before),intent='继续问陌生人，明天几点',
+                       online=True,key='OFFLINE_FIXTURE')
+        self.assertEqual(unknown['native_intent']['provider_calls'],0)
+        self.assertEqual(len(self.messages),n)
+        self.assertEqual(self.rows(),before)
+
     def test_twenty_turns_alias_replay_archive_and_reopen(self):
         start=self.rows()
         for i in range(20):
