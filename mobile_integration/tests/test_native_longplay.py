@@ -298,6 +298,55 @@ class Longplay(WorldCase):
         self.run_story()
 
 
+
+class Initiative(unittest.TestCase):
+    """Production JSON dispatcher with an offline transport and no forced NPC schedule."""
+    def game(self,key='campus'):
+        g=Longplay('test_'+key)
+        self.addCleanup(g.doCleanups)
+        g.setUp()
+        return g
+
+    def observe(self,g,words,prose,voices=None,patch=None):
+        def answer(data):
+            actors={a:'wait' for a in data['应行动']}
+            actors.update(voices or {})
+            result={'prose':prose,'voices':actors,'selection':g.choose(data,'停留或在此地行动')}
+            if patch:result['patch']=patch
+            return result
+        g.read=g.act(answer,intent=words,display_words=words)
+        self.assertEqual(g.read['revision'],len(g.prefix)+1,g.read.get('native_intent',{}).get('diagnostic'))
+        self.assertEqual(g.read['text'],prose)
+        self.assertEqual(g.wid,g.origin)
+        rows=g.rows()
+        self.assertEqual(rows[:-1],g.prefix)
+        event=rows[-1]
+        self.assertEqual(event['native_scene']['prose'],prose)
+        self.assertTrue(all(r['status']=='accepted' for r in event['results']))
+        actions={r['actor']:r['action'] for r in event['results']}
+        self.assertEqual(actions['a'],{'kind':'wait'})
+        for field in ('cash','inventories'):
+            self.assertEqual(event['civilization'][field]['a'],rows[-2]['civilization'][field]['a'])
+        g.documents.append(prose)
+        g.prefix=rows
+        self.assertEqual(len(g.messages),len(g.documents))
+        return actions
+
+    def test_resident_can_choose_sleep_and_wake_while_player_reads(self):
+        g=self.game()
+        actions=self.observe(g,'在窗边继续读书','我翻过一页。许宁把外套卷成枕头，靠着长椅睡着了。',{'b':'rest'})
+        self.assertEqual(actions['b'],{'kind':'rest'})
+        self.assertIn('rest',g.messages[-1][1]['在场']['b']['可选'])
+        self.assertTrue(g.prefix[-1]['cognition']['b']['sleeping'])
+        g.restart()
+        g.checkpoint()
+        actions=self.observe(g,'把书合上','书页轻轻一响。许宁醒了，揉着眼睛坐了起来。',{'b':'wake'})
+        self.assertEqual(actions['b'],{'kind':'wake'})
+        self.assertNotIn('rest',g.messages[-1][1]['在场']['b']['可选'])
+        self.assertFalse(g.prefix[-1]['cognition']['b']['sleeping'])
+        g.checkpoint()
+        self.assertEqual(g.q('usage')['calls'],2)
+
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:
         with patch('socket.socket.connect',side_effect=AssertionError('network disabled')):

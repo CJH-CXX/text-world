@@ -128,6 +128,8 @@ def _options(packet, public):
             label = public.get('visible_routes', {}).get(to)
             if label:
                 opts['go' + str(len(opts))] = ('前往' + label, {'kind':'move', 'destination':to})
+        # Keep the existing route identifiers stable. This is actual M9 sleep.
+        opts['rest'] = ('睡下休息', {'kind':'rest'})
     return opts
 
 
