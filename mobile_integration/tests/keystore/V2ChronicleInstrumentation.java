@@ -21,7 +21,7 @@ import org.json.JSONObject;
 
 import static com.lumen.textworld.MainActivity.obj;
 
-/** Test APK only. Install three 24-turn and one 31-turn synthetic histories via
+/** Test APK only. Install four 24-turn and one 31-turn synthetic histories via
  * the real mobile dispatcher, inspect actual views and leave the log intact. */
 public final class V2ChronicleInstrumentation extends Instrumentation {
     private boolean allowed;
@@ -140,6 +140,59 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         }finally{image.recycle();}
     }
 
+    private String[] openReader(String id,boolean system)throws Exception {
+        runOnMainSync(()->activity.open(id));
+        await(()->!activity.busy&&"reader".equals(activity.page)&&id.equals(activity.current)
+                &&activity.nav.isShown()&&activity.nav.getHeight()>0,"reader not ready");
+        String[] labels=system?new String[]{"剧情互动","系统","世界意识"}:new String[]{"剧情互动","世界意识"};
+        need(ui(()->{
+            if(activity.nav.getChildCount()!=labels.length)return false;
+            for(int i=0;i<labels.length;i++){
+                View item=activity.nav.getChildAt(i);
+                if(!(item instanceof ImageButton)||!labels[i].contentEquals(item.getContentDescription())
+                    ||item.getHeight()<activity.dp(48)||item.getWidth()<activity.dp(48)
+                    ||((ImageButton)item).getDrawable()==null||!item.isClickable())return false;
+            }
+            return true;
+        }),"icon count, label or tap area");
+        return labels;
+    }
+
+    private void inspectDialogue(Bundle report)throws Exception {
+        phase="dialogue_restore";
+        String archive=asset("dialogue");
+        String id=invoke(obj("op","backup_import","content",archive)).getString("id");
+        JSONObject old=invoke(obj("op","read","id",id));
+        int rev=old.getInt("revision");
+        String last="要是没看见，就在门边等我";
+        String body="「折角的纸鹤别在哪边？」\n\n许宁说：「左边袖口。」她把半截铅笔夹进本子里。「"+last+"。」";
+        need("legacy".equals(old.getString("narrative_mode"))&&rev==25&&body.equals(old.getString("text")),
+             "dialogue restore or text mismatch");
+        need(!old.getJSONObject("panel").getBoolean("system_enabled"),"unexpected system");
+        JSONArray early=invoke(obj("op","history","id",id,"end",3)).getJSONArray("lines");
+        JSONArray latest=invoke(obj("op","history","id",id,"end",rev)).getJSONArray("lines");
+        need(early.length()==2&&early.getString(0).contains("看那只折角的纸鹤")
+                &&early.getString(0).contains("有人把它别在左边袖口")&&early.getString(1).contains("明天几点？")
+                &&latest.length()==10&&body.equals(latest.getString(9)),"lost separated quotes or follow-up");
+        JSONObject read=invoke(obj("op","narrative_mode","id",id,"revision",rev,"mode","native"));
+        need(read.getInt("revision")==rev&&read.getBoolean("scene_focus")
+                &&read.getInt("suggested_count")==0&&read.getJSONArray("actions").length()>0,
+             "dialogue should leave the choice catalogue available but closed");
+        phase="dialogue_reader";
+        openReader(id,false);
+        await(()->show("左边袖口")&&show("半截铅笔")&&show(last),"missing either reply or intervening gesture");
+        await(()->show("全部行动"),"dialogue action catalogue missing");
+        need(ui(()->find(activity.root,"多选")==null),"ordinary follow-up opened a decision list");
+        capture("dialogue",report);
+        phase="dialogue_navigation";
+        tab(1,"advisor");
+        tab(0,"reader");
+        await(()->show(last),"lost reply after switching tabs");
+        need(archive.equals(invoke(obj("op","backup_export","id",id)).getString("content")),
+             "dialogue history changed on navigation");
+        report.putString("dialogue_replay_and_icons","true");
+    }
+
     private void inspect(String name,boolean system,Bundle report)throws Exception {
         phase=name+"_restore";
         String archive=asset(name);
@@ -175,20 +228,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
         }
         need(real,"missing bound local action");
         phase=name+"_reader";
-        runOnMainSync(()->activity.open(id));
-        await(()->!activity.busy&&"reader".equals(activity.page)&&id.equals(activity.current)
-                &&activity.nav.isShown()&&activity.nav.getHeight()>0,"reader not ready");
-        String[] labels=system?new String[]{"剧情互动","系统","世界意识"}:new String[]{"剧情互动","世界意识"};
-        need(ui(()->{
-            if(activity.nav.getChildCount()!=labels.length)return false;
-            for(int i=0;i<labels.length;i++){
-                View item=activity.nav.getChildAt(i);
-                if(!(item instanceof ImageButton)||!labels[i].contentEquals(item.getContentDescription())
-                    ||item.getHeight()<activity.dp(48)||item.getWidth()<activity.dp(48)
-                    ||((ImageButton)item).getDrawable()==null||!item.isClickable())return false;
-            }
-            return true;
-        }),"icon count, label or tap area");
+        String[] labels=openReader(id,system);
         await(()->show(last),"prose did not render");
         need(nativeRead.getBoolean("scene_focus")&&nativeRead.getInt("suggested_count")== (fork?3:0),
              "unexpected default decision count");
@@ -253,6 +293,7 @@ public final class V2ChronicleInstrumentation extends Instrumentation {
             inspect("campus",false,report);
             inspect("reunion",false,report);
             inspect("decisions",false,report);
+            inspectDialogue(report);
             need(invoke(obj("op","usage")).getLong("calls")==calls,"unexpected provider request");
             report.putString("no_online_or_state_change","true");
             code=Activity.RESULT_OK;

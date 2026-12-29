@@ -31,8 +31,9 @@ if [[ -z "${TW_CHRONICLE_QA:-}" ]];then
  TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_longplay.py --assets "$TW_CHRONICLE_QA"
  TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_recall.py --assets "$TW_CHRONICLE_QA"
  TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_decisions.py --assets "$TW_CHRONICLE_QA"
+ TW_TEST_PACKAGE_ROOT="$D/native-game" python -B tests/test_native_live_protocol.py --assets "$TW_CHRONICLE_QA"
 fi
-cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation,reunion,decisions}.json "$D/instrument-assets/"
+cp "$TW_CHRONICLE_QA"/qa-v2-{campus,cultivation,reunion,decisions,dialogue}.json "$D/instrument-assets/"
 PYTHONPATH="tests:assets:..:../lite_engine" python -B - "$D/instrument-assets/qa-actor-spawn.json" <<'QASPAWN'
 import json,sys
 from pathlib import Path
@@ -114,7 +115,7 @@ v2_capture(){
  python -u -B -c '
 import base64,hashlib,sys
 from pathlib import Path
-shots={n:bytearray() for n in ("campus","cultivation","reunion","quiet","decisions")}
+shots={n:bytearray() for n in ("campus","cultivation","reunion","quiet","decisions","dialogue")}
 prefix="INSTRUMENTATION_STATUS: tw_chronicle_png="
 for line in sys.stdin:
     if not line.startswith(prefix):
@@ -145,7 +146,7 @@ v033_run(){
   if ! grep -q "$flag=true" "$D/$name.txt";then echo "Missing real device marker: $flag";V033_RC=1;fi
  done
 }
-v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons reunion_replay_and_icons decisions_replay_and_icons no_online_or_state_change
+v033_run V2ChronicleInstrumentation v2-chronicle-device cultivation_replay_and_icons campus_replay_and_icons reunion_replay_and_icons decisions_replay_and_icons dialogue_replay_and_icons no_online_or_state_change
 v033_run V033AdvisorRuleInstrumentation v033-advisor-rule-device incomplete_no_commit_original_preserved separate_segmentation_consent_no_send two_reviews_no_debit actual_rule_registered_without_execution actual_literal_gift_policy_no_auto_gift
 v033_run V033DiscipleInstrumentation v033-disciple-device policy_explicit_and_no_auto_relation actual_pending_no_player_accept actual_invite_cancel_no_reward actual_independent_accept_native_restore finite_accepted_reward_once
 v033_run V034OrganizationInstrumentation v034-organization-device administrative_preserved_pending historical_never_selectable explicit_preview_no_commit actual_named_mapping_no_reward owner_only_proposed uncertain_source_blocked
