@@ -257,13 +257,14 @@ def _apply(stage, envelope, prose, revision):
         spoken.append(player_line)
     for name, n in lines.items():
         _require(name in people and _visible(people[name],stage) and not (listener and listener!=name))
-        _require(type(n) is int and 1<=n<=len(quotes) and n not in indices)
-        _require(0<len(quotes[n-1].strip())<=1000)
-        indices.add(n)
-        spoken.append(quotes[n-1])
+        _require(type(n) is int or envelope['schema']==_SCHEMA and isinstance(n,list) and len(n)>=2)
+        parts=_voice_lines(quotes,n,indices)
+        reply='\n'.join(parts)
+        _require(len(reply.strip())<=1000)
+        spoken.extend(parts)
         if listener != name:
             people[name].pop('heard',None)
-        people[name].update(said=quotes[n-1],latest=_excerpt(prose,name),revision=revision)
+        people[name].update(said=reply,latest=_excerpt(prose,name),revision=revision)
         # A committed response, never a read or failed draft, ends the
         # reunion cue. This flag exists only in the replayed projection.
         if 'activity' in people[name]:
@@ -374,7 +375,7 @@ def visible(stage, query='', actions=(), *, directed=False):
 
 
 _FOLLOWUP = r'(?:继续问|接着问|再问|追问)'
-_TURN_TO = re.compile(r'^(?:我)?(?:(?:'+_FOLLOWUP+r'|请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?:说|问))[，,：:]\s*(.+)$',re.S)
+_TURN_TO = re.compile(r'^(?:我)?(?:(?:'+_FOLLOWUP+r'|请问|询问|问问|问)([^，,：:「“\n]{2,32})|(?:对|跟|向)([^，,：:「“\n]{2,32})(?P<verb>说|问))[，,：:]\s*(?P<line>.+)$',re.S)
 _NEAR = re.compile(r'^(?:我)?(?:去|到|走到|前往)附近的?([^，,；;。！？\n]{2,32})(?=[，,；;。！]|$)')
 
 
@@ -384,12 +385,22 @@ def addressed(words):
     if not match:
         return None
     name = (match[1] or match[2]).strip()
-    words = match[3].strip()
+    words = match['line'].strip()
     if _QUOTE.fullmatch(words):
         words = words[1:-1]
     if not _NAME.fullmatch(name) or not words or name in ('各位','大家','所有人','两位','三位'):
         return None
     return name,words
+
+
+def punctuated_question(words, said):
+    # Only an unquoted, explicitly named question may acquire a final
+    # question mark. Fixed speech and quoted instructions stay literal.
+    match=_TURN_TO.fullmatch(words.strip())
+    if not match or match['verb']=='说':
+        return False
+    original=match['line'].strip()
+    return bool(original and original[-1].isalnum() and said in (original+'？',original+'?'))
 
 
 def _fresh(stage, name):

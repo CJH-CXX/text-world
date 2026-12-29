@@ -11,7 +11,7 @@ from copy import deepcopy
 from .native_memory import RECENT_SCENES, recall_topic, terms
 
 CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
-返回 JSON：prose 是完整小说。玩家原话用第一句「」。voices 用在场代号或本地姓名，值为引语序号（从1起，含玩家）或可选动作代号。同一人分开说的各句按序列全，如 [2,3]。无人填 {}。
+返回 JSON：prose 是完整小说。玩家若发言，原话放第一句「」。voices 用在场代号或本地姓名，值为引语序号（从1起，含玩家）或可选动作代号。同一人分开说的各句按序列全，如 [2,3]。无人填 {}。
 有变化才给 patch，名称须在引语外原样出现。people、places、open 是新遇见的人、附近地点、事件名数组，advance、close 为推进、结束的事件名数组。leave 按人名记本地去处。自行往返或留下查事用 follow 按人名记 [地点或事件名,所需分钟]，不预写结果。"""
 FREE_PROMPT = CORE_PROMPT + """
 最后给 selection，id 为当前动作的数字序号，args 只填列明参数；说话时 targets 用人物代号数组，line 是玩家引语序号，受话人也列入 voices。格式例（代号与序号换成当前列表的值）：{"prose":"「问题？」「回答。」","voices":{"b":2},"selection":{"id":1,"args":{"targets":["b"],"line":1}}}。探访、观察和本地交谈选停留。discover 和 meet 分别在 places 和 people 核实，见不到就停。意图不明只回 {"status":"clarify"}，做不到只回 {"status":"unsupported"}。"""
@@ -236,7 +236,10 @@ def bind_selection(raw, candidates, public=None):
             args['targets'] = [_current_actor_id(v, allowed, visible) for v in args['targets']]
             if len(set(args['targets'])) != len(args['targets']):
                 raise ValueError('invalid_selection')
-        args['text'] = _quote(raw.get('prose'), _one_quote_index(args.pop('line')))
+        position = _one_quote_index(args.pop('line'))
+        if type(position) is not int or position!=1:
+            raise ValueError('invalid_selection')
+        args['text'] = _quote(raw.get('prose'), position)
         if len(args['text']) > 500:
             raise ValueError('invalid_selection')
     return {'status':'proposal', **raw, 'selection': {'id':row['id'], 'args':args}}
@@ -303,10 +306,7 @@ def bind_voices(raw, scope, action):
         used.add(1)
     for name in sorted(named):
         n = voices[name]
-        _quote(raw.get('prose'), n)
-        if n in used:
-            raise ValueError('unverified_dialogue')
-        used.add(n)
+        _voice_lines(quotes,n,used)
         patch.setdefault('lines', {})[name] = n
     for aid, p in packets.items():
         if aid not in local:

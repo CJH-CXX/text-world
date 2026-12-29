@@ -89,7 +89,10 @@ def _shared_lines(meta,player,audience):
     for step in local.get('actions',[]):
         if step[0] in ('ask','meet') and audience=={step[1]}:
             lines.append(step[2])
-    indices={i for name,i in (local.get('patch') or {}).get('lines',{}).items() if audience=={name}}
+    indices=set()
+    for name,value in (local.get('patch') or {}).get('lines',{}).items():
+        if audience=={name}:
+            indices.update(value if isinstance(value,list) else [value])
     if indices:
         for i,match in enumerate(_QUOTE.finditer(meta['prose']),1):
             if i in indices:
@@ -99,7 +102,13 @@ def _shared_lines(meta,player,audience):
         if act.get('kind')!='say' or receipt.get('status')!='accepted':continue
         parties=set(act['targets'])|{receipt['actor']}
         if player in parties and audience<=parties:
-            lines.append(act['text'])
+            parts=(meta.get('voice_parts') or {}).get(receipt['actor'])
+            if not parts:
+                lines.append(act['text'])
+            else:
+                ids=set(parts)
+                lines.extend(next(x for x in match.groups() if x is not None)
+                             for i,match in enumerate(_QUOTE.finditer(meta['prose']),1) if i in ids)
     return ''.join('「'+line+'」' for line in lines)
 
 

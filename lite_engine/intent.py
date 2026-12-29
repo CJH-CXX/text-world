@@ -56,9 +56,9 @@ def native_freeform_safety(action, words=None):
         # quotation, or the player's question with a named addressee, can
         # proceed without an extra dialog.
         said=action['text'].strip()
-        from ane_engine.native_continuity import addressed
+        from ane_engine.native_continuity import addressed, punctuated_question
         explicit=addressed(words)
-        direct=words.strip() in (said,'「'+said+'」','“'+said+'”') or bool(explicit and explicit[1]==said)
+        direct=words.strip() in (said,'「'+said+'」','“'+said+'”') or bool(explicit and (explicit[1]==said or punctuated_question(words,said)))
         if not direct and not explicit and said.endswith(('？','?')):
             body=said[:-1].removeprefix('你')
             direct=bool(body) and words.rstrip('？?').endswith(body)

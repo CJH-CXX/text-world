@@ -165,6 +165,48 @@ class LiveProtocol(WorldCase):
         self.assertEqual(len(self.messages),1)
         self.assertEqual(stable,self.rows())
 
+    def test_unpunctuated_followup_may_only_gain_a_final_question_mark(self):
+        self.act(RAW_VALID,intent='问许宁，'+QUESTION)
+        story='「明天几点？」许宁瞄了眼手机。「早上八点。」她又补了一句。「在东门等。」'
+        reply={**RAW_VALID,'prose':story,'voices':{'许宁':[2,3]}}
+        result=self.act(reply,intent='继续问许宁，明天几点')
+        self.assertEqual(result['text'],story,result.get('native_intent'))
+        self.assertIn(ANSWER,str(self.messages[-1][1]))
+        next_story='「在哪碰头？」许宁指了指远处。「门卫室旁边。」她又抬了抬手。「挨着车棚那头。」'
+        self.assertEqual(self.act({**reply,'prose':next_story},intent='向许宁问，在哪碰头')['text'],next_story)
+        before=self.rows()
+        for words,altered in [('继续问许宁，明天几点','那我答应了，明天几点？'),
+                              ('继续问许宁，明天几点','明天几点！'),
+                              ('继续问许宁，「明天几点」','明天几点？'),
+                              ('对许宁说，明天几点','明天几点？')]:
+            with self.subTest(words=words,altered=altered):
+                result=self.act({**reply,'prose':story.replace('明天几点？',altered)},intent=words)
+                self.assertEqual(result['native_intent']['status'],'confirmation_required')
+                self.assertEqual(self.rows(),before)
+
+    def test_local_voice_segments_are_private_to_the_actual_listener(self):
+        def local(words,story,add=None):
+            def response(data):
+                result={'prose':story,'voices':{actor:'wait' for actor in data['应行动']},
+                        'selection':self.choose(data,'停留或在此地行动')}
+                result['voices']['柯宁']=[2,3]
+                if add:result['patch']=add
+                return result
+            data=self.act(response,intent=words)
+            self.assertEqual(data['text'],story,data.get('native_intent'))
+        local('问柯宁，扳手在哪？','柯宁拉开抽屉。「扳手在哪？」「分两层。」她敲了敲下面那格。「红柄的在底下。」',
+              {'people':['柯宁']})
+        mobile.WORLD_POOL.close()
+        local('继续问柯宁，借用多久？','「借用多久？」柯宁合上抽屉。「天黑前还我。」她想了想。「给我留个条就行。」')
+        self.assertIn('红柄的在底下',str(self.messages[-1][1]))
+        self.assertEqual(self.rows()[-1]['native_scene']['continuity']['patch']['lines'],{'柯宁':[2,3]})
+        self.act(RAW_VALID,intent='问许宁，'+QUESTION)
+        self.assertNotIn('红柄的在底下',str(self.messages[-1][1]))
+        self.assertNotIn('给我留个条',str(self.messages[-1][1]))
+        backup=self.q('backup_export',id=self.wid)['content']
+        restored=self.q('backup_import',content=backup)['id']
+        self.assertEqual(backup,self.q('backup_export',id=restored)['content'])
+
     def test_twenty_turns_alias_replay_archive_and_reopen(self):
         start=self.rows()
         for i in range(20):
