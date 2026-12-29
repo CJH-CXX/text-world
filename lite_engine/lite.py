@@ -683,7 +683,7 @@ class LiteWorld:
         if self.kernel.records()!=before:return response('clarify','世界已经变化，本次未执行。请按最新情况重新输入。')
         try:raw=_object(raw)
         except (ValueError,TypeError,RecursionError) as exc:return response('clarify','模型没有给出可核对的当前行动，本次未执行。',native_diagnostic('envelope',[str(exc)]))
-        try:raw=bind_selection(raw,candidates)
+        try:raw=bind_selection(raw,candidates,public)
         except (ValueError,TypeError,KeyError) as exc:
             return response('clarify','未能核对你的原意，本次没有推进。',native_diagnostic('selection',[str(exc)]))
         status=raw.get('status')

@@ -139,6 +139,7 @@ export TW_CHRONICLE_QA
 TW_TEST_PACKAGE_ROOT="$NATIVE_STAGE_GAME" python -B tests/test_native_longplay.py --assets "$TW_CHRONICLE_QA" | tee evidence/v2-chronicle-longplay.txt
 TW_TEST_PACKAGE_ROOT="$NATIVE_STAGE_GAME" python -B tests/test_native_recall.py --assets "$TW_CHRONICLE_QA" | tee evidence/v2-chronicle-reunion.txt
 TW_TEST_PACKAGE_ROOT="$NATIVE_STAGE_GAME" python -B tests/test_native_decisions.py --assets "$TW_CHRONICLE_QA" | tee evidence/v2-chronicle-decisions.txt
+TW_TEST_PACKAGE_ROOT="$NATIVE_STAGE_GAME" python -B tests/test_native_live_protocol.py | tee evidence/v2-live-protocol.txt
 PYTHONPATH="assets:..:../lite_engine" python -B tests/make_advisor_rule_fixtures.py .. "$DECODER/v033-advisor.json"
 java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -encoding UTF-8 -classpath "$JSON_JAR:built/class:$ANDROID_JAR" -d "$DECODER" tests/AdvisorRuleProtocolTest.java
 java -cp "$DECODER:$JSON_JAR:built/class:$ANDROID_JAR" com.lumen.textworld.AdvisorRuleProtocolTest "$DECODER/v033-advisor.json"

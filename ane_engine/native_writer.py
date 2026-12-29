@@ -11,10 +11,10 @@ from copy import deepcopy
 from .native_memory import RECENT_SCENES, recall_topic, terms
 
 CORE_PROMPT = """照上文和指定文风续写小说，默认自然白话。把动作写到有结果，在需要玩家取舍时停下。对话简短，当事人按所知和意愿直接回应，也可以回绝或离开。只写眼前能感知的事，不代玩家做决定，不凭空发放财物。
-返回 JSON。先写完整 prose，原话用「」逐句写一次，玩家发言排第一。再给 voices 对象，给每个应行动的人填动作代号或对玩家说的引语序号（从1起，含玩家的话），现场相识的人说话用姓名标序号，无人就填空对象。
+返回 JSON：prose 是完整小说。每人本轮对话合在一个「」内，玩家发言排第一。voices 的键用「在场」人物代号（如 b），值用一个整数引语序号（从1起，含玩家的话）或可选动作代号；只有「此处见闻」中新遇见的本地人物才用姓名，无人填 {}。
 有变化才给 patch，名称须在引语外原样出现。people、places、open 是新遇见的人、附近地点、事件名数组，advance、close 为推进、结束的事件名数组。leave 按人名记本地去处。自行往返或留下查事用 follow 按人名记 [地点或事件名,所需分钟]，不预写结果。"""
 FREE_PROMPT = CORE_PROMPT + """
-最后给 selection，id 为动作序号，args 只填列明的参数。说话用 targets 数组和玩家引语序号 line，受话人中能应答者也要列入 voices。探访、观察和本地交谈选停留。依次进行中的 discover 和 meet 需在 places 和 people 分别核实，见不到就停。意图不明只回 {"status":"clarify"}，做不到只回 {"status":"unsupported"}。"""
+最后给 selection，id 为当前动作的数字序号，args 只填列明参数；说话时 targets 用人物代号数组，line 是玩家引语序号，受话人也列入 voices。格式例（代号与序号换成当前列表的值）：{"prose":"「问题？」「回答。」","voices":{"b":2},"selection":{"id":1,"args":{"targets":["b"],"line":1}}}。探访、观察和本地交谈选停留。discover 和 meet 分别在 places 和 people 核实，见不到就停。意图不明只回 {"status":"clarify"}，做不到只回 {"status":"unsupported"}。"""
 
 _QUOTES = re.compile(r'「([^」]*)」|“([^”]*)”|『([^』]*)』')
 _RESOURCES = {'food':'食物','water':'水','herbs':'药草','wood':'木材','materials':'材料',
@@ -190,8 +190,30 @@ def _quote(prose, number):
     raise ValueError('unverified_dialogue')
 
 
-def bind_selection(raw, candidates):
-    """Resolve only explicit 1-based numbers. Never repair a wrong ID by guessing."""
+def _current_actor_id(value, allowed, visible):
+    """Only map exact, unique visible names to an allowed canonical actor."""
+    if not isinstance(value, str):
+        raise ValueError('unknown_actor')
+    # An actual id always wins. Never rebind a hidden actor id as a name.
+    if value in allowed:
+        return value
+    if value in visible:
+        raise ValueError('unknown_actor')
+    matches = [aid for aid, name in visible.items() if name == value]
+    if len(matches) == 1 and matches[0] in allowed:
+        return matches[0]
+    raise ValueError('unknown_actor')
+
+
+def _one_quote_index(value):
+    """A singleton integer array encodes exactly the same utterance index."""
+    if isinstance(value, list) and len(value) == 1 and type(value[0]) is int:
+        return value[0]
+    return value
+
+
+def bind_selection(raw, candidates, public=None):
+    """Resolve explicit 1-based numbers; normalize only unambiguous visible recipients."""
     selected = raw.get('selection')
     if not isinstance(selected, dict) or type(selected.get('id')) is not int:
         return raw
@@ -203,7 +225,18 @@ def bind_selection(raw, candidates):
     if row['action']['kind'] == 'say':
         if not isinstance(args,dict) or set(args) != {'targets','line'}:
             raise ValueError('invalid_selection')
-        args['text'] = _quote(raw.get('prose'), args.pop('line'))
+        if public is not None:
+            allowed = set(row['slots']['targets']['values'])
+            focus = (public.get('focus_targets') or [])
+            if focus:
+                allowed &= set(focus)
+            if not isinstance(args['targets'], list) or not args['targets']:
+                raise ValueError('invalid_selection')
+            visible = public.get('visible_people', {})
+            args['targets'] = [_current_actor_id(v, allowed, visible) for v in args['targets']]
+            if len(set(args['targets'])) != len(args['targets']):
+                raise ValueError('invalid_selection')
+        args['text'] = _quote(raw.get('prose'), _one_quote_index(args.pop('line')))
         if len(args['text']) > 500:
             raise ValueError('invalid_selection')
     return {'status':'proposal', **raw, 'selection': {'id':row['id'], 'args':args}}
@@ -225,11 +258,31 @@ def bind_voices(raw, scope, action):
     patch = deepcopy(raw.get('patch', {}))
     if not isinstance(patch,dict) or 'lines' in patch:
         raise ValueError('invalid_continuity')
-    named = set(voices) - local
     known = (scope.get('stage') or {}).get('people', {})
     added = patch.get('people', [])
-    if not isinstance(added,list) or any(name not in known and name not in added for name in named):
-        raise ValueError('unknown_actor')
+    if not isinstance(added, list):
+        raise ValueError('invalid_continuity')
+    visible = scope.get('public', {}).get('visible_people', {})
+    normalized = {}
+    for label, value in voices.items():
+        if label in local:
+            aid = label
+        elif label in packets:
+            # A canonical id for an offstage actor is never an eligible name.
+            raise ValueError('unknown_actor')
+        elif label in known or label in added:
+            # Do not silently resolve a collision between an established
+            # place-local name and an actual in-scope actor.
+            if label in visible.values():
+                raise ValueError('unknown_actor')
+            aid = label
+        else:
+            aid = _current_actor_id(label, local, visible)
+        if aid in normalized:
+            raise ValueError('invalid_actor_map')
+        normalized[aid] = _one_quote_index(value)
+    voices = normalized
+    named = set(voices) - local
     steps = scope.get('local_steps') or []
     line = steps[-1][2] if steps and steps[-1][0] in ('ask','meet') else None
     if action.get('kind') == 'say':
