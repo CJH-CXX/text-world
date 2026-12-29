@@ -356,7 +356,7 @@ def validate_proposal(raw,context,*,action,validator=None,voice_parts=None):
         try:
             actions={k:v['action'] for k,v in actors.items()}
             actions[packet['player']]=packet['action']
-            verify_voice_parts(prose,packet['player'],actions,voice_parts,extra)
+            verify_voice_parts(prose,packet['player'],actions,voice_parts,extra,patch)
         except (TypeError,ValueError,KeyError):
             fail('unverified_dialogue','prose')
     if isinstance(prose,str) and len(prose)>12000:fail('invalid_prose','prose')

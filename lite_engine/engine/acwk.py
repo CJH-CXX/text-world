@@ -94,16 +94,17 @@ def _native_number(s):
         else:raise ValueError('unknown numeric form')
     return total+section+part
 
-def _native_prose_guard(text, event, prior, player, lore=False, local_lines=(), voice_parts=None):
+def _native_prose_guard(text, event, prior, player, lore=False, local_lines=(), scene=None):
     """Conservative explicit-claim checks, not general language entailment.
     Quoted testimony is allowed only as exact, currently observable speech.
     Major uncovered effects must stay hypotheses; numeric gains are checked
     against actual resource deltas, not merely model-supplied assertions.
     """
-    if voice_parts is not None:
+    if scene and 'voice_parts' in scene:
         from ane_engine.native_continuity import verify_voice_parts
         actions={r['actor']:r['action'] for r in event['results'] if r['status']=='accepted'}
-        verify_voice_parts(text,player,actions,voice_parts,local_lines)
+        patch=scene.get('continuity',{}).get('patch',{})
+        verify_voice_parts(text,player,actions,scene['voice_parts'],local_lines,patch)
     else:
         visible=[r['action']['text'] for r in event['results'] if r['status']=='accepted' and r['action']['kind']=='say' and (r['actor']==player or player in r['action']['targets'])]
         visible.extend(local_lines)
@@ -177,7 +178,7 @@ def validated_native_scene(meta,event,prior,player):
         local_lines=settled_lines(meta,prior,event,player)
     if 'voice_parts' in meta:
         check(isinstance(meta['voice_parts'],dict) and meta['voice_parts'],'invalid native voice bindings')
-    _native_prose_guard(text,event,prior,player,local_lines=local_lines,voice_parts=meta.get('voice_parts'))
+    _native_prose_guard(text,event,prior,player,local_lines=local_lines,scene=meta)
     facts=meta['new_facts'];seen=set();established=native_scene_index(prior)
     check(isinstance(facts,list) and len(facts)<=32,'invalid native facts')
     for f in facts:

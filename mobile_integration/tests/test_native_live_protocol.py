@@ -3,7 +3,11 @@ The observed model response is an isolated synthetic world, not player data.
 Every actual network connection is blocked; the production JSON dispatcher runs.
 """
 import json
+import sys
 import unittest
+from pathlib import Path
+
+import test_native_longplay as play
 from unittest.mock import patch
 
 from test_native_writer import WorldCase, mobile
@@ -164,6 +168,7 @@ class LiveProtocol(WorldCase):
         self.assertFalse(again['ok'])
         self.assertEqual(len(self.messages),1)
         self.assertEqual(stable,self.rows())
+        self.assertEqual(self.q('usage')['calls'],1)
 
     def test_unpunctuated_followup_may_only_gain_a_final_question_mark(self):
         self.act(RAW_VALID,intent='问许宁，'+QUESTION)
@@ -198,7 +203,7 @@ class LiveProtocol(WorldCase):
               {'people':['柯宁']})
         mobile.WORLD_POOL.close()
         local('继续问柯宁，借用多久？','「借用多久？」柯宁合上抽屉。「天黑前还我。」她想了想。「给我留个条就行。」')
-        self.assertIn('红柄的在底下',str(self.messages[-1][1]))
+        self.assertEqual(str(self.messages[-1][1]).count('红柄的在底下'),1)
         self.assertEqual(self.rows()[-1]['native_scene']['continuity']['patch']['lines'],{'柯宁':[2,3]})
         self.act(RAW_VALID,intent='问许宁，'+QUESTION)
         self.assertNotIn('红柄的在底下',str(self.messages[-1][1]))
@@ -206,6 +211,38 @@ class LiveProtocol(WorldCase):
         backup=self.q('backup_export',id=self.wid)['content']
         restored=self.q('backup_import',content=backup)['id']
         self.assertEqual(backup,self.q('backup_export',id=restored)['content'])
+
+    def test_mixed_speakers_cannot_share_an_index_even_when_words_match(self):
+        import world_backup
+        prose='许宁看向门房。「已经开门了。」她喊了一声：「早啊！」柯宁也朝她挥了挥手。「早啊！」'
+        def fixture(data):
+            return {'prose':prose,'voices':{'b':[1,2],'柯宁':3},'patch':{'people':['柯宁']},
+                    'selection':self.choose(data,'停留或在此地行动')}
+        self.assertEqual(self.act(fixture,intent='在这里听一听')['text'],prose)
+        archive=self.q('backup_export',id=self.wid)['content']
+        restored=self.q('backup_import',content=archive)['id']
+        self.assertEqual(self.q('backup_export',id=restored)['content'],archive)
+        previous=set(self.root.glob('*.sqlite'))
+        rows=self.rows()
+        rows[-1]['native_scene']['continuity']['patch']['lines']['柯宁']=2
+        forged=world_backup._seal(rows,'ultra')
+        self.assertFalse(play.call(self.root,'backup_import',content=json.dumps(forged,ensure_ascii=False))['ok'])
+        self.assertEqual(set(self.root.glob('*.sqlite')),previous)
+        self.assertEqual(self.q('backup_export',id=self.wid)['content'],archive)
+
+    def test_split_dialogue_cannot_imply_a_player_choice_or_receipt(self):
+        previous=self.q('backup_export',id=self.wid)['content']
+        rows=self.rows()
+        for claim in ('你当即决定留下来。','你获得一万元。'):
+            with self.subTest(claim=claim):
+                self.replies.append({**RAW_INVALID,'voices':{'许宁':[2,3]},'prose':RAW_INVALID['prose']+claim})
+                result=play.call(self.root,'act',id=self.wid,revision=len(rows),online=True,
+                                 key='OFFLINE_FIXTURE',intent='问许宁，'+QUESTION)
+                self.assertFalse(result['ok'])
+                self.assertEqual(self.rows(),rows)
+                self.assertEqual(self.q('backup_export',id=self.wid)['content'],previous)
+        self.assertEqual(len(self.messages),2)
+        self.assertEqual(self.q('usage')['calls'],2)
 
     def test_twenty_turns_alias_replay_archive_and_reopen(self):
         start=self.rows()
@@ -234,5 +271,111 @@ class LiveProtocol(WorldCase):
         self.assertEqual(len(self.rows()),len(start)+20)
         print('LIVE PROTOCOL: 20 alias-bound production mobile.dispatch fixture turns, 2 cold reopens and 2 exact native backup roundtrips, zero API calls')
 
+
+class DialogueReplay(unittest.TestCase):
+    """Use the same restart, backup and receipt checks as the longplay suite."""
+    asset_dir=None
+
+    def test_campus_followups(self):
+        script=[
+            ('第一次来怎么认领队','看那只折角的纸鹤。','有人把它别在左边袖口。'),
+            ('明天几点','早上八点。','先在东门碰头。'),
+            ('是靠车棚那扇门吗','对。','那边早上有豆浆摊。'),
+            ('帮工要做些什么','先把旧书搬到走廊里。','分类留给馆里的人。'),
+            ('有推车吗','有一辆。','左边轮子不太灵，拐弯慢些。'),
+            ('书从哪儿搬','旧阅览室。','门槛高，别硬推。'),
+            ('谁能开门','门房的周叔。','我去跟他说。'),
+            ('下雨也搬吗','不搬。','纸一潮就粘住了。'),
+            ('你怎么知道','我上回就吃过亏。','两页书撕成了一张。'),
+            ('后来补好了吗','补好了。','可惜那行铅笔字没保住。'),
+            ('那行字写的什么','借给春天。','就这四个字。'),
+            ('是本什么书','一本旧诗集。','封皮都晒白了。'),
+            ('你还记得书名吗','记不全。','只记得有个海字。'),
+            ('你还想找它吗','想啊。','我已经找了一整个冬天。'),
+            ('没问过馆里的人吗','问过。','他们让我先翻借书卡。'),
+            ('卡还在吗','有一盒。','边角都卷起来了。'),
+            ('现在能看吗','今天不行。','柜子上着锁。'),
+            ('明天能借出来吗','得问管理员。','我可不敢替她点头。'),
+            ('你明天也来吗','来。','不过我九点就要去排练。'),
+            ('排什么戏','一出短剧。','我只管拉幕。'),
+            ('来得及吗','来得及。','从东门抄近道就行。'),
+            ('有什么要带的','手套。','上回有人被纸边划了手。'),
+            ('还有什么得留心','看脚下。','走廊灯这几天总是坏。'),
+            ('折角的纸鹤别在哪边','左边袖口。','要是没看见，就在门边等我。'),
+        ]
+        self.run_dialogue('campus','许宁',script)
+
+    def test_v024_followups(self):
+        self.run_dialogue('legacy','许清',[
+            ('药草在哪儿晾','屋檐下。','记得把竹匾垫高。'),
+            ('能晒太阳吗','先别晒。','叶尖还沾着露水。'),
+            ('垫竹匾用什么','那边有块青砖。','拣干的就好。'),
+        ])
+
+    def run_dialogue(self,key,name,script):
+        game=play.Longplay('test_'+key)
+        self.addCleanup(game.doCleanups)
+        game.setUp()
+        self.assertEqual(game.read['people'],[{'id':'b','name':name}])
+        checkpoints={8,18,len(script)} if key=='campus' else {len(script)}
+        for n,(question,first,last) in enumerate(script,1):
+            words=('问' if n==1 else ('继续问','追问','我接着问','再问')[(n-2)%4])+name+'，'+question
+            if n%2:words+='？'
+            question+='？'
+            pause='她把半截铅笔夹进本子里。' if n==24 else '她补了一句。'
+            prose=f'「{question}」\n\n{name}说：「{first}」{pause}「{last}」'
+            def fixture(data):
+                self.assertEqual([x[1] for x in data['玩家动作']],['说话'])
+                self.assertEqual(set(data['在场']),{'b'})
+                self.assertEqual(data['能应答'],['b'])
+                return {'prose':prose,'voices':{name if n%3 else 'b':[2,3]},
+                        'selection':game.choose(data,'说话',targets=[name],line=[1] if n%5==0 else 1)}
+            previous=game.read['revision']
+            game.read=game.act(fixture,intent=words,display_words=words)
+            self.assertEqual(game.read['revision'],previous+1,(n,game.read.get('native_intent')))
+            self.assertEqual(game.read['text'],prose)
+            self.assertTrue(game.read['scene_focus'])
+            self.assertEqual(game.read['suggested_count'],0)
+            self.assertTrue(game.read['actions'])
+            self.assertEqual(game.wid,game.origin)
+            rows=game.rows()
+            self.assertEqual(rows[:-1],game.prefix)
+            event=rows[-1]
+            self.assertEqual(event['native_scene']['voice_parts'],{'b':[2,3]})
+            self.assertTrue(all(x['status']=='accepted' for x in event['results']))
+            actions={r['actor']:r['action'] for r in event['results']}
+            self.assertEqual(actions['a'],dict(kind='say',targets=['b'],text=question))
+            self.assertEqual(actions['b'],dict(kind='say',targets=['a'],text=first+'\n'+last))
+            for field in ('cash','inventories'):
+                self.assertEqual(event['civilization'][field]['a'],rows[-2]['civilization'][field]['a'])
+            if n==2 or n==24:
+                shared='「'+script[0][1]+'」「'+script[0][2]+'」'
+                self.assertIn(shared,str(game.messages[-1][1]))
+            game.prefix=rows
+            game.documents.append(prose)
+            game.inputs.append(len(words))
+            if n in checkpoints:
+                game.restart()
+                archive=game.checkpoint()
+        game.history(game.wid)
+        self.assertEqual(len(game.messages),len(script))
+        self.assertEqual(game.q('usage')['calls'],len(script))
+        self.assertEqual(len(game.prefix),len(game.before)+len(script))
+        if self.asset_dir and key=='campus':
+            (self.asset_dir/'qa-v2-dialogue.json').write_text(archive,encoding='utf-8')
+        sizes=[t[0] for t in game.tallies]
+        print('NATIVE MULTILINE '+json.dumps(dict(world=key,entry='mobile.dispatch',
+              same_save_turns=len(script),npc_quotes=2*len(script),fixture_calls=len(game.messages),
+              paid_requests=0,usage_calls=game.q('usage')['calls'],cold_reopens=game.cold_starts,
+              backup_roundtrips=len(checkpoints),initial_revision=len(game.before),revision=len(game.prefix),
+              player_input_chars=game.inputs,input_chars=sizes,max_chars=max(sizes),
+              mean_chars=round(sum(sizes)/len(sizes),1),input_utf8_bytes=sum(t[1] for t in game.tallies))))
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2]==['--assets']:
+        DialogueReplay.asset_dir=Path(sys.argv[2])
+        if not DialogueReplay.asset_dir.is_dir():
+            raise ValueError('missing QA directory')
+        del sys.argv[1:3]
     unittest.main(verbosity=2)

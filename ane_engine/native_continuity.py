@@ -128,7 +128,7 @@ def _voice_lines(quotes, value, used, limit=2000):
     return lines
 
 
-def verify_voice_parts(prose, player, actions, parts, extra=()):
+def verify_voice_parts(prose, player, actions, parts, extra, patch):
     """Rebind a split reply to its one settled speech, on preview and replay."""
     if not isinstance(prose,str) or not isinstance(parts,dict) or not parts:
         raise ValueError('unverified_dialogue')
@@ -150,8 +150,17 @@ def verify_voice_parts(prose, player, actions, parts, extra=()):
             raise ValueError('unverified_dialogue')
         if '\n'.join(_voice_lines(quotes,ids,used))!=act.get('text'):
             raise ValueError('unverified_dialogue')
+    # Two people can say the same words. Reserve actual local indices
+    # before matching the remaining single-quote receipts by text.
+    if not isinstance(patch,dict) or not isinstance(patch.get('lines',{}),dict):
+        raise ValueError('unverified_dialogue')
+    local=[]
+    for ids in patch.get('lines',{}).values():
+        local.extend(_voice_lines(quotes,ids,used))
+    if local!=extra:
+        raise ValueError('unverified_dialogue')
     remaining=[line for i,line in enumerate(quotes,1) if i not in used]
-    if sorted(remaining)!=sorted([act['text'] for act in audible.values()]+list(extra)):
+    if sorted(remaining)!=sorted(act['text'] for act in audible.values()):
         raise ValueError('unverified_dialogue')
 
 
@@ -264,7 +273,7 @@ def _apply(stage, envelope, prose, revision):
         spoken.extend(parts)
         if listener != name:
             people[name].pop('heard',None)
-        people[name].update(said=reply,latest=_excerpt(prose,name),revision=revision)
+        people[name].update(said=parts if len(parts)>1 else parts[0],latest=_excerpt(prose,name),revision=revision)
         # A committed response, never a read or failed draft, ends the
         # reunion cue. This flag exists only in the replayed projection.
         if 'activity' in people[name]:
@@ -359,7 +368,9 @@ def visible(stage, query='', actions=(), *, directed=False):
     # a private action. Keep prose excerpts in the reader's narrative only.
     directed = directed or target is not None
     def shared(n,r):
-        lines=[r[k] for k in ('heard','said') if k in r]
+        lines=[r['heard']] if 'heard' in r else []
+        if 'said' in r:
+            lines.extend(r['said'] if isinstance(r['said'],list) else [r['said']])
         if directed:
             return lines if n==target else []
         return [r['first']]+(lines if n in query else [])
