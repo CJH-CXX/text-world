@@ -424,6 +424,33 @@ class Initiative(unittest.TestCase):
               input_chars=sizes,mean_chars=round(sum(sizes)/len(sizes),1),max_chars=max(sizes),
               input_utf8_bytes=sum(t[1] for t in g.tallies))),flush=True)
 
+
+    def test_short_wait_can_include_a_resident_without_skipping_the_next_world_event(self):
+        g=self.game()
+        one=self.observe(g,'等五分钟','五分钟过去，许宁拿起手边的纸。「这张是你掉的吗？」',{'b':1})
+        first=g.prefix[-1]
+        self.assertEqual(first['time'],5)
+        self.assertEqual(first['native_pause'],5)
+        self.assertEqual(first['native_initiative'],'b')
+        self.assertEqual(one['b'],{'kind':'say','targets':['a'],'text':'这张是你掉的吗？'})
+        self.assertEqual(g.messages[-1][1]['经过分钟'],5)
+        self.assertEqual(len(g.messages[-1][1]['玩家动作']),1)
+        two=self.observe(g,'再等10分钟','又过了十分钟，桌角的纸被风吹得沙沙响。')
+        self.assertEqual(g.prefix[-1]['time'],15)
+        self.assertEqual(set(two),{'a'})
+        self.assertNotIn('native_initiative',g.prefix[-1])
+        g.restart()
+        g.checkpoint()
+        self.observe(g,'等90分钟','日头挪到了墙的另一边。')
+        self.assertEqual(g.prefix[-1]['time'],105)
+        self.observe(g,'原地等三十分钟','我还没等满半小时，街角就传来了脚步声。')
+        # The untouched offstage resident was due at minute 120.
+        self.assertEqual(g.prefix[-1]['time'],120)
+        self.assertEqual(g.messages[-1][1]['经过分钟'],15)
+        self.assertIn('c',[x['actor'] for x in g.prefix[-1]['results']])
+        self.assertNotIn('native_pause',g.prefix[-1])
+        g.checkpoint()
+
 if __name__=='__main__':
     if sys.argv[1:2]==['--reopen']:
         with patch('socket.socket.connect',side_effect=AssertionError('network disabled')):

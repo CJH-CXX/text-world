@@ -300,8 +300,13 @@ class Kernel:
             self.db.execute('BEGIN IMMEDIATE');s=self.state();check('civilization' in s,'not a civilization world')
             civ.shock(s['civilization'],place,resource,amount,s['time'])
             self.append(dict(kind='civ_shock',time=s['time'],place=place,resource=resource,amount=amount,civilization=s['civilization']))
-    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None, native_scene=None, native_initiative=None):
+    def step(self, decide, workers=4, autonomous=False, observer=None, force_actor=None, batch_decide=None, interactive_action=None, native_scene=None, native_initiative=None, native_pause=None):
         s=self.state(); base=self.db.execute('SELECT COUNT(*) FROM log').fetchone()[0]; check(s['pending'] or autonomous or force_actor is not None or (s['world'] and s['world']['busy']),'no pending events'); wakes={a:max(s['time'],cog.next_wake(c),c['at']+30 if 'civilization' in s and not c['sleeping'] else 0) for a,c in s['cognition'].items()} if autonomous else {}
+        if native_pause is not None:
+            check(type(native_pause) is int and 1<=native_pause<=120 and autonomous and batch_decide is not None
+                  and force_actor in wakes and s['world'] is not None and force_actor not in s['world']['busy']
+                  and not s['cognition'][force_actor]['sleeping']
+                  and not practice.active(s.get('civilization',{}),force_actor),'invalid native pause')
         if force_actor is not None:
             check(force_actor in s['actors'],'unknown interactive actor')
             # Lite interactive action joins next naturally occurring batch rather than
@@ -311,6 +316,12 @@ class Kernel:
                 if s['world'] is not None:next_times += [b['until'] for b in s['world']['busy'].values()]
                 next_times += practice.due_times(s.get('civilization',{}))
                 wakes[force_actor]=min(next_times)
+                # Only the player's wake can move earlier. When an existing
+                # event wins, retain its original order and exact record.
+                if native_pause is not None:
+                    if s['time']+native_pause<wakes[force_actor]:
+                        wakes[force_actor]=s['time']+native_pause
+                    else:native_pause=None
             else:wakes[force_actor]=s['time']
         completions=practice.due_times(s.get('civilization',{}))
         t=min(([p['time'] for p in s['pending']]+list(wakes.values())+[b['until'] for b in s['world']['busy'].values()] if s['world'] is not None else [p['time'] for p in s['pending']]+list(wakes.values()))+completions); s['time']=t
@@ -384,6 +395,8 @@ class Kernel:
                 check(results and results[0]['actor']==force_actor and results[0]['status']=='accepted','conversation stimulus not settled')
             if observer: observer('validating',dict(actor=a,reply=deepcopy(r)))
             check(isinstance(r,dict) and set(r)=={'action','beliefs'},'invalid reply'); action=r['action']; kind=action['kind']; check(kind in ('wait','say','take','eat','rest','wake','goal') or (s['world'] is not None and kind in world.FIELDS) or ('civilization' in s and kind in civ.FIELDS) or (kind=='domain_gift_response' and (s.get('domain') or {}).get('schema') in ('TW-domain-4','TW-domain-5')) or (kind=='domain_disciple_response' and (s.get('domain') or {}).get('schema')=='TW-domain-5'),'invalid action')
+            if native_pause is not None and a==force_actor:
+                check(native_scene is not None and action==interactive_action=={'kind':'wait'},'invalid native pause action')
             if a==native_initiative:
                 check(native_scene is not None and not r['beliefs'] and
                       (action=={'kind':'rest'} or kind=='say' and action.get('targets')==[force_actor]
@@ -448,6 +461,7 @@ class Kernel:
             if disciple_receipts:event['domain_disciple_receipts']=disciple_receipts
             if speech_targets:
                 event['interactive_speech']={'schema':'tw.addressed-speech/1','speaker':force_actor,'targets':sorted(speech_targets)}
+            if native_pause is not None:event['native_pause']=native_pause
             if native_initiative is not None:
                 event['native_initiative']=native_initiative
             if native_scene is not None:

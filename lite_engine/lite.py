@@ -579,14 +579,14 @@ class LiteWorld:
                 'actors':{k:_model_packet(p) for k,p in others.items()},
                 'established_facts':{**context.get('established_facts',{}),**native_scene_index(rows)}}
         return scoped,others,own
-    def _native_probe(self,player,action=None,initiative=None):
+    def _native_probe(self,player,action=None,initiative=None,pause=None):
         # Capture actual next decision packets and abort before settlement.
         class Probe(BaseException):
             def __init__(self,packets):self.packets=packets
         from performance import revision
         before=revision(self.kernel)
         def capture(packets):raise Probe(deepcopy(packets))
-        try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action,native_initiative=initiative)
+        try:self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=capture,interactive_action=action,native_initiative=initiative,native_pause=pause)
         except Probe as result:
             if revision(self.kernel)!=before:raise ValueError('native probe changed world')
             return result.packets
@@ -594,7 +594,7 @@ class LiteWorld:
     def native_freeform_proposal(self,player,words,expected_revision,*,context,provider,cancel=None):
         # One inference selects an actual catalogue action and a draft scene.
         # This method never commits a world event.
-        from intent import action_catalogue,materialize,native_freeform_safety
+        from intent import action_catalogue,materialize,native_freeform_safety,native_pause_minutes
         from ane_engine.native_scene import _prepare,_object,validate_proposal,normalize_scene_fields,native_diagnostic,proposal_diagnostic,NativeValidationError,native_repairs
         from ane_engine.presentation import safe_error
         before=self.kernel.records()
@@ -602,7 +602,12 @@ class LiteWorld:
         if not isinstance(words,str) or not 0<len(words.strip())<=500 or not isinstance(context,dict) or provider is None:raise ValueError('invalid freeform request')
         stopped=lambda: bool(cancel()) if callable(cancel) else bool(cancel.is_set()) if cancel is not None and hasattr(cancel,'is_set') else False
         if stopped():raise ValueError('native scene cancelled')
-        current=self.view(player);base=self._native_probe(player)
+        current=self.view(player)
+        pause=native_pause_minutes(words)
+        if pause is not None and (not pause or current['world'].get('busy') or current['cognition'].get('sleeping')
+                                  or current.get('civilization',{}).get('practice_session')):
+            return {'status':'clarify','clarification':'当前无法按这个时长停留。','provider_calls':0}
+        base=self._native_probe(player,pause=pause)
         own=next(p for p in base if p['actor']==player)
         # Candidate must already be available now and still available at
         # the actual next natural settlement instant.
@@ -613,7 +618,7 @@ class LiteWorld:
         potential=[]
         if direct:
             targets=direct['slots']['targets']['values']
-            potential=self._native_probe(player,{'kind':'say','targets':targets,'text':words})
+            potential=self._native_probe(player,{'kind':'say','targets':targets,'text':words},pause=pause)
         due={p['actor']:p for p in base if p['actor']!=player}
         possible={p['actor']:p for p in potential if p['actor']!=player and p.get('pending_speech')}
         probe_by_actor={p['actor']:deepcopy(p) for p in base}
@@ -647,6 +652,10 @@ class LiteWorld:
                 pre_scope['public']['focus_targets']=named
                 candidates=[direct]
                 by_id={direct['id']:direct}
+            if pause is not None:
+                pre_scope['public']['elapsed_minutes']=own['time']-current['time']
+                candidates=[c for c in candidates if c['action']=={'kind':'wait'}]
+                by_id={c['id']:c for c in candidates}
             if steps:
                 if not pre_scope['public']['can_visit']:raise ValueError('invalid_continuity')
                 context={**context,'local_steps':steps}
@@ -717,7 +726,7 @@ class LiteWorld:
                 if len(action['targets'])==1 and not any(label and isinstance(label,str) and label in words for k,label in names.items() if k in action['targets']):
                     raise ValueError('ambiguous speech')
             initiative=bind_initiative(scene,action,public,due,possible)
-            exact=self._native_probe(player,action,initiative)
+            exact=self._native_probe(player,action,initiative,pause)
             actual={p['actor']:p for p in exact if p['actor']!=player}
             own_exact=next(p for p in exact if p['actor']==player)
             c2=next(c for c in action_catalogue(own_exact) if c['id']==candidate['id'])
@@ -854,9 +863,11 @@ class LiteWorld:
         def finalize(event):
             if stopped():raise ValueError('native scene cancelled')
             return stored['meta']
+        from intent import native_pause_minutes
+        pause=native_pause_minutes(_prepared['words']) if _prepared is not None else None
         initiative=_prepared.get('initiative') if _prepared is not None else None
         try:results=self.kernel.step(None,autonomous=True,force_actor=player,batch_decide=decide,
-                                     interactive_action=action,native_scene=finalize,native_initiative=initiative)
+                                     interactive_action=action,native_scene=finalize,native_initiative=initiative,native_pause=pause)
         except NativeValidationError:raise
         except (ValueError,TypeError,KeyError) as exc:
             raise settlement_diagnostic(exc) from None

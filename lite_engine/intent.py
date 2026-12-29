@@ -46,6 +46,17 @@ def action_safety(action):
     risk='financial' if kind in FINANCIAL_ACTIONS else 'ordinary' if kind in ORDINARY_ACTIONS or kind in COMMITMENT_ACTIONS else 'irreversible'
     return {'risk':risk,'requires_confirmation':risk!='ordinary' or kind in COMMITMENT_ACTIONS or kind in ('civ_practice','civ_practice_cancel')}
 
+def native_pause_minutes(words):
+    """Only a standalone, literal wait can shorten the next natural tick.
+    Dialogue, practice goals and compound requests keep their normal path.
+    """
+    from engine.acwk import _native_number
+    m=re.fullmatch(r'(?:我)?(?:原地|再)?(?:等[待候]?|停留)\s*([0-9]{1,3}|[一二两三四五六七八九]|[二三四五六七八九]?十[一二三四五六七八九]?)\s*分钟[。.!！]?',words.strip())
+    if not m:return None
+    minutes=_native_number(m[1])
+    return minutes if minutes<=120 else None
+
+
 def native_freeform_safety(action, words=None):
     """Model-selected material consumption or serious commitments are confirmed."""
     result=action_safety(action)

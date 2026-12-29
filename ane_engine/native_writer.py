@@ -205,6 +205,7 @@ def writing_view(packet):
     story['在场'] = {a: _resident(p, public, player) for a,p in actors.items()}
     if 'candidates' in packet:
         story['玩家原意'] = request
+        if 'elapsed_minutes' in public:story['经过分钟']=public['elapsed_minutes']
         story['应行动'] = [a for a in packet['base_due_npcs'] if a in actors]
         story['能应答'] = [a for a in packet['eligible_speech_recipients'] if a in actors]
         story['玩家动作'] = _bindings(packet['candidates'], public)
